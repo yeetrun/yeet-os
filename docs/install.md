@@ -126,6 +126,26 @@ For the generic ISO, verify the SSH fingerprint against the live console and use
 
 Setup verifies the keys before erasing the replacement SSD. It stores the required keys in a root-only directory at `/etc/yeet-zfs-keys` on that SSD. The installed host reads them after pool import and before mounting the data filesystems. The keys stay outside the Nix store, ISO, initrd, and recovery record. The pools retain their original key properties. Keep your independent key backup for the next disk replacement. Someone with the replacement SSD and the data disks can unlock the data.
 
+### Bring an existing zrepl job along
+
+Yeet OS includes zrepl. The installer recovers your datasets. You enable replication separately, after checking the peer and the retention policy.
+
+1. Before removing the old boot disk, save the active zrepl configuration and any included files, hook scripts, transport credentials and trusted peer keys or certificates to a private backup. Record the job name, selected datasets, snapshot prefix, schedule, encrypted-send setting, and both pruning policies. Save `sudo zrepl status --mode raw` and verify a recent matching snapshot on the receiver. Keep the old boot disk offline after cutover.
+2. On the recovered host, check that the original pools, snapshots and replication bookmarks are present. Restore credentials at their original paths with root-only permissions. For SSH, restore the verified receiver entry in root’s known-hosts file and confirm the receiver still maps the sender’s key to the original client identity. That identity selects the existing backup subtree.
+3. Check the saved configuration with `sudo zrepl --config /path/to/zrepl.yml configcheck`. For a configuration without inline secrets, convert its resolved settings to JSON and save them as `/etc/nixos/local/zrepl.json`. Keep private keys, tokens and secret file contents outside the Nix configuration and reference them by absolute path.
+4. Add the following to the existing module in `/etc/nixos/local/default.nix`. Review both pruning policies before applying the edit. Starting the service can immediately replicate and prune snapshots.
+
+   ```nix
+   services.zrepl = {
+     enable = true;
+     settings = builtins.fromJSON (builtins.readFile ./zrepl.json);
+   };
+   ```
+
+5. Run `sudo yeet-os rebuild`, then `sudo zrepl status` and `sudo journalctl -u zrepl -b`. Check that replication continues from a shared snapshot and that the next scheduled snapshot reaches the original receiver. If the job proposes a full send for an established dataset, stop the service and check the dataset, peer identity and snapshot history before continuing.
+
+The upstream documentation explains [SSH receiver identities](https://zrepl.github.io/configuration/transports.html#ssh-stdinserver-transport) and [which snapshots each pruning policy keeps](https://zrepl.github.io/configuration/prune.html).
+
 ## Deploy a payload
 
 On a Mac or Linux computer signed into that tailnet, substitute the name shown on the completion screen.

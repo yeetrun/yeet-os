@@ -322,7 +322,7 @@ func runCatchProcess(args []string, out io.Writer) error {
 	scfg := newCatchConfig(paths, curUser.Username, *registryInternalAddr, *containerdSocket, startup.servicesRoot)
 	applyInstallMeta(scfg, dataDir)
 
-	if handled, err := handleLocalCommand(args, scfg, dataDir, out); err != nil {
+	if handled, err := handleLocalCommand(args, scfg, out); err != nil {
 		return err
 	} else if handled {
 		return nil
@@ -358,10 +358,8 @@ func handleSpecialCommand(args []string, out io.Writer) (bool, error) {
 	switch args[0] {
 	case "host-check":
 		return true, checkPackagedHost(args, out)
-	case "is-catch":
-		// is-catch is a special command that is used to determine if the
-		// binary is a catch binary.
-		return true, writeLine(out, "yes")
+	case "is-catch", "version":
+		return true, printBinaryInfo(args, out)
 	case "tailscale-resolver-exec":
 		return true, catch.RunTailscaleResolverExec(args[1:])
 	case "netns-firewall":
@@ -375,6 +373,16 @@ func handleSpecialCommand(args []string, out io.Writer) (bool, error) {
 	default:
 		return false, nil
 	}
+}
+
+func printBinaryInfo(args []string, out io.Writer) error {
+	if args[0] == "is-catch" {
+		return writeLine(out, "yes")
+	}
+	if len(args) != 1 {
+		return errors.New("version takes no arguments")
+	}
+	return writeLine(out, catch.Version())
 }
 
 func adaptHostUnit(in io.Reader, out io.Writer) error {
@@ -656,7 +664,7 @@ func applyInstallMeta(cfg *catch.Config, dataDir string) {
 	}
 }
 
-func handleLocalCommand(args []string, scfg *catch.Config, dataDir string, out io.Writer) (bool, error) {
+func handleLocalCommand(args []string, scfg *catch.Config, out io.Writer) (bool, error) {
 	if handled, err := handleVMNetworkEnsureCommand(args, scfg); handled {
 		return true, err
 	}
@@ -674,7 +682,7 @@ func handleLocalCommand(args []string, scfg *catch.Config, dataDir string, out i
 		defer stop()
 		return true, runISODNSFn(ctx, scfg)
 	}
-	if handled, err := handleSingleArgLocalCommand(args, scfg, dataDir, out); handled {
+	if handled, err := handleSingleArgLocalCommand(args, scfg); handled {
 		return true, err
 	}
 	return handleVMLANBridgeLocalCommand(args, out)
@@ -702,13 +710,8 @@ func requireSingleServiceArg(args []string) (string, error) {
 	return strings.TrimSpace(args[0]), nil
 }
 
-func handleSingleArgLocalCommand(args []string, scfg *catch.Config, dataDir string, out io.Writer) (bool, error) {
+func handleSingleArgLocalCommand(args []string, scfg *catch.Config) (bool, error) {
 	switch args[0] {
-	case "version":
-		if len(args) != 1 {
-			return false, nil
-		}
-		return true, writeLine(out, catch.Version())
 	case "dns":
 		if len(args) != 1 {
 			return false, nil

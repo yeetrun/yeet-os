@@ -382,28 +382,11 @@ func TestInstallMetaReadsOldRecordWithoutInstallHome(t *testing.T) {
 	}
 }
 
-func TestHandleLocalCommandVersionAndDefault(t *testing.T) {
-	previous := buildinfo.BuildVersion
-	t.Cleanup(func() { buildinfo.BuildVersion = previous })
-	buildinfo.BuildVersion = "v1.2.3"
+func TestHandleLocalCommandDefault(t *testing.T) {
 	var out strings.Builder
-	handled, err := handleLocalCommand(nil, &catch.Config{}, t.TempDir(), &out)
-	if err != nil {
-		t.Fatalf("handleLocalCommand nil args: %v", err)
-	}
-	if handled || out.Len() != 0 {
-		t.Fatalf("nil args handled=%v output=%q, want unhandled empty output", handled, out.String())
-	}
-
-	handled, err = handleLocalCommand([]string{"version"}, &catch.Config{}, t.TempDir(), &out)
-	if err != nil {
-		t.Fatalf("handleLocalCommand version: %v", err)
-	}
-	if !handled {
-		t.Fatalf("version command was not handled")
-	}
-	if got := strings.TrimSpace(out.String()); got != buildinfo.BuildVersion {
-		t.Fatalf("version = %q, want %q", got, buildinfo.BuildVersion)
+	handled, err := handleLocalCommand(nil, &catch.Config{}, &out)
+	if err != nil || handled || out.Len() != 0 {
+		t.Fatalf("nil args handled=%v err=%v output=%q", handled, err, out.String())
 	}
 }
 
@@ -420,7 +403,7 @@ func TestHandleLocalCommandVMNetworkEnsure(t *testing.T) {
 		return nil
 	}
 
-	handled, err := handleLocalCommand([]string{"vm-network-ensure", "devbox"}, cfg, cfg.RootDir, io.Discard)
+	handled, err := handleLocalCommand([]string{"vm-network-ensure", "devbox"}, cfg, io.Discard)
 	if err != nil {
 		t.Fatalf("handleLocalCommand vm-network-ensure: %v", err)
 	}
@@ -447,7 +430,7 @@ func TestHandleLocalCommandVMNetworkEnsureRequiresService(t *testing.T) {
 		{"vm-network-ensure"},
 		{"vm-network-ensure", "   "},
 	} {
-		handled, err := handleLocalCommand(args, &catch.Config{}, t.TempDir(), io.Discard)
+		handled, err := handleLocalCommand(args, &catch.Config{}, io.Discard)
 		if !handled {
 			t.Fatalf("%v was not handled", args)
 		}
@@ -459,7 +442,7 @@ func TestHandleLocalCommandVMNetworkEnsureRequiresService(t *testing.T) {
 
 func TestHostProvisioningCommandsDeferToNixOS(t *testing.T) {
 	for _, args := range [][]string{{"install"}, {"vm-lan-bridge-prepare", "--yes"}} {
-		handled, err := handleLocalCommand(args, &catch.Config{}, t.TempDir(), io.Discard)
+		handled, err := handleLocalCommand(args, &catch.Config{}, io.Discard)
 		if !handled || err == nil || !strings.Contains(err.Error(), "rebuild") {
 			t.Fatalf("%v: handled=%v err=%v", args, handled, err)
 		}
@@ -476,17 +459,28 @@ func TestRunCatchProcessHandlesSpecialCommand(t *testing.T) {
 	}
 }
 
-func TestRunCatchProcessHandlesLocalCommand(t *testing.T) {
-	oldDataDir := *legacyDataDir
-	*legacyDataDir = t.TempDir()
-	t.Cleanup(func() { *legacyDataDir = oldDataDir })
+func TestRunCatchProcessVersionSkipsDataDirectory(t *testing.T) {
+	oldDataDir, oldVersion := *legacyDataDir, buildinfo.BuildVersion
+	*legacyDataDir = filepath.Join(t.TempDir(), "catch-data")
+	buildinfo.BuildVersion = "v1.2.3"
+	t.Cleanup(func() {
+		*legacyDataDir = oldDataDir
+		buildinfo.BuildVersion = oldVersion
+	})
 
 	var out strings.Builder
 	if err := runCatchProcess([]string{"version"}, &out); err != nil {
-		t.Fatalf("runCatchProcess returned error: %v", err)
+		t.Fatal(err)
 	}
-	if strings.TrimSpace(out.String()) == "" {
-		t.Fatal("version output is empty")
+	if got := out.String(); got != "v1.2.3\n" {
+		t.Fatalf("version output = %q", got)
+	}
+	out.Reset()
+	if err := runCatchProcess([]string{"version", "extra"}, &out); err == nil || out.Len() != 0 {
+		t.Fatalf("unexpected arguments: err=%v output=%q", err, out.String())
+	}
+	if _, err := os.Stat(*legacyDataDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected data directory to remain absent, stat returned %v", err)
 	}
 }
 
@@ -553,14 +547,14 @@ func TestISODNSLocalCommandRoutesExactlyAndRejectsArguments(t *testing.T) {
 		t.Fatalf("iso-dns calls=%d config=%#v, want one call with root %q and DB", calls, gotCfg, root)
 	}
 
-	handled, err := handleLocalCommand([]string{"iso-dns", "service"}, gotCfg, root, io.Discard)
+	handled, err := handleLocalCommand([]string{"iso-dns", "service"}, gotCfg, io.Discard)
 	if !handled || err == nil || !strings.Contains(err.Error(), "iso-dns does not accept arguments") {
 		t.Fatalf("extra argument handled=%v error=%v", handled, err)
 	}
 	if calls != 1 {
 		t.Fatalf("iso-dns called with user/service argument; calls=%d", calls)
 	}
-	if handled, err := handleLocalCommand([]string{"not-iso-dns"}, gotCfg, root, io.Discard); handled || err != nil {
+	if handled, err := handleLocalCommand([]string{"not-iso-dns"}, gotCfg, io.Discard); handled || err != nil {
 		t.Fatalf("unrelated command handled=%v error=%v", handled, err)
 	}
 }
@@ -584,7 +578,7 @@ func TestISODNSLocalCommandUsesSignalCancellationContext(t *testing.T) {
 		}
 		return got.Err()
 	}
-	handled, err := handleLocalCommand([]string{"iso-dns"}, &catch.Config{}, t.TempDir(), io.Discard)
+	handled, err := handleLocalCommand([]string{"iso-dns"}, &catch.Config{}, io.Discard)
 	if !handled || !errors.Is(err, context.Canceled) || !stopped {
 		t.Fatalf("handled=%v err=%v stopped=%v", handled, err, stopped)
 	}
@@ -3143,7 +3137,7 @@ func TestHandleLocalISOCommandsRequireExactlyOneService(t *testing.T) {
 	}
 	cfg := &catch.Config{}
 	for _, args := range [][]string{{"iso-network-ensure", "app"}, {"iso-network-clean", "app"}} {
-		handled, err := handleLocalCommand(args, cfg, t.TempDir(), io.Discard)
+		handled, err := handleLocalCommand(args, cfg, io.Discard)
 		if err != nil || !handled {
 			t.Fatalf("handleLocalCommand(%v) = handled %t, err %v", args, handled, err)
 		}
@@ -3152,7 +3146,7 @@ func TestHandleLocalISOCommandsRequireExactlyOneService(t *testing.T) {
 		t.Fatalf("calls = %v", got)
 	}
 	for _, args := range [][]string{{"iso-network-ensure"}, {"iso-network-clean", "app", "extra"}, {"iso-network-clean", " "}} {
-		handled, err := handleLocalCommand(args, cfg, t.TempDir(), io.Discard)
+		handled, err := handleLocalCommand(args, cfg, io.Discard)
 		if !handled || err == nil {
 			t.Fatalf("handleLocalCommand(%v) = handled %t, err %v; want handled error", args, handled, err)
 		}
