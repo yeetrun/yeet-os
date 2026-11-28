@@ -161,35 +161,12 @@ A root workload still shares the host kernel. Sandboxing limits its normal
 view, but an escape has host-root consequences. Use a VM when the workload
 needs a hardware-backed isolation boundary.
 
-## Bubblewrap installation
+## Bubblewrap on Yeet OS
 
-Catch installs and functionally probes the trusted `/usr/bin/bwrap` binary at
-these intent boundaries:
-
-1. A genuinely fresh Catch installation.
-2. A new native run or another native activation whose resulting state is
-   `on`.
-3. `yeet service set` when the resulting state is `on`.
-
-Installing or upgrading Yeet, or upgrading an existing Catch installation,
-does not install Bubblewrap. A `legacy` or `off` service does not require it.
-An exposure edit remains `off` only when the same command explicitly includes
-`--sandbox=off`; that dormant edit does not install Bubblewrap. Without the
-state flag, an exposure-only edit results in `on`, so Catch installs and probes
-Bubblewrap before activation.
-
-Catch verifies the binary's ownership and permissions and runs a functional
-namespace probe as a fixed non-root identity. On compatible Ubuntu hosts where
-AppArmor restricts unprivileged user namespaces, Catch installs and loads the
-exact Yeet-owned profile at `/etc/apparmor.d/yeet-bwrap`, then repeats the
-functional and security probes. Debian and hosts without that restriction use
-only the Bubblewrap package.
-
-Catch never disables AppArmor or changes a host-wide user-namespace sysctl. If
-the managed path contains different content, Catch preserves it and stops with
-recovery guidance. See
-[Troubleshooting](/docs/operations/troubleshooting#native-sandbox-activation-fails)
-for package and policy checks.
+The active system generation provides Bubblewrap. Catch tests it as a non-root
+user before activating sandboxed native services. If the probe fails, check
+the Catch journal and the service account's access to its payload and data.
+See [Troubleshooting](/docs/operations/troubleshooting#native-sandbox-activation-fails).
 
 ## Scheduled jobs
 

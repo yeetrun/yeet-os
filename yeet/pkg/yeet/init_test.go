@@ -263,10 +263,10 @@ func TestFinishInitWorkspaceSetupNoWorkspaceCanSuppressNextSteps(t *testing.T) {
 	}
 }
 
-func TestHandleInitReturnsParseErrorsBeforeRemoteWork(t *testing.T) {
-	err := HandleInit(context.Background(), []string{"one", "two"})
-	if err == nil || !strings.Contains(err.Error(), "at most one argument") {
-		t.Fatalf("HandleInit error = %v, want parse error", err)
+func TestHandleInitDirectsOldInstallerInvocationsToYeetOS(t *testing.T) {
+	err := HandleInit(context.Background(), []string{"--install-docker", "server"})
+	if err == nil || !strings.Contains(err.Error(), "install Yeet OS") {
+		t.Fatalf("HandleInit error = %v, want Yeet OS installer", err)
 	}
 }
 

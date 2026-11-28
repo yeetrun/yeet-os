@@ -128,7 +128,7 @@ func validateStartedTSNetStatus(ts closeErrorer, st *ipnstate.Status) error {
 
 func validateCatchTSNetSelf(self *ipnstate.PeerStatus) error {
 	if self == nil || !self.IsTagged() {
-		return fmt.Errorf("%w; configure Tailscale tagOwners so the catch node can use a server tag such as tag:catch, then rerun yeet init; for unattended installs pass --ts-auth-key=<key>; see https://yeetrun.com/docs/concepts/tailscale", errCatchTSNetUntagged)
+		return fmt.Errorf("%w; configure Tailscale tagOwners so the catch node can use a server tag such as tag:catch, then run sudo yeet-setup on the host; see https://yeetrun.com/docs/concepts/tailscale", errCatchTSNetUntagged)
 	}
 	return nil
 }
@@ -238,7 +238,7 @@ func tsnetAssignedNameWarning(requested, assignedDNS string) string {
 	if assigned == "" || requested == "" || strings.EqualFold(assigned, requested) {
 		return ""
 	}
-	return fmt.Sprintf("Warning: requested Tailscale hostname %q, but Tailscale assigned %q. Use --host=%s for this catch host, or remove the stale/conflicting Tailscale device and rerun yeet init.", requested, assigned, assigned)
+	return fmt.Sprintf("Warning: requested Tailscale hostname %q, but Tailscale assigned %q. Use --host=%s for this catch host, or remove the stale/conflicting Tailscale device and run sudo yeet-setup on the host.", requested, assigned, assigned)
 }
 
 func shortTailscaleDNSName(dnsName string) string {
@@ -294,12 +294,31 @@ func proxyConnPair(bc, cc net.Conn) {
 
 func main() {
 	flag.Parse()
-	if err := runCatchProcess(flag.Args(), os.Stdout); err != nil {
+	if err := runCatchProcess(flag.Args(), os.Stdout, "/etc/yeet-os/managed"); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func runCatchProcess(args []string, out io.Writer) error {
+func runCatchProcess(args []string, out io.Writer, hostMarker string) error {
+	if len(args) > 0 {
+		switch args[0] {
+		case "is-catch", "version":
+			return printBinaryInfo(args, out)
+		case "adapt-host-unit":
+			return adaptHostUnit(os.Stdin, out)
+		case "vm-recovery-unit":
+			return writeVMRecoveryUnit(args, os.Stdin, out)
+		case "install":
+			return errors.New("install Yeet OS from https://github.com/yeetrun/yeet-os/releases/latest or update an installed host with sudo yeet-os upgrade")
+		}
+	}
+	if _, err := os.Stat(hostMarker); err != nil {
+		return fmt.Errorf("running Catch requires a Yeet OS host: %w", err)
+	}
+	return runManagedHost(args, out)
+}
+
+func runManagedHost(args []string, out io.Writer) error {
 	if handled, err := handleSpecialCommand(args, out); err != nil {
 		return err
 	} else if handled {
@@ -358,16 +377,10 @@ func handleSpecialCommand(args []string, out io.Writer) (bool, error) {
 	switch args[0] {
 	case "host-check":
 		return true, checkPackagedHost(args, out)
-	case "is-catch", "version":
-		return true, printBinaryInfo(args, out)
 	case "tailscale-resolver-exec":
 		return true, catch.RunTailscaleResolverExec(args[1:])
 	case "netns-firewall":
 		return true, handleNetNSFirewallCommand(args[1:])
-	case "adapt-host-unit":
-		return true, adaptHostUnit(os.Stdin, out)
-	case "vm-recovery-unit":
-		return true, writeVMRecoveryUnit(args, os.Stdin, out)
 	case "vm-run":
 		return true, handleVMRunCommand(args[1:])
 	default:
@@ -717,11 +730,6 @@ func handleSingleArgLocalCommand(args []string, scfg *catch.Config) (bool, error
 			return false, nil
 		}
 		return true, runDNSFn(context.Background(), scfg)
-	case "install":
-		if len(args) != 1 {
-			return false, nil
-		}
-		return true, errors.New("use nixos-rebuild to install or update the Yeet OS host")
 	default:
 		return false, nil
 	}

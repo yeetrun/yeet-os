@@ -1,12 +1,12 @@
 # yeet
 
-Deploy containers, VMs, binaries, scripts, and cron jobs from your workstation to Linux hosts.
+Deploy containers, VMs, binaries, scripts, and cron jobs from your workstation to a Yeet OS host.
 
 The normal way to run a little infrastructure is to accidentally build a platform. You start with SSH, add some shell scripts, decide you need a deploy box, invent a secrets story, bolt on a dashboard, and eventually discover that the dashboard is mostly a slower way to run SSH.
 
 We built `yeet` because we didn't want any of that.
 
-You run `yeet` on your workstation. It installs a small daemon called `catch` on a Linux host, then sends commands to it over Tailscale. Catch turns those commands into boring Linux things you can still inspect when something goes wrong: systemd units, Docker Compose projects, containers, cron jobs, files, and VMs.
+You run `yeet` on your workstation. Yeet OS runs the server daemon, `catch`. Your workstation sends commands to it over Tailscale. Catch turns those commands into boring Linux things you can still inspect when something goes wrong: systemd units, Docker Compose projects, containers, cron jobs, files, and VMs.
 
 There isn't a control plane hiding behind the curtain. There are just fewer places for state to hide.
 
@@ -197,7 +197,7 @@ yeet service set api --sandbox=off --sandbox-ro=/etc/api
 
 Sandboxed workloads get new user, PID, IPC, and UTS namespaces while inheriting the network mode and systemd cgroup Yeet already selected. That sharply limits filesystem and process visibility. It does not turn a process into a VM. A root workload still shares the host kernel, so an escape still has host-root consequences.
 
-Catch installs and probes Bubblewrap during Catch setup and before starting a native service with sandboxing enabled. On compatible Ubuntu hosts where AppArmor restricts unprivileged user namespaces, Catch also installs and loads the exact Yeet-owned profile at `/etc/apparmor.d/yeet-bwrap`, then repeats the probe as a non-root user. Debian and hosts without that restriction need only the Bubblewrap package. Catch never disables AppArmor or changes a host-wide user-namespace sysctl. If the file at the managed path differs from Yeet's profile, Catch preserves it and blocks activation with recovery guidance instead of winning the argument by overwriting it.
+Yeet OS includes Bubblewrap. Catch probes the sandbox as a non-root user before activating a sandboxed native service.
 
 A service with `--sandbox=off` does not require Bubblewrap. An exposure-only edit changes an `off` service to `on`, so it also runs the dependency readiness work; include `--sandbox=off` in that edit if you only want to prepare dormant exposures. The [native sandboxing guide](https://yeetrun.com/docs/concepts/native-sandboxing) has the complete policy and troubleshooting steps.
 
@@ -419,7 +419,7 @@ On a Mac or Linux workstation with an existing Yeet installation, run this once 
 curl -fsSL https://github.com/yeetrun/yeet-os/releases/latest/download/install.sh | sh -s -- --dir "$(dirname "$(command -v yeet)")"
 ```
 
-From then on, run `yeet upgrade` on your workstation. On a Yeet OS host, run `sudo yeet-os upgrade` to update the host, including its CLI and Catch. Workstations can still manage services on standalone Catch hosts through v0.11.18.
+From then on, run `yeet upgrade` on your workstation. On a Yeet OS host, run `sudo yeet-os upgrade` to update the host, including its CLI and Catch. To move an existing host to Yeet OS, use the [data disk recovery guide](https://github.com/yeetrun/yeet-os/blob/main/docs/install.md#move-an-existing-yeet-host-to-a-new-ssd).
 
 ## Less common but useful
 

@@ -440,18 +440,16 @@ func TestHandleLocalCommandVMNetworkEnsureRequiresService(t *testing.T) {
 	}
 }
 
-func TestHostProvisioningCommandsDeferToNixOS(t *testing.T) {
-	for _, args := range [][]string{{"install"}, {"vm-lan-bridge-prepare", "--yes"}} {
-		handled, err := handleLocalCommand(args, &catch.Config{}, io.Discard)
-		if !handled || err == nil || !strings.Contains(err.Error(), "rebuild") {
-			t.Fatalf("%v: handled=%v err=%v", args, handled, err)
-		}
+func TestBridgeProvisioningDefersToYeetOS(t *testing.T) {
+	handled, err := handleLocalCommand([]string{"vm-lan-bridge-prepare", "--yes"}, &catch.Config{}, io.Discard)
+	if !handled || err == nil || !strings.Contains(err.Error(), "rebuild") {
+		t.Fatalf("handled=%v err=%v", handled, err)
 	}
 }
 
 func TestRunCatchProcessHandlesSpecialCommand(t *testing.T) {
 	var out strings.Builder
-	if err := runCatchProcess([]string{"is-catch"}, &out); err != nil {
+	if err := runCatchProcess([]string{"is-catch"}, &out, os.Args[0]); err != nil {
 		t.Fatalf("runCatchProcess returned error: %v", err)
 	}
 	if strings.TrimSpace(out.String()) != "yes" {
@@ -469,14 +467,14 @@ func TestRunCatchProcessVersionSkipsDataDirectory(t *testing.T) {
 	})
 
 	var out strings.Builder
-	if err := runCatchProcess([]string{"version"}, &out); err != nil {
+	if err := runCatchProcess([]string{"version"}, &out, os.Args[0]); err != nil {
 		t.Fatal(err)
 	}
 	if got := out.String(); got != "v1.2.3\n" {
 		t.Fatalf("version output = %q", got)
 	}
 	out.Reset()
-	if err := runCatchProcess([]string{"version", "extra"}, &out); err == nil || out.Len() != 0 {
+	if err := runCatchProcess([]string{"version", "extra"}, &out, os.Args[0]); err == nil || out.Len() != 0 {
 		t.Fatalf("unexpected arguments: err=%v output=%q", err, out.String())
 	}
 	if _, err := os.Stat(*legacyDataDir); !errors.Is(err, os.ErrNotExist) {
@@ -506,7 +504,7 @@ func TestRunCatchProcessDNSRunsWithoutRuntimeValidation(t *testing.T) {
 		return nil
 	}
 
-	if err := runCatchProcess([]string{"dns"}, io.Discard); err != nil {
+	if err := runCatchProcess([]string{"dns"}, io.Discard, os.Args[0]); err != nil {
 		t.Fatalf("runCatchProcess dns returned error: %v", err)
 	}
 	if gotCfg == nil {
@@ -540,7 +538,7 @@ func TestISODNSLocalCommandRoutesExactlyAndRejectsArguments(t *testing.T) {
 		gotCfg = cfg
 		return nil
 	}
-	if err := runCatchProcess([]string{"iso-dns"}, io.Discard); err != nil {
+	if err := runCatchProcess([]string{"iso-dns"}, io.Discard, os.Args[0]); err != nil {
 		t.Fatalf("runCatchProcess iso-dns returned error: %v", err)
 	}
 	if calls != 1 || gotCfg == nil || gotCfg.RootDir != root || gotCfg.DB == nil {
@@ -584,6 +582,24 @@ func TestISODNSLocalCommandUsesSignalCancellationContext(t *testing.T) {
 	}
 }
 
+func TestCatchRejectsUnmanagedHostsBeforeCreatingData(t *testing.T) {
+	old := *legacyDataDir
+	*legacyDataDir = filepath.Join(t.TempDir(), "data")
+	t.Cleanup(func() { *legacyDataDir = old })
+	marker := filepath.Join(t.TempDir(), "missing")
+	for _, args := range [][]string{nil, {"host-check"}, {"dns"}, {"install"}, {"install", "extra"}} {
+		if err := runCatchProcess(args, io.Discard, marker); err == nil || !strings.Contains(err.Error(), "Yeet OS") {
+			t.Fatalf("catch %v: %v", args, err)
+		}
+	}
+	if err := runCatchProcess([]string{"version"}, io.Discard, marker); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(*legacyDataDir); !os.IsNotExist(err) {
+		t.Fatalf("unexpected data directory: %v", err)
+	}
+}
+
 func TestRunCatchProcessReturnsRuntimeValidationError(t *testing.T) {
 	oldDataDir := *legacyDataDir
 	oldValidateRuntime := validateCatchRuntimeFn
@@ -595,7 +611,7 @@ func TestRunCatchProcessReturnsRuntimeValidationError(t *testing.T) {
 		validateCatchRuntimeFn = oldValidateRuntime
 	})
 
-	err := runCatchProcess(nil, io.Discard)
+	err := runCatchProcess(nil, io.Discard, os.Args[0])
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("runCatchProcess error = %v, want %v", err, wantErr)
 	}
@@ -1062,8 +1078,7 @@ func TestValidateCatchTSNetSelfGivesSetupGuidance(t *testing.T) {
 	for _, want := range []string{
 		"tagOwners",
 		"tag:catch",
-		"rerun yeet init",
-		"--ts-auth-key=<key>",
+		"sudo yeet-setup",
 		"https://yeetrun.com/docs/concepts/tailscale",
 	} {
 		if !strings.Contains(msg, want) {
@@ -2808,19 +2823,7 @@ func (f closeFunc) Close() error { return f() }
 
 func TestHandleSpecialCommand(t *testing.T) {
 	var out strings.Builder
-	handled, err := handleSpecialCommand([]string{"is-catch"}, &out)
-	if err != nil {
-		t.Fatalf("handleSpecialCommand returned error: %v", err)
-	}
-	if !handled {
-		t.Fatalf("handleSpecialCommand did not handle is-catch")
-	}
-	if got := strings.TrimSpace(out.String()); got != "yes" {
-		t.Fatalf("handleSpecialCommand output = %q, want yes", got)
-	}
-
-	out.Reset()
-	handled, err = handleSpecialCommand(nil, &out)
+	handled, err := handleSpecialCommand(nil, &out)
 	if err != nil {
 		t.Fatalf("handleSpecialCommand returned error for no args: %v", err)
 	}

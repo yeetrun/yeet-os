@@ -187,3 +187,28 @@ Yeet host data and app files live under `/var/lib/yeet`. Yeet writes workload un
 Run the Go suite with `cd yeet && mise exec -- go test ./...`. The [first-run playbook](../yeet/website/docs/getting-started/first-run-validation.mdx) includes additional container, sandbox, cron, networking, VM and storage checks.
 
 To time a real deploy, run `CATCH_HOST=apps python3 tests/benchmark-run.py > timings.csv` on your workstation. The benchmark times a fresh script and an updated script with the regular CLI. It discards two warm-up pairs, verifies the running payload after each deploy and removes each temporary service.
+
+## Run a guest that needs KVM
+
+Yeet-managed microVMs mask the CPU’s nested virtualization extensions. For a
+CI runner that starts its own VMs, you can run an Ubuntu guest under QEMU/KVM
+on the Yeet OS host. Manage this guest with libvirt. It has its own disk and
+boot policy and does not appear in `yeet status`.
+
+Enable libvirt in `/etc/nixos/local/default.nix`:
+
+```nix
+{ pkgs, ... }: {
+  virtualisation.libvirtd.enable = true;
+  environment.systemPackages = [ pkgs.virt-manager ];
+}
+```
+
+Merge these options into your existing module and run `sudo yeet-os rebuild`.
+Use the system connection (`sudo virsh -c qemu:///system list --all`). When
+creating the guest with `virt-install`, select KVM and `--cpu host-passthrough`.
+Check that the physical CPU, firmware and KVM module allow nesting. In the
+guest, verify access to `/dev/kvm` and boot a small VM with the runner’s
+hypervisor before accepting jobs. Use `sudo virsh autostart GUEST` to bring
+the runner back after a host reboot. Back up its disk and domain definition
+separately from Yeet workloads. [Linux KVM nesting guide](https://docs.kernel.org/virt/kvm/x86/running-nested-guests.html)

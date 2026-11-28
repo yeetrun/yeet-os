@@ -47,6 +47,19 @@ in {
     SocketUser = "yeet";
   };
 
+  systemd.services.yeet-workspace = {
+    description = "Set up the Yeet user's local service workspace";
+    wantedBy = [ "multi-user.target" ];
+    before = [ "sshd.service" "sshd.socket" "catch.service" ];
+    unitConfig.RequiresMountsFor = [ "/home/yeet" ];
+    path = [ pkgs.yeet pkgs.coreutils pkgs.diffutils ];
+    serviceConfig = {
+      Type = "oneshot";
+      User = "yeet";
+      ExecStart = "${pkgs.bash}/bin/bash ${./workspace/seed.sh} ${./workspace}";
+    };
+  };
+
   # Install the wizard key, or import a legacy key file once before SSH starts.
   # A key removed from the new account must stay revoked across reboots.
   systemd.services.yeet-login-migration = {

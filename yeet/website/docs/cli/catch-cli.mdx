@@ -1,6 +1,6 @@
 ---
 title: catch Reference
-description: Host-side catch commands for manual installs and startup debugging.
+description: Host-side catch commands for Yeet OS administration and startup debugging.
 ---
 
 Yeet OS runs Catch as a system service. Use `catch version` to check the installed daemon and `sudo yeet-os upgrade` to update the host.
@@ -8,12 +8,11 @@ Yeet OS runs Catch as a system service. Use `catch version` to check the install
 ## Usage
 
 ```bash
-catch [flags] [install|version|is-catch]
+catch [flags] [version|is-catch]
 ```
 
 ## Commands
 
-- `install`: install catch as a system service on the host.
 - `version`: print the installed Catch build version. Any local user can run this command, even before Catch has a data directory.
 - `is-catch`: print `yes` for detection.
 
@@ -32,8 +31,7 @@ See [Data Layout](/docs/concepts/data-layout) for host storage and
 
 ## When to run catch directly
 
-Use direct catch invocation only when you are installing manually, checking the
-catch version on the host, or debugging catch startup. If the goal is to deploy
+Run Catch directly to check its version or debug startup on Yeet OS. If the goal is to deploy
 or operate services, use the `yeet` command path so local config, host
 targeting, and auth behavior stay in the normal loop.
 

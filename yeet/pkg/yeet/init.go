@@ -71,11 +71,7 @@ var (
 	errTailscaleOAuthRejected      = errors.New("tailscale oauth setup rejected")
 )
 
-func HandleInit(_ context.Context, args []string) error {
-	_, _, err := parseInitArgs(args)
-	if err != nil {
-		return err
-	}
+func HandleInit(context.Context, []string) error {
 	return errors.New("install Yeet OS from https://github.com/yeetrun/yeet-os/releases/latest or run sudo yeet-os upgrade on an installed host")
 }
 

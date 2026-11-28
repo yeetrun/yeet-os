@@ -221,42 +221,16 @@ Use the host's actual architecture when it is not amd64.
 
 ## Native sandbox activation fails
 
-Read the activation error before changing host policy. Catch refuses to fall
-back from sandbox state `on` to direct execution. Common causes are a missing or
-old Bubblewrap package, unsafe ownership or permissions on `/usr/bin/bwrap`, a
-disabled user-namespace path, or an AppArmor denial.
-
-On an apt-managed Debian or Ubuntu host, refresh package metadata, install the
-package, and confirm the trusted path answers:
+On the Yeet OS host, check the active generation and its Bubblewrap executable:
 
 ```bash
-sudo apt-get update
-sudo apt-get install -y bubblewrap
-/usr/bin/bwrap --version
+yeet-os status
+/run/current-system/sw/bin/bwrap --version
+sudo journalctl -u catch -b
 ```
 
-The version command is only a package check. Catch also runs a functional
-namespace probe under the workload's real UID and GID before activation.
-
-Inspect user-namespace and AppArmor state without changing it globally:
-
-```bash
-sysctl kernel.unprivileged_userns_clone
-sudo aa-status
-sudo journalctl -k --grep='apparmor\|DENIED\|userns'
-```
-
-Some kernels do not expose `kernel.unprivileged_userns_clone`; use the Catch
-error and kernel security logs as the authoritative evidence on those hosts.
-If a compatible Ubuntu host enforces restricted unprivileged user namespaces,
-Catch manages the exact profile `/etc/apparmor.d/yeet-bwrap`. Inspect that path
-when Catch reports a conflict. Catch preserves different operator-owned
-content rather than replacing it.
-
-If the distribution package is absent or too old, install an operator-managed
-compatible Bubblewrap that provides a trusted `/usr/bin/bwrap`. Yeet never
-disables AppArmor, changes a global user-namespace sysctl, or makes Bubblewrap
-setuid.
+Catch tests the namespace as a non-root user during activation. Read the
+activation error and check the workload's service journal for the failing path.
 
 If the workload probe instead reports `Permission denied` for the service
 payload or data path, make sure the service identity can traverse every parent

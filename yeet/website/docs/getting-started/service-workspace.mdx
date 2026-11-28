@@ -3,7 +3,13 @@ title: Service Workspace
 description: Keep payload files and yeet.toml together so deploy state has one obvious home.
 ---
 
-Use a service workspace before your first `yeet run`. A directory such as
+On Yeet OS, sign in as `yeet` and run `cd ~/yeet-services`. The account’s
+`~/.config/yeet/config.toml` registers this workspace and sets the default
+host to `localhost`. The workspace has an editable `yeet.toml` and a README
+with examples. Run `yeet status` from your home directory to see the apps
+already running on the host.
+
+On a workstation, use a service workspace before your first `yeet run`. A directory such as
 `~/yeet-services` keeps third-party Compose apps, env files, custom
 Dockerfiles, scripts, binaries, and `yeet.toml` together.
 
