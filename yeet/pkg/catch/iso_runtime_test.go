@@ -2129,3 +2129,65 @@ func (r *isoTransitionRecorder) StartReplacement(_ context.Context, service stri
 	r.startSawCommitted = !current.ISO().Valid() && current.SvcNetwork().Valid()
 	return nil
 }
+
+func TestApplyRecoveryStopsChecksGenerationsAndPreservesLifecycle(t *testing.T) {
+	allocations := map[string]*db.ISOAllocation{}
+	for _, name := range []string{"selected", "other", "quarantined", "removing"} {
+		allocations[name] = testISORuntimeAllocation(name, iso.StateReady)
+	}
+	allocations["quarantined"].State = string(iso.StateQuarantined)
+	allocations["removing"].RemoveRequested = true
+	s := newISORuntimeTestServer(t, allocations)
+	_, err := s.cfg.DB.MutateData(func(d *db.Data) error {
+		for _, service := range d.Services {
+			service.ServiceType = db.ServiceTypeSystemd
+			service.Generation = 7
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(s.cfg.RootDir, "host-systemd")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(dir, "recovery-stopped.json")
+	write := func(record string) {
+		t.Helper()
+		if err := os.WriteFile(marker, []byte(record), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state := func(name string) string {
+		t.Helper()
+		v, err := s.cfg.DB.Get()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.AsStruct().Services[name].ISO.State
+	}
+	write(`{"selected":7,"other":6}`)
+	if err := s.applyRecoveryStops(); err == nil {
+		t.Fatal("accepted stale generation")
+	}
+	if state("selected") != string(iso.StateReady) {
+		t.Fatal("applied partial stop list")
+	}
+	write(`{"selected":7,"quarantined":7,"removing":7}`)
+	for i := 0; i < 2; i++ {
+		if err := s.applyRecoveryStops(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("marker remains: %v", err)
+	}
+	for name, want := range map[string]iso.AllocationState{
+		"selected": iso.StateStopped, "other": iso.StateReady, "quarantined": iso.StateQuarantined, "removing": iso.StateReady,
+	} {
+		if got := state(name); got != string(want) {
+			t.Errorf("%s state = %s, want %s", name, got, want)
+		}
+	}
+}

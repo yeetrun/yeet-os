@@ -1,5 +1,8 @@
-{ lib, pkgs, releaseSources, ... }:
+{ config, lib, pkgs, releaseSources, ... }:
 let
+  networkBackup = job: builtins.elem (job.connect.type or (job.serve.type or "")) [
+    "ssh+stdinserver" "tcp" "tls"
+  ];
   version = lib.trim (builtins.readFile ../VERSION);
   hostLogin = pkgs.writeShellScript "yeet-host-login" ''
     if [ "$#" -eq 0 ]; then
@@ -79,6 +82,11 @@ in {
       touch /var/lib/yeet-os/login-migrated
     '';
   };
+  systemd.services.zrepl = lib.mkIf (config.services.zrepl.enable
+    && lib.any networkBackup (config.services.zrepl.settings.jobs or [])) {
+    wants = [ "network-online.target" ];
+    after = [ "network-online.target" ];
+  };
   environment.systemPackages = with pkgs; [
     (callPackage ./update-tool.nix {}) home-manager
     # Processes, open files and performance
@@ -88,7 +96,7 @@ in {
     # Hardware and storage
     duf ioping lm_sensors ncdu nvme-cli parted pciutils smartmontools usbutils zrepl
     # Interactive administration and file transfers
-    file gitMinimal jq lnav ripgrep rsync tmux tree unzip vim wget zip
+    file gitMinimal jq lnav python3 ripgrep rsync tmux tree unzip vim wget zip
   ];
   system.systemBuilderCommands = ''
     ln -s ${releaseSources.source} "$out/yeet-os-source"

@@ -5,6 +5,12 @@ description: Release notes for users deciding whether to install or upgrade.
 
 ## November 28, 2026
 
+### v0.12.4
+
+- Containers on a bridged LAN can resolve names and answer on their published ports. Each service requests its own DHCP lease, including when the host uses DHCP.
+- On a replacement boot disk, the services you select during recovery start with their saved payloads, time zones and trusted certificates. Enabled zrepl jobs wait for encrypted storage, and remote jobs wait for the network.
+- Make a UEFI-bootable USB stick from the generic ISO with `headless-usb`, with or without an SSH key. The installed host also includes Python 3.
+
 ### v0.12.3
 
 - Install Yeet OS without a monitor. Pair the generic ISO with your existing SSH public key using the `headless-usb` helper, flash the paired image, and open the installer at `yeet-os.local` from the same LAN.

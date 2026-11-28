@@ -1,6 +1,6 @@
 # Install Yeet OS
 
-[Download the x86-64 installer](https://github.com/yeetrun/yeet-os/releases/latest/download/yeet-os-installer.iso) and write it to USB or attach it as a virtual CD. It boots with UEFI or legacy BIOS. Have a spare OS disk of at least 10 GiB. Yeet host data and app files can live on separate disks. To verify the download, save the [checksum file](https://github.com/yeetrun/yeet-os/releases/latest/download/SHA256SUMS) beside it and run `shasum -a 256 -c SHA256SUMS`.
+[Download the x86-64 installer](https://github.com/yeetrun/yeet-os/releases/latest/download/yeet-os-installer.iso) and follow the [USB writing instructions](../README.md#make-the-installer-usb), or attach it as a virtual CD. It boots with UEFI or legacy BIOS. Have a spare OS disk of at least 10 GiB. Yeet host data and app files can live on separate disks. To verify the download, save the [checksum file](https://github.com/yeetrun/yeet-os/releases/latest/download/SHA256SUMS) beside it and run `shasum -a 256 -c SHA256SUMS`.
 
 ## Connect to the installer
 
@@ -14,7 +14,7 @@ You can also choose **Paste a public key** or **Use the local console only**. Se
 
 ## Make a headless installer USB
 
-Download the generic installer ISO, `SHA256SUMS`, and `headless-usb` from the [same release](https://github.com/yeetrun/yeet-os/releases/latest). A release that includes the helper supports pairing. Verify the ISO on macOS with `shasum -a 256 -c SHA256SUMS` or on Linux with `sha256sum -c SHA256SUMS`. You’ll need Python 3, OpenSSH and xorriso on your workstation. On macOS, `brew install xorriso` installs xorriso.
+Download the generic installer ISO, `SHA256SUMS`, and `headless-usb` from the [same release](https://github.com/yeetrun/yeet-os/releases/latest). A release that includes the helper supports pairing. Verify the ISO on macOS with `shasum -a 256 -c SHA256SUMS` or on Linux with `sha256sum -c SHA256SUMS`. You’ll need Python 3, OpenSSH, xorriso, mtools and gptfdisk on your workstation. On macOS, run `brew install xorriso mtools gptfdisk`.
 
 From the folder with the downloads, run:
 
@@ -28,9 +28,9 @@ Choose the public half of the SSH key you already use to log in to servers. The 
 python3 headless-usb yeet-os-installer.iso --public-key ~/.ssh/homelab.pub --public-key ./teammate.pub
 ```
 
-The helper writes the new ISO, `ssh_config`, and `known_hosts` into the output folder (default `./yeet-usb`). Each login private key stays with its owner. The generated SSH configuration selects the first identity. Give another authorized operator copies of `ssh_config` and `known_hosts` through a trusted channel. From that folder they can run `ssh -F ssh_config -i ~/.ssh/their-key -t yeet-os.local`. Keep the paired ISO and stick private because they contain the installer’s own private host key. Make a fresh image for each server.
+The helper writes the UEFI USB image, the paired virtual DVD, `ssh_config`, and `known_hosts` into the output folder (default `./yeet-usb`). Each login private key stays with its owner. The generated SSH configuration selects the first identity. Give another authorized operator copies of `ssh_config` and `known_hosts` through a trusted channel. From that folder they can run `ssh -F ssh_config -i ~/.ssh/their-key -t yeet-os.local`. Keep the paired ISO and stick private because they contain the installer’s own private host key. Make a fresh image for each server.
 
-On macOS, you can add `--device /dev/diskN` when making the image. Identify the USB with `diskutil list external physical` first. The helper asks you to confirm the disk before erasing it. Otherwise write **yeet-os-headless.iso** from your output folder using the [USB instructions](../README.md#make-the-installer-usb). The published ISO checksum applies to the original download.
+On macOS, you can add `--device /dev/diskN` when making the image. Identify the USB with `diskutil list external physical` first. The helper asks you to confirm the disk before erasing it. Otherwise write **yeet-os-usb.img** from your output folder using the [USB instructions](../README.md#make-the-installer-usb). The published ISO checksum applies to the original download.
 
 Plug the stick into the server, connect wired Ethernet and select USB in the firmware boot order. The installer boot menu continues on its own. From the same LAN (with DHCP and multicast DNS), open the wizard:
 
@@ -52,7 +52,7 @@ nix --extra-experimental-features 'nix-command flakes' run github:yeetrun/yeet-o
 1. Choose a hostname (the suggested name is `yeet-home`) and your workstation’s SSH **public** key. A fresh install uses that hostname for the live OS, the installed OS, and the name Yeet requests on Tailscale. When recovering a host, Yeet reuses its saved Tailscale identity.
 2. Choose wired DHCP or static IPv4. For static networking, enter the host address with prefix, gateway and DNS servers. You can leave the adapter blank. The live installer selects a sole Ethernet adapter automatically or offers a choice on its console when several are present. The live installer and installed host both use these settings.
 3. Paste a **single-use, preauthorized, non-ephemeral** Tailscale auth key for `tag:catch`. Your tailnet policy must let your workstation reach the installer on TCP 22 and reach your Yeet host after installation. [Create an auth key](https://tailscale.com/kb/1085/auth-keys) · [Yeet tailnet grants](../yeet/website/docs/concepts/tailscale.mdx)
-4. Choose where to save the ISO. Nix builds the public system, then the workstation adds the enrollment key to the private ISO. Anyone who can read the ISO can use its key until consumed or expired. Keep it outside the repository. Write it to USB or attach it as a virtual CD, then boot it.
+4. Choose where to save the ISO. Nix builds the public system, then the workstation adds the enrollment key to the private ISO. Anyone who can read the ISO can use its key until consumed or expired. Keep it outside the repository. Convert it to a USB image with `headless-usb --usb-image` or attach it as a virtual CD, then boot it.
 
 From your workstation, use the assigned tailnet name. OpenSSH authenticates with the public key you selected. If the machine cannot get online, the physical or hypervisor console offers the same storage wizard.
 
@@ -157,7 +157,7 @@ Setup verifies the keys before erasing the replacement SSD. It stores the requir
 
 ### Bring an existing zrepl job along
 
-Yeet OS includes zrepl. The installer recovers your datasets. You enable replication separately, after checking the peer and the retention policy.
+Yeet OS includes zrepl. The installer recovers your datasets. You enable replication separately, after checking the peer and the retention policy. Yeet OS starts zrepl after unlocking the encrypted datasets configured in the installer. Jobs using SSH, TCP or TLS also wait for the network at boot.
 
 1. Before removing the old boot disk, save the active zrepl configuration and any included files, hook scripts, transport credentials and trusted peer keys or certificates to a private backup. Record the job name, selected datasets, snapshot prefix, schedule, encrypted-send setting, and both pruning policies. Save `sudo zrepl status --mode raw` and verify a recent matching snapshot on the receiver. Keep the old boot disk offline after cutover.
 2. On the recovered host, check that the original pools, snapshots and replication bookmarks are present. Restore credentials at their original paths with root-only permissions. For SSH, restore the verified receiver entry in root’s known-hosts file and confirm the receiver still maps the sender’s key to the original client identity. That identity selects the existing backup subtree.

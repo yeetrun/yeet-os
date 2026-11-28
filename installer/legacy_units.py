@@ -99,3 +99,21 @@ Restart=on-failure
             f"[Unit]\nWants={deps}\nAfter={deps}\n"
         )
     return result
+
+
+def recovery_start_unit(name, unit):
+    link = "/var/lib/yeet-systemd/etc/systemd/system/multi-user.target.wants/" + unit
+    return f"""[Unit]
+Description=Start recovered Yeet service {name}
+Requires=catch.socket catch.service
+After=catch.socket catch.service
+ConditionPathExists={link}
+
+[Service]
+Type=oneshot
+Environment=HOME=/run/yeet-recover-{name}
+RuntimeDirectory=yeet-recover-{name}
+ExecStart=/run/current-system/sw/bin/yeet --no-tty --host=localhost start {name}
+ExecStartPost=/bin/rm -f {link}
+TimeoutStartSec=5min
+"""

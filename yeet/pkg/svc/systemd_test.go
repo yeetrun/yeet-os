@@ -1936,7 +1936,7 @@ func TestAdaptLegacySandboxOnEveryRender(t *testing.T) {
 	saved := NixSandboxLauncher
 	NixSandboxLauncher = "/run/current-system/sw/bin/bwrap"
 	t.Cleanup(func() { NixSandboxLauncher = saved })
-	raw := "[Service]\nExecStart=/usr/bin/bwrap --unshare-user --uid 997 --ro-bind /usr /usr --ro-bind /bin /bin --ro-bind /sbin /sbin --ro-bind /lib /lib --ro-bind /lib64 /lib64 --bind /a /a -- /a/server \"a b\"\n"
+	raw := "[Service]\nExecStart=/usr/bin/bwrap --unshare-user --uid 997 --die-with-parent --ro-bind /usr /usr --ro-bind /bin /bin --ro-bind /sbin /sbin --ro-bind /lib /lib --ro-bind /lib64 /lib64 --bind /a /a -- /a/server \"a b\"\n"
 	adapted, err := AdaptHostUnit(raw)
 	if err != nil || !strings.Contains(adapted, NixSandboxLauncher+" --unshare-user --uid 997") || !strings.Contains(adapted, "--ro-bind /etc/yeet-os/sandbox-lib /lib64") || !strings.HasSuffix(adapted, "--bind /a /a -- /a/server \"a b\"\n") {
 		t.Fatalf("converted %q: %v", adapted, err)

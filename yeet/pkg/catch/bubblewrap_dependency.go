@@ -505,6 +505,7 @@ func sandboxRuntimeMounts(pathPresent func(string) bool) []serviceSandboxMount {
 		return []serviceSandboxMount{
 			{Source: sandboxBinDirectory, Destination: "/bin"}, {Source: sandboxBinDirectory, Destination: "/usr/bin"},
 			{Source: sandboxLibDirectory, Destination: "/lib"}, {Source: sandboxLibDirectory, Destination: "/lib64"},
+			{Source: "/etc/zoneinfo", Destination: "/usr/share/zoneinfo"},
 		}
 	}
 	mounts := []serviceSandboxMount{{Source: "/usr", Destination: "/usr"}}

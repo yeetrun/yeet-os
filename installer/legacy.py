@@ -10,7 +10,7 @@ import shlex
 import re
 
 from provision import SetupError, run, discovery_interfaces
-from legacy_units import payload_units, network_units
+from legacy_units import payload_units, network_units, recovery_start_unit
 from storage import data_path, datasets, location, validate_layout, view
 
 
@@ -88,6 +88,8 @@ def inventory(dataset, *, read_units=False):
             entry = dict(
                 name=name,
                 kind=svc.get("ServiceType") or "unknown",
+                iso=svc.get("ISO"),
+                generation=svc.get("Generation"),
                 root=str(path),
                 dataset=owner,
                 problems=[],
@@ -256,6 +258,8 @@ def adoption(dataset, hostname, host_id, enabled, engine=None, bridges=None):
         layout["engineStorage"] = mounts
         extras.update({loc["dataset"]: loc for loc in mounts.values()})
     boot_units = {}
+    native_gates = set()
+    ready = {}
     for row in report["workloads"]:
         name = row["name"]
         if row["problems"]:
@@ -310,6 +314,24 @@ def adoption(dataset, hostname, host_id, enabled, engine=None, bridges=None):
             continue
         timer = name + ".timer"
         boot_units[name] = timer if timer in current else name + ".service"
+        allocation = row.get("iso")
+        if allocation:
+            # Catch reconciles saved allocations before serving local RPC. A
+            # direct boot link for either unit can race its stopped-state check.
+            native_gates.update({f"yeet-{name}-ns.service", f"yeet-{name}-ts.service"})
+            state = allocation.get("State")
+            if state in ("ready", "stopped") and not allocation.get("RemoveRequested"):
+                if state == "ready":
+                    ready[name] = row["generation"]
+                unit = f"yeet-recover-{name}.service"
+                if unit in units:
+                    raise SetupError(f"Overlapping generated unit {unit}.")
+                units[unit] = recovery_start_unit(name, unit)
+                boot_units[name] = unit
+            else:
+                # An incomplete removal, quarantine, or provisioning transition
+                # must retain its recorded state and never gain a boot link.
+                del boot_units[name]
         account = row["identity"]
         if (
             account.get("RequestedUser") == "yeet-svc"
@@ -327,7 +349,7 @@ def adoption(dataset, hostname, host_id, enabled, engine=None, bridges=None):
     ]
     if helpers or any(r["kind"] == "vm" for r in report["workloads"]):
         layout["migrationNetwork"] = True
-        layout["networkUnits"] = sorted(helpers)
+        layout["networkUnits"] = sorted(set(helpers) - native_gates)
         docker_helpers = [
             f"yeet-{name}-ns.service"
             for name in compose
@@ -368,7 +390,7 @@ def adoption(dataset, hostname, host_id, enabled, engine=None, bridges=None):
     ]
     validate_layout(layout, recover=True)
     private_hash = hashlib.sha256(
-        json.dumps(units, sort_keys=True).encode()
+        json.dumps([units, ready], sort_keys=True).encode()
     ).hexdigest()
     return (
         dict(
@@ -376,6 +398,7 @@ def adoption(dataset, hostname, host_id, enabled, engine=None, bridges=None):
             layout=layout,
             service_count=len(report["workloads"]),
             unit_digest=private_hash,
+            recovery_stops=ready,
         ),
         units,
         boot_units,
@@ -396,7 +419,7 @@ def stage_units(data, units, boot_units, enabled, vendor, helpers):
             path.parent.mkdir(exist_ok=True)
             path.touch(mode=0o600, exist_ok=False)
             path.write_text(contents)
-        for unit in sorted(set([boot_units[name] for name in enabled] + helpers)):
+        for unit in sorted({boot_units[name] for name in enabled} | set(helpers)):
             parent = destination / (
                 "timers.target.wants"
                 if unit.endswith(".timer")

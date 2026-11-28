@@ -225,8 +225,7 @@ does not renumber existing iso workloads automatically.
 
 ## LAN (`lan`)
 
-`lan` attaches a workload to the catch host's LAN. Containers and other
-non-VM services use macvlan. VMs attach their guest TAP device to a host bridge.
+`lan` attaches a workload to the catch host's LAN. On a Linux bridge, Yeet connects each service to its own bridge port so LAN clients can reach published container ports and containers can reach their DNS servers. On a physical interface, Yeet uses macvlan. VMs attach their guest TAP device to a host bridge.
 In both cases, the workload requests addressing through DHCP.
 
 Use `lan` when the workload should behave like a normal device on the LAN or

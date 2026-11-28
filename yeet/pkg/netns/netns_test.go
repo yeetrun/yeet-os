@@ -164,7 +164,8 @@ func TestServiceNSScriptUsesNamespaceResolver(t *testing.T) {
 	for _, want := range []string{
 		`resolver=/run/systemd/resolve/resolv.conf`,
 		`cp "$resolver" "$NETNS_ETC_DIR/$NS_NAME/resolv.conf"`,
-		`dhcpcd --nohook resolv.conf "$MACVLAN_INTERFACE"`,
+		`exec dhcpcd --nohook resolv.conf "$@"`,
+		`service_dhcp "$MACVLAN_INTERFACE"`,
 		`cp "$RESOLV_CONF" "$NETNS_ETC_DIR/$NS_NAME/resolv.conf"`,
 	} {
 		if !strings.Contains(string(raw), want) {

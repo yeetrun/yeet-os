@@ -585,6 +585,11 @@ def install(config, key, event):
                         private_write(
                             Path(staged, "host-systemd/yeet-os-layout.json"), record
                         )
+                        if saved["recovery_stops"]:
+                            private_write(
+                                Path(staged, "host-systemd/recovery-stopped.json"),
+                                json.dumps(saved["recovery_stops"]),
+                            )
                         Path(staged, "host-systemd").rename(target)
                 elif layout and (not recovery or enrollment):
                     manifest = data / "yeet-os-layout.json"

@@ -48,7 +48,7 @@ class PairingTests(unittest.TestCase):
             for k in keys:
                 subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(k)], check=True)
             public = [k.with_suffix(".pub") for k in keys]
-            args = [str(HELPER), str(iso), "--output", str(root / "kit")]
+            args = [str(HELPER), str(iso), "--iso-only", "--output", str(root / "kit")]
             for pub in [*public, public[0]]:
                 args.extend(["--public-key", str(pub)])
             subprocess.run(args, check=True, capture_output=True)
@@ -62,3 +62,36 @@ class PairingTests(unittest.TestCase):
             self.assertEqual((kit / "known_hosts").read_text().split()[:3],
                              ["[yeet-os.local]:2222", *host.split()[:2]])
             self.assertIn(f'IdentityFile "{keys[0]}"', (kit / "ssh_config").read_text())
+
+    @unittest.skipUnless(all(shutil.which(t) for t in ("sgdisk", "mformat", "mcopy", "mmd")),
+                         "mtools and sgdisk are needed to inspect UEFI USB media")
+    def test_usb_has_removable_loader_and_separate_intact_installer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            efi = root / "tree/EFI"
+            (efi / "BOOT").mkdir(parents=True)
+            (efi / "BOOT/BOOTX64.EFI").write_bytes(b"fixture loader")
+            (efi / "nixos-installer-image").touch()
+            iso, disk = root / "generic.iso", root / "usb.img"
+            subprocess.run(["xorriso", "-as", "mkisofs", "-R", "-o", iso, efi.parent],
+                           check=True, capture_output=True)
+            subprocess.run([HELPER, iso, "--usb-image", disk], check=True, capture_output=True)
+            # Read offsets from the published GPT, independently of the image writer.
+            def partition(number):
+                info = subprocess.check_output(["sgdisk", f"-i={number}", disk], text=True)
+                start = next(line for line in info.splitlines() if line.startswith("First sector:"))
+                return int(start.split()[2]) * 512, info
+            esp, info = partition(1)
+            self.assertIn("EFI system partition", info)
+            installer, _ = partition(2)
+            with disk.open("rb") as image:
+                image.seek(esp + 82)
+                self.assertEqual(image.read(8), b"FAT32   ")
+                image.seek(installer)
+                self.assertEqual(image.read(iso.stat().st_size), iso.read_bytes())
+            fat = f"{disk}@@{esp}"
+            self.assertEqual(subprocess.check_output(["mcopy", "-i", fat, "::/EFI/BOOT/BOOTX64.EFI", "-"]),
+                             b"fixture loader")
+            absent = subprocess.run(["mcopy", "-i", fat, "::/EFI/nixos-installer-image", "-"],
+                                    capture_output=True)
+            self.assertNotEqual(absent.returncode, 0)

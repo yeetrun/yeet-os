@@ -15,16 +15,18 @@ curl -fL --retry 3 -o yeet-os-installer.iso https://github.com/yeetrun/yeet-os/r
 curl -fL --retry 3 -o SHA256SUMS https://github.com/yeetrun/yeet-os/releases/latest/download/SHA256SUMS
 ```
 
+Verify the download with `sha256sum -c SHA256SUMS` on Linux or `shasum -a 256 -c SHA256SUMS` on macOS. Continue when it prints `yeet-os-installer.iso: OK`.
+
 ### Headless installation
 
-You can install a server from your laptop over a wired LAN. Download `headless-usb` from the same release as the ISO. On macOS or Linux, verify the ISO checksum first, then pair it with an SSH public key you already use. The helper needs Python 3, OpenSSH and xorriso.
+You can install a server from your laptop over a wired LAN. Download `headless-usb` from the same release as the ISO. On macOS or Linux, verify the ISO checksum first, then pair it with an SSH public key you already use. Install Python 3, OpenSSH, xorriso, mtools and gptfdisk first. On macOS, `brew install xorriso mtools gptfdisk` supplies the image tools.
 
 ```sh
 curl -fL --retry 3 -o headless-usb https://github.com/yeetrun/yeet-os/releases/latest/download/headless-usb
 python3 headless-usb yeet-os-installer.iso --public-key ~/.ssh/id_ed25519.pub
 ```
 
-Flash **`yeet-usb/yeet-os-headless.iso`** to the USB stick, or attach that image to a VM. Boot the server from it, then open the installer from your laptop:
+Write **`yeet-usb/yeet-os-usb.img`** to the stick using the instructions below. For a VM with a virtual DVD drive, attach `yeet-usb/yeet-os-headless.iso`. Boot the server from it, then open the installer from your laptop:
 
 ```sh
 cd yeet-usb
@@ -35,43 +37,49 @@ SSH checks the installer’s host key against the pin saved in this folder. The 
 
 ### Make the installer USB
 
-Use a USB stick of at least 4 GB. Writing the image erases the entire stick. Run the checksum command for your platform and continue only when it prints `yeet-os-installer.iso: OK`. For a VM, verify the checksum and attach the ISO as a virtual DVD. You can skip the USB steps.
+Use a USB stick of at least 4 GB. Writing the image erases the entire stick. For a VM, verify the checksum and attach the ISO as a virtual DVD. You can skip the USB steps.
+
+For a UEFI server, use the USB disk image. It has a FAT32 EFI System Partition that firmware can find in its boot menu. If you paired a key above, use the image in `yeet-usb/`. For a console installation, verify the ISO first and make the USB image from it:
+
+```sh
+curl -fL --retry 3 -o headless-usb https://github.com/yeetrun/yeet-os/releases/latest/download/headless-usb
+python3 headless-usb yeet-os-installer.iso --usb-image yeet-os-usb.img
+```
 
 **Linux**
 
 ```sh
-sha256sum -c SHA256SUMS
 lsblk -o NAME,PATH,SIZE,MODEL,TRAN,MOUNTPOINTS
 ```
 
 Identify the stick by model and size. If you’re unsure, unplug it, run `lsblk` again, then plug it back in and compare. Unmount each mounted partition on the stick (for example, `sudo umount /dev/sdX1`). Replace `/dev/sdX` below with the **whole USB device** you identified.
 
 ```sh
-sudo dd if=yeet-os-installer.iso of=/dev/sdX bs=4M status=progress conv=fsync
+sudo dd if=yeet-os-usb.img of=/dev/sdX bs=4M status=progress conv=fsync
+sudo sgdisk -e /dev/sdX
 ```
 
-When `dd` finishes successfully, remove the stick.
+For a paired image, use `if=yeet-usb/yeet-os-usb.img` from the download directory. The second command moves the backup partition table to the end of the stick.
 
 **macOS**
 
 ```sh
-shasum -a 256 -c SHA256SUMS
 diskutil list external physical
 ```
 
-Find the USB by size and confirm its model with `diskutil info /dev/diskN`. Replace `N` in all three commands with that disk’s number. Use the whole disk (for example, `diskN` rather than a partition ending in `s1`). The write uses the raw device, `rdiskN`, for speed.
+Find the USB by size and confirm its model with `diskutil info /dev/diskN`. Use its whole-disk identifier in the command below. The helper confirms the disk before writing and ejects it when it finishes. Choose an unused output filename.
 
 ```sh
-diskutil unmountDisk /dev/diskN && sudo dd if=yeet-os-installer.iso of=/dev/rdiskN bs=4m && sync && diskutil eject /dev/diskN
+python3 headless-usb yeet-os-installer.iso --usb-image installer-for-stick.img --device /dev/diskN
 ```
 
-Press **Control-T** to see progress while `dd` runs. If macOS offers to initialize the finished stick, dismiss the prompt and eject it.
+For a paired installation, substitute `yeet-usb/yeet-os-headless.iso` for the input ISO. You can also give the pairing command `--device /dev/diskN` to pair and flash in one step. For a legacy BIOS machine, write the hybrid ISO directly.
 
 ### Install on the server
 
 You’ll need a spare disk of at least 10 GiB that you can erase, a wired network connection, and either a paired installer USB or access to the machine’s console. For SSH access after installation, have your GitHub username or an SSH public key handy. Yeet uses Tailscale to connect your laptop to the installed host. For automatic setup, create a Tailscale OAuth client with **Auth Keys write** and permission to assign your machine, Yeet server, and service tags. [Tailscale setup](yeet/website/docs/concepts/tailscale.mdx)
 
-1. **Boot the installer.** Write the ISO to a USB stick and boot from it, or attach it to a VM as a virtual DVD. The installer gets an IP address with DHCP. Press **N** at the console if you need to set an address yourself.
+1. **Boot the installer.** Boot from the USB stick you prepared, or attach the ISO to a VM as a virtual DVD. The installer gets an IP address with DHCP. Press **N** at the console if you need to set an address yourself.
 2. **Open the installer on your laptop.** For a paired USB, use the SSH command under [Headless installation](#headless-installation). For an ordinary USB, the console shows an SSH command like `ssh -p 2222 -t root@192.168.1.42` and a password for this boot. From the same LAN, run the command shown on **your** screen. Match the SSH fingerprint to the one on the console, then enter the password. The setup menu opens right in your terminal. You can also press **Enter** at the console to use the same menu there.
 3. **Choose where your apps will live.** For a new machine, select **Install a fresh host** and pick the OS disk to erase. If you’re replacing the boot disk of an existing Yeet host, choose **Recover an existing host** and follow the [disk recovery instructions](docs/install.md#move-an-existing-yeet-host-to-a-new-ssd). For a single-disk machine, choose **Keep both on the OS disk**. If you want to be able to replace the boot disk later, put both Yeet’s host data and your app files on separate ZFS storage.
 4. **Set up access and install.** Choose a hostname and network settings, then choose **Import keys from GitHub** and enter your username. Review the fingerprint of each key and choose the ones you use. You can also paste a public key. Set a password for the local console. Review the disk selection before confirming. Choose **Connect the machine, Yeet server and services** and paste your OAuth client secret. For a machine named `minilab`, setup suggests `yeet-minilab` for the Yeet server. Both names are editable.

@@ -7,6 +7,7 @@ let
     "|${cfg.dataDir}/tsnet/tailscaled.state"
     "|/run/yeet-enrollment.env"
   ];
+  setupNetwork = "${pkgs.bash}/bin/bash ${../yeet/pkg/netns/netns-scripts/yeet-ns}";
   runtimeTools = with pkgs; [
     package bubblewrap coreutils bash iproute2 iptables ipset nftables procps
     gawk gnugrep gnused dhcpcd util-linux shadow getent docker-compose
@@ -83,6 +84,10 @@ in {
     environment.etc."docker/daemon.json".text = builtins.toJSON config.virtualisation.docker.daemon.settings;
     environment.etc."yeet-os/vm-lan-bridge" = lib.mkIf (cfg.lanBridge != null) { text = cfg.lanBridge + "\n"; };
     environment.etc."yeet-os/managed".text = "Catch is managed by NixOS.\n";
+    time.timeZone = lib.mkDefault "Etc/UTC";
+    # The sandbox can read /etc/ssl/certs but cannot follow links into /nix/store.
+    environment.etc."ssl/certs/ca-certificates.crt".mode = "0444";
+    environment.etc."ssl/certs/ca-bundle.crt".mode = "0444";
     environment.etc."yeet-os/sandbox-bin".source = sandboxBin;
     environment.etc."yeet-os/sandbox-lib".source = pkgs.runCommand "yeet-sandbox-lib" {} ''
       mkdir "$out"
@@ -138,6 +143,9 @@ in {
     };
     systemd.services.yeet-ns = {
       description = "Yeet service network";
+      # Stopping this unit also stops live payloads that require it. The
+      # setup script can refresh the current links and firewall in place.
+      reloadIfChanged = true;
       wantedBy = [ "multi-user.target" ];
       before = [ "catch.service" "yeet-docker-prereqs.target" "docker.service" ];
       after = [ "systemd-sysctl.service" "firewall.service" ];
@@ -146,7 +154,8 @@ in {
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
-        ExecStart = "${pkgs.bash}/bin/bash ${../yeet/pkg/netns/netns-scripts/yeet-ns}";
+        ExecStart = setupNetwork;
+        ExecReload = setupNetwork;
       };
     };
     systemd.targets.yeet-docker-prereqs = {
@@ -157,6 +166,7 @@ in {
     };
     systemd.services.yeet-dns = {
       description = "DNS for Yeet services";
+      stopIfChanged = false;
       requires = [ "yeet-ns.service" ];
       after = [ "yeet-ns.service" ];
       before = [ "catch.service" ];
@@ -181,6 +191,9 @@ in {
     };
     systemd.services.catch = {
       description = "Yeet host service";
+      # Restart as one systemd transaction so active dependent services
+      # participate in the restart after the new units are loaded.
+      stopIfChanged = false;
       wantedBy = [ "multi-user.target" ];
       wants = [ "network-online.target" ];
       after = [ "network-online.target" "containerd.service" "systemd-tmpfiles-setup.service" ];

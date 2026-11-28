@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -298,10 +299,28 @@ func (s *Server) preflightCanonicalSandboxGenerationActivation(
 	if err != nil {
 		return fmt.Errorf("rebuild service %q generation %d sandbox unit: %w", service.Name, generation, err)
 	}
-	if rendered != string(target.raw) {
+	projected, err := svc.AdaptHostUnit(string(target.raw))
+	if err != nil {
+		return err
+	}
+	if rendered != projected {
 		return fmt.Errorf("service %q generation %d sandbox unit does not match its exact policy and artifacts", service.Name, generation)
 	}
-	if err := verifyStagedServiceSandboxMutation(ctx, service.Name, target.unitPath, renderedPlan, target.identity, target.policy.State == "on"); err != nil {
+	unitPath := target.unitPath
+	if projected != string(target.raw) {
+		// systemd-analyze checks executable paths. Verify the same bytes the
+		// installer will activate, without rewriting the saved generation.
+		dir, err := os.MkdirTemp("", "yeet-verify-unit-")
+		if err != nil {
+			return err
+		}
+		defer func() { _ = os.RemoveAll(dir) }()
+		unitPath = filepath.Join(dir, filepath.Base(unitPath))
+		if err := os.WriteFile(unitPath, []byte(projected), 0600); err != nil {
+			return err
+		}
+	}
+	if err := verifyStagedServiceSandboxMutation(ctx, service.Name, unitPath, renderedPlan, target.identity, target.policy.State == "on"); err != nil {
 		return fmt.Errorf("verify service %q generation %d sandbox activation: %w", service.Name, generation, err)
 	}
 	return serviceSandboxMutationContext(ctx)

@@ -27,6 +27,51 @@ def external_usb(device, image_size):
     return info
 
 
+def usb_image(iso, image, size=None):
+    """Create a UEFI removable disk without mounting an image or needing root."""
+    for tool in ("xorriso", "mformat", "mmd", "mcopy", "sgdisk"):
+        if not shutil.which(tool):
+            raise ValueError("UEFI USB images require xorriso, mtools and gptfdisk (sgdisk)")
+    sector = 512
+    mib = 1024 * 1024
+    esp_size = 128 * mib
+    iso_offset = mib + esp_size
+    iso_size = iso.stat().st_size
+    minimum = ((iso_offset + iso_size + mib - 1) // mib + 1) * mib
+    size = minimum if size is None else size
+    if iso_size % sector or size % sector or size < minimum:
+        raise ValueError("invalid ISO size or USB too small for the EFI partition")
+    with tempfile.TemporaryDirectory(dir=image.parent) as tmp:
+        stage = Path(tmp)
+        boot = stage / "BOOT"
+        subprocess.run(["xorriso", "-osirrox", "on", "-indev", str(iso),
+                        "-extract", "/EFI/BOOT", str(boot)], check=True)
+        if not (boot / "BOOTX64.EFI").is_file():
+            raise ValueError("ISO is missing the x86-64 removable EFI loader")
+        esp = stage / "esp"
+        with esp.open("xb") as f:
+            f.truncate(esp_size)
+        subprocess.run(["mformat", "-i", str(esp), "-F", "-v", "YEETUSB", "::"], check=True)
+        subprocess.run(["mmd", "-i", str(esp), "::/EFI"], check=True)
+        subprocess.run(["mcopy", "-i", str(esp), "-s", str(boot), "::/EFI/"], check=True)
+        disk = stage / "disk"
+        with disk.open("xb") as f:
+            f.truncate(size)
+        end = (iso_offset + iso_size) // sector - 1
+        subprocess.run(["sgdisk", "--clear",
+                        f"--new=1:2048:{iso_offset // sector - 1}", "--typecode=1:ef00",
+                        "--change-name=1:EFI System Partition",
+                        f"--new=2:{iso_offset // sector}:{end}", "--typecode=2:8300",
+                        "--change-name=2:Yeet OS installer", str(disk)], check=True)
+        with disk.open("r+b") as dest:
+            for source, offset in ((esp, mib), (iso, iso_offset)):
+                dest.seek(offset)
+                with source.open("rb") as src:
+                    shutil.copyfileobj(src, dest, 4 * mib)
+        # Atomic and refuses to overwrite an existing file or device.
+        os.link(disk, image)
+
+
 def flash(device, image):
     info = external_usb(device, image.stat().st_size)
     label = info.get("MediaName") or info.get("IORegistryEntryName") or device
@@ -59,7 +104,7 @@ def authorized_keys(public_keys):
     return "\n".join(entries) + "\n"
 
 
-def pair(iso, public_keys, out):
+def pair(iso, public_keys, out, *, iso_only=False, size=None):
     if not shutil.which("xorriso"):
         raise ValueError("install xorriso first (on macOS: brew install xorriso)")
     keys = authorized_keys(public_keys)
@@ -90,6 +135,9 @@ def pair(iso, public_keys, out):
                         "-rm", "/yeet-headless-format", "--",
                         "-map", str(media), "/yeet-headless",
                         "-boot_image", "any", "replay", "-commit", "-end"], check=True)
+        if not iso_only:
+            disk = kit / "yeet-os-usb.img"
+            usb_image(image, disk, size)
         (kit / "known_hosts").write_text("[yeet-os.local]:2222 " + public)
         # OpenSSH expands percent tokens in IdentityFile. Quote a literal path.
         pub = public_keys[0]
@@ -118,7 +166,7 @@ def pair(iso, public_keys, out):
         except OSError:
             out.rmdir()
             raise
-    return out / image.name
+    return out / (image.name if iso_only else disk.name)
 
 
 def main():
@@ -128,13 +176,29 @@ def main():
                         help="authorize this SSH public key (repeatable; defaults to ~/.ssh/id_ed25519.pub)")
     parser.add_argument("--output", type=Path, default=Path("yeet-usb"), help="new private folder")
     parser.add_argument("--device", help="also write the image to this whole external USB disk on macOS")
+    parser.add_argument("--usb-image", type=Path, metavar="FILE",
+                        help="convert an existing generic or paired ISO into a UEFI USB disk image without pairing again")
+    parser.add_argument("--iso-only", action="store_true", help="pair a virtual DVD without creating a USB disk image")
     args = parser.parse_args()
+    if args.iso_only and (args.usb_image or args.device):
+        parser.error("--iso-only is for virtual DVDs")
     os.umask(0o077)
     out = args.output.expanduser().absolute()
-    if args.device:
-        external_usb(args.device, args.iso.stat().st_size)
+    info = external_usb(args.device, args.iso.stat().st_size) if args.device else {}
+    if info and info.get("DeviceBlockSize") != 512:
+        raise ValueError("this USB image requires a device with 512-byte logical sectors")
+    if args.usb_image:
+        if args.public_key:
+            parser.error("--usb-image converts an existing ISO; pair it first to add keys")
+        image = args.usb_image.expanduser().absolute()
+        usb_image(args.iso.resolve(strict=True), image, info.get("TotalSize"))
+        print(f"UEFI USB image: {image}", flush=True)
+        if args.device:
+            flash(args.device, image)
+        return
     public_keys = args.public_key or [Path.home() / ".ssh/id_ed25519.pub"]
-    image = pair(args.iso.resolve(strict=True), [p.expanduser().absolute() for p in public_keys], out)
+    image = pair(args.iso.resolve(strict=True), [p.expanduser().absolute() for p in public_keys], out,
+                 iso_only=args.iso_only, size=info.get("TotalSize"))
     print(f"Paired image: {image}", flush=True)
     if args.device:
         flash(args.device, image)

@@ -14,6 +14,8 @@ import (
 	"sort"
 	"strconv"
 	"syscall"
+
+	"github.com/yeetrun/yeet/pkg/svc"
 )
 
 const (
@@ -58,22 +60,6 @@ type serviceSandboxPlanDeps struct {
 	pathPresent func(string) bool
 }
 
-var serviceSandboxFixedEtcPaths = []string{
-	"/etc/ld.so.cache",
-	"/etc/ld.so.conf",
-	"/etc/ld.so.conf.d",
-	"/etc/nsswitch.conf",
-	"/etc/passwd",
-	"/etc/group",
-	"/etc/hosts",
-	"/etc/localtime",
-	"/etc/timezone",
-	"/etc/os-release",
-	"/etc/ssl/certs",
-	"/etc/ssl/openssl.cnf",
-	"/etc/ca-certificates.conf",
-}
-
 func buildServiceSandboxPlan(req serviceSandboxPlanRequest) (serviceSandboxPlan, error) {
 	return buildServiceSandboxPlanWith(req, defaultServiceSandboxPlanDeps())
 }
@@ -91,17 +77,23 @@ func buildServiceSandboxPlanWith(req serviceSandboxPlanRequest, deps serviceSand
 		"--hostname", req.Hostname,
 		"--new-session", "--die-with-parent",
 	}
-	mounts := make([]serviceSandboxMount, 0, 8+len(serviceSandboxFixedEtcPaths)+len(req.Policy.ReadOnly)+len(req.Policy.Writable))
+	etcMounts := svc.SandboxEtcMounts()
+	mounts := make([]serviceSandboxMount, 0, 8+len(etcMounts)+len(req.Policy.ReadOnly)+len(req.Policy.Writable))
 
 	for _, mount := range sandboxRuntimeMounts(deps.pathPresent) {
 		appendServiceSandboxBind(&args, &mounts, mount.Source, mount.Destination, false, "bind")
 	}
 	args = append(args, sandboxRuntimeEnvironment()...)
-	for _, path := range serviceSandboxFixedEtcPaths {
-		if !deps.pathPresent(path) {
-			continue
+	for _, mount := range etcMounts {
+		path := mount.Path
+		if packagedRunner != "" {
+			args = append(args, mount.BindFlag(), path, path)
+			if !mount.Optional || deps.pathPresent(path) {
+				mounts = append(mounts, serviceSandboxMount{Source: path, Destination: path, Kind: "bind"})
+			}
+		} else if deps.pathPresent(path) {
+			appendServiceSandboxBind(&args, &mounts, path, path, false, "bind")
 		}
-		appendServiceSandboxBind(&args, &mounts, path, path, false, "bind")
 	}
 	appendServiceSandboxBind(&args, &mounts, req.ResolverSource, "/etc/resolv.conf", false, "bind")
 	appendServiceSandboxBind(&args, &mounts, req.Payload, req.Payload, false, "bind")
@@ -224,9 +216,12 @@ func validateServiceSandboxManagedPaths(req serviceSandboxPlanRequest) error {
 }
 
 func validateServiceSandboxMandatoryCollisions(req serviceSandboxPlanRequest, policy serviceSandboxPolicy) error {
-	mandatory := make([]string, 0, 12+len(serviceSandboxFixedEtcPaths))
+	etcMounts := svc.SandboxEtcMounts()
+	mandatory := make([]string, 0, 12+len(etcMounts))
 	mandatory = append(mandatory, "/usr", "/bin", "/sbin", "/lib", "/lib64")
-	mandatory = append(mandatory, serviceSandboxFixedEtcPaths...)
+	for _, mount := range etcMounts {
+		mandatory = append(mandatory, mount.Path)
+	}
 	mandatory = append(mandatory, "/etc/resolv.conf", req.Payload, req.DataDir, "/proc", "/dev", "/tmp", "/run")
 	for _, exposure := range append(append([]serviceSandboxExposure(nil), policy.ReadOnly...), policy.Writable...) {
 		for _, destination := range mandatory {

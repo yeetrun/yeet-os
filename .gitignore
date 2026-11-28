@@ -3,6 +3,8 @@
 
 # Local installer builds, enrollment keys and unattended installation media.
 *.iso
+*.img
+/yeet-usb/
 *.qcow2
 *.key
 *.pem

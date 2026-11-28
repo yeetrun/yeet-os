@@ -11,7 +11,7 @@
         root = ./.;
         fileset = nixpkgs.lib.fileset.unions [
           ./VERSION ./yeet/VERSION ./flake.nix ./flake.lock ./.tack/pins.toml ./.tack/pins.lock.json
-          ./nix ./installer ./yeet/cmd ./yeet/pkg
+          ./nix ./installer ./tests/lan-container.nix ./yeet/cmd ./yeet/pkg
           ./yeet/flake.nix ./yeet/flake.lock ./yeet/overlay.nix ./yeet/package.nix
           ./yeet/go.mod ./yeet/go.sum ./yeet/README.md ./yeet/website/docs
         ];
@@ -59,6 +59,9 @@
           exec ${pkgs.python3}/bin/python3 -B ${./installer}/prepare.py --source "path:${self.outPath}" "$@"
         '';
       in { prepare = { type = "app"; program = "${prepare}/bin/yeet-os-prepare"; }; });
+      checks.x86_64-linux.lan-container = import ./tests/lan-container.nix {
+        pkgs = nixpkgs.legacyPackages.x86_64-linux;
+      };
       nixosModules.default.imports = [ packagesModule ./nix/host.nix ];
       nixosConfigurations = each host // { yeet-uefi = installed null "uefi"; yeet-bios = installed null "bios"; };
       packages = each (system: {

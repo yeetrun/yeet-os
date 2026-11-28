@@ -6,6 +6,7 @@ package catch
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -752,7 +753,50 @@ type isoConcreteReconcileSteps struct {
 }
 
 func (s *Server) reconcileISONetworks(ctx context.Context) error {
+	// Consume the installer's explicit boot selection while Catch is the
+	// exclusive writer, before reconciliation is allowed to resume workloads.
+	if err := s.applyRecoveryStops(); err != nil {
+		return fmt.Errorf("restore native startup selections: %w", err)
+	}
 	return s.reconcileISONetworksWith(ctx, &isoConcreteReconcileSteps{server: s})
+}
+
+func (s *Server) applyRecoveryStops() error {
+	if s.cfg.RootDir == "" {
+		return nil
+	}
+	filename := filepath.Join(s.cfg.RootDir, "host-systemd", "recovery-stopped.json")
+	raw, err := os.ReadFile(filename)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var generations map[string]int
+	if err := json.Unmarshal(raw, &generations); err != nil {
+		return err
+	}
+	_, err = s.cfg.DB.MutateData(func(data *db.Data) error {
+		return stopRecoveredGenerations(data, generations)
+	})
+	if err != nil {
+		return err
+	}
+	return os.Remove(filename)
+}
+
+func stopRecoveredGenerations(data *db.Data, generations map[string]int) error {
+	for name, generation := range generations {
+		service := data.Services[name]
+		if service == nil || service.ServiceType != db.ServiceTypeSystemd || service.Generation != generation || service.ISO == nil {
+			return fmt.Errorf("saved native generation changed for %q", name)
+		}
+		if !service.ISO.RemoveRequested && service.ISO.State == string(iso.StateReady) {
+			service.ISO.State = string(iso.StateStopped)
+		}
+	}
+	return nil
 }
 
 func (r *isoConcreteReconcileSteps) ValidatePool(context.Context) error {

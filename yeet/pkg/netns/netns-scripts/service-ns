@@ -38,10 +38,26 @@ cleanup_netns_resolv_conf() {
     rmdir "$resolver_dir" 2>/dev/null || true
 }
 
+# Network namespaces share /run. Give each service its own DHCP control
+# socket so its requests cannot be handled by the host DHCP manager.
+service_dhcp() {
+    local runtime="/run/yeet-dhcpcd/$NS_NAME"
+    mkdir -p /run/dhcpcd "$runtime"
+    chown --reference=/run/dhcpcd "$runtime"
+    ip netns exec "$NS_NAME" unshare --mount --propagation private -- sh -ec '
+        mount --bind "$1" /run/dhcpcd
+        shift
+        exec dhcpcd --nohook resolv.conf "$@"
+    ' sh "$runtime" "$@"
+}
+
 if [ "$1" == "cleanup" ]; then
     if [ -n "$MACVLAN_INTERFACE" ]; then
-        ip netns exec "$NS_NAME" dhcpcd --nohook resolv.conf -k "$MACVLAN_INTERFACE" || true
+        service_dhcp -k "$MACVLAN_INTERFACE" || true
         ip netns exec "$NS_NAME" ip link del "$MACVLAN_INTERFACE" || true
+    fi
+    if [ -n "$TAILSCALE_TAP_INTERFACE" ]; then
+        service_dhcp -k "$TAILSCALE_TAP_INTERFACE" || true
     fi
     ip netns del $NS_NAME || true
     cleanup_netns_resolv_conf
@@ -97,18 +113,36 @@ if [ -n "$SERVICE_IP" ]; then
 fi
 
 if [ -n "$MACVLAN_PARENT" ] && [ -n "$MACVLAN_MAC" ]; then
-    ip link del $MACVLAN_INTERFACE || true
-    if [ -n "$MACVLAN_VLAN" ]; then
-        ip link add link $MACVLAN_PARENT name $MACVLAN_PARENT.$MACVLAN_VLAN type vlan id $MACVLAN_VLAN || true
-        ip link set $MACVLAN_PARENT.$MACVLAN_VLAN up
-        ip link add $MACVLAN_INTERFACE link $MACVLAN_PARENT.$MACVLAN_VLAN type macvlan mode bridge
+    if [ -d "/sys/class/net/$MACVLAN_PARENT/bridge" ]; then
+        # A veth crosses the namespace boundary with fresh conntrack metadata.
+        # A macvlan on a Linux bridge can carry the host's reply tracking into
+        # this namespace, preventing reverse NAT to the Docker container.
+        peer="yv-l${MACVLAN_INTERFACE#ymv-}"
+        lan="$MACVLAN_INTERFACE"
+        if [ -n "$MACVLAN_VLAN" ]; then lan="ylv-${MACVLAN_INTERFACE#ymv-}"; fi
+        ip link add "$peer" type veth peer name "$lan" netns "$NS_NAME"
+        ip link set "$peer" master "$MACVLAN_PARENT"
+        if [ -n "$MACVLAN_VLAN" ]; then
+            if [ "$(cat "/sys/class/net/$MACVLAN_PARENT/bridge/vlan_filtering")" = 1 ]; then
+                bridge vlan add dev "$peer" vid "$MACVLAN_VLAN"
+            fi
+            ip -n "$NS_NAME" link set "$lan" up
+            ip -n "$NS_NAME" link add link "$lan" name "$MACVLAN_INTERFACE" type vlan id "$MACVLAN_VLAN"
+        fi
+        ip link set "$peer" up
     else
-        ip link add $MACVLAN_INTERFACE link $MACVLAN_PARENT type macvlan mode bridge
+        parent="$MACVLAN_PARENT"
+        if [ -n "$MACVLAN_VLAN" ]; then
+            parent="$MACVLAN_PARENT.$MACVLAN_VLAN"
+            ip link show "$parent" >/dev/null 2>&1 || ip link add link "$MACVLAN_PARENT" name "$parent" type vlan id "$MACVLAN_VLAN"
+            ip link set "$parent" up
+        fi
+        ip link add "$MACVLAN_INTERFACE" link "$parent" type macvlan mode bridge
+        ip link set "$MACVLAN_INTERFACE" netns "$NS_NAME"
     fi
-    ip link set $MACVLAN_INTERFACE address $MACVLAN_MAC
-    ip link set $MACVLAN_INTERFACE netns $NS_NAME
+    ip -n "$NS_NAME" link set "$MACVLAN_INTERFACE" address "$MACVLAN_MAC"
     ip netns exec $NS_NAME ip link set $MACVLAN_INTERFACE up
-    ip netns exec "$NS_NAME" dhcpcd --nohook resolv.conf "$MACVLAN_INTERFACE"
+    service_dhcp "$MACVLAN_INTERFACE"
 fi
 
 if [ -n "$TAILSCALE_TAP_INTERFACE" ]; then
@@ -122,7 +156,7 @@ if [ -n "$TAILSCALE_TAP_INTERFACE" ]; then
 
     # Configure it
     ip netns exec "$NS_NAME" ip link set "$TAILSCALE_TAP_INTERFACE" up
-    ip netns exec "$NS_NAME" dhcpcd --nohook resolv.conf "$TAILSCALE_TAP_INTERFACE"
+    service_dhcp "$TAILSCALE_TAP_INTERFACE"
 fi
 
 if [ -n "$RESOLV_CONF" ]; then

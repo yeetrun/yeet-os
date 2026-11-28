@@ -75,6 +75,10 @@ in {
     path = [ config.boot.zfs.package ];
     script = unlock "" encryptionRoots;
   };
+  systemd.services.zrepl = lib.mkIf (encrypted && config.services.zrepl.enable) {
+    requires = [ "yeet-zfs-unlock.service" ];
+    after = [ "yeet-zfs-unlock.service" ];
+  };
   boot.zfs.forceImportRoot = false;
   boot.zfs.forceImportAll = false;
   fileSystems = builtins.listToAttrs (map (s: {
