@@ -38,6 +38,7 @@ def release_files(directory, version):
 
     checked("yeet-os-installer.iso", "SHA256SUMS")
     add("install.sh", digest(ROOT / "yeet/install.sh"))
+    add("headless-usb", digest(ROOT / "tools/headless-usb"))
     for os_name in ("darwin", "linux"):
         for arch in ("amd64", "arm64"):
             name = f"yeet-{os_name}-{arch}.tar.gz"

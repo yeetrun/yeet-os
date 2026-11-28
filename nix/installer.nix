@@ -17,14 +17,27 @@ in {
   isoImage.storeContents = [ profiles.uefi profiles.bios setup ];
   nix.settings.experimental-features = [ "nix-command" "flakes" ];
   boot.kernelParams = [ "console=ttyS0,115200" "console=tty0" ];
+  networking.hostName = lib.mkIf (machine == null) (lib.mkForce "yeet-os");
+  services.avahi = lib.mkIf (machine == null) {
+    enable = true;
+    openFirewall = true;
+    wideArea = false;
+    publish = { enable = true; addresses = true; };
+  };
+  isoImage.contents = lib.optional (machine == null) {
+    source = pkgs.writeText "yeet-headless-format" "1\n";
+    target = "/yeet-headless-format";
+  };
   services.openssh = { enable = true; } // lib.optionalAttrs (machine == null) {
     ports = [ 2222 ];
     openFirewall = true;
     startWhenNeeded = false;
     hostKeys = [ { type = "ed25519"; path = "/etc/ssh/ssh_host_ed25519_key"; } ];
+    generateHostKeys = false;
+    authorizedKeysFiles = lib.mkForce [ "/run/yeet-installer-login/authorized_keys" ];
+    extraConfig = "Include /run/yeet-installer-login/*.conf";
     settings = {
       AllowUsers = [ "root" ];
-      AuthenticationMethods = "password";
       PermitRootLogin = "yes";
       PasswordAuthentication = true;
       KbdInteractiveAuthentication = false;
@@ -34,14 +47,14 @@ in {
     };
   };
   systemd.services.sshd = lib.mkIf (machine == null) {
-    requires = [ "yeet-installer-password.service" ];
-    after = [ "yeet-installer-password.service" ];
+    requires = [ "yeet-installer-login.service" ];
+    after = [ "yeet-installer-login.service" ];
     unitConfig = {
       ConditionPathExists = "!/dev/disk/by-label/YEETSEED";
       ConditionKernelCommandLine = "!yeet.install=auto";
     };
   };
-  systemd.services.yeet-installer-password = lib.mkIf (machine == null) {
+  systemd.services.yeet-installer-login = lib.mkIf (machine == null) {
     after = [ "systemd-udev-settle.service" ];
     wants = [ "systemd-udev-settle.service" ];
     serviceConfig = {
@@ -54,10 +67,26 @@ in {
     script = ''
       set -eu
       directory=/run/yeet-installer-login
-      password=$(${pkgs.openssl}/bin/openssl rand -hex 10)
-      printf 'root:%s\n' "$password" | ${pkgs.shadow}/bin/chpasswd
-      printf '%s\n' "$password" > "$directory/password.tmp"
-      mv "$directory/password.tmp" "$directory/password"
+      media=/iso/yeet-headless
+      hostkey=/etc/ssh/ssh_host_ed25519_key
+      mkdir -p /etc/ssh
+      if test -e "$media"; then
+        install -m 0600 "$media/host_key" "$hostkey"
+        ${pkgs.openssh}/bin/ssh-keygen -y -P "" -f "$hostkey" > "$hostkey.pub"
+        grep -q '^ssh-ed25519 ' "$hostkey.pub"
+        install -m 0600 "$media/authorized_keys" "$directory/authorized_keys"
+        ${pkgs.openssh}/bin/ssh-keygen -lf "$directory/authorized_keys" >/dev/null
+        echo 'AuthenticationMethods publickey' > "$directory/auth.conf"
+      else
+        if ! test -s "$hostkey"; then
+          ${pkgs.openssh}/bin/ssh-keygen -q -t ed25519 -N "" -f "$hostkey"
+        fi
+        password=$(${pkgs.openssl}/bin/openssl rand -hex 10)
+        printf 'root:%s\n' "$password" | ${pkgs.shadow}/bin/chpasswd
+        printf '%s\n' "$password" > "$directory/password.tmp"
+        mv "$directory/password.tmp" "$directory/password"
+        echo 'AuthenticationMethods password' > "$directory/auth.conf"
+      fi
     '';
   };
   services.qemuGuest.enable = true;

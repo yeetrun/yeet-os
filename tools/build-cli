@@ -19,3 +19,4 @@ for os in darwin linux; do
   done
 done
 cp install.sh "$out/install.sh"
+cp "$root/tools/headless-usb" "$out/headless-usb"

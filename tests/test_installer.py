@@ -156,6 +156,18 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(ui.choose.call_args.args[1:3], ("Key verified", "tank/apps is unlocked."))
         ui.s.timeout.assert_called_with(-1)
 
+    def test_headless_key_upload_keeps_workstation_pin(self):
+        import setup
+        ui = object.__new__(setup.Console)
+        ui.s, ui.page, ui.choose = Mock(), Mock(), Mock()
+        ui.s.getmaxyx.return_value = (24, 100)
+        ui.s.getch.return_value = -1
+        with tempfile.TemporaryDirectory() as tmp, patch.object(setup, "HEADLESS_MEDIA", Path(tmp)):
+            with patch.dict(setup.os.environ, SSH_CONNECTION="192.0.2.1 30000 192.0.2.2 2222"):
+                ui.wait_for_zfs_key("tank/apps", Mock(side_effect=[False, True]))
+        self.assertIn("ssh -F ssh_config -T -p 2222 root@yeet-os.local yeet-zfs-key tank/apps",
+                      ui.page.call_args.args[2])
+
     def test_key_upload_uses_the_address_reached_over_ssh(self):
         import setup
 

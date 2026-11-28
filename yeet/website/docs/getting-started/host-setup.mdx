@@ -3,7 +3,18 @@ title: Host setup
 description: Install a Yeet OS host and connect your workstation.
 ---
 
-Boot the installer, then open the setup menu over SSH using the address and temporary password shown on the console. Choose the OS disk, storage for your apps and a name for the Yeet server. See the [Yeet OS installation guide](https://github.com/yeetrun/yeet-os#install-yeet-os) for disk recovery and Tailscale setup.
+With a monitor attached, boot the installer and connect over SSH using the address and temporary password shown on the console. Choose the OS disk, storage for your apps and a name for the Yeet server. See the [Yeet OS installation guide](https://github.com/yeetrun/yeet-os#install-yeet-os) for disk recovery and Tailscale setup.
+
+## Headless installation
+
+Pair the generic installer with your existing SSH public key using the `headless-usb` helper from the same release. Flash the paired image, boot the server on Ethernet, then run these commands from your laptop on the same LAN:
+
+```sh
+cd yeet-usb
+ssh -F ssh_config -t yeet-os.local
+```
+
+SSH verifies the installer’s identity and opens the setup menu. You can authorize additional operators when you pair the USB. [Headless installation guide](https://github.com/yeetrun/yeet-os/blob/main/docs/install.md#make-a-headless-installer-usb)
 
 ## Connect your workstation
 

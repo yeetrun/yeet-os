@@ -12,6 +12,35 @@ Choose a hostname and DHCP or static IPv4 for the installed host. At **SSH into 
 
 You can also choose **Paste a public key** or **Use the local console only**. Set a separate local console password. To join Tailscale, open the login URL or scan the QR code when prompted, or paste a single-use preauthorized, non-ephemeral auth key for `tag:catch` during setup. The installed system accepts SSH keys on port 22. [Tailscale permissions](../yeet/website/docs/concepts/tailscale.mdx)
 
+## Make a headless installer USB
+
+Download the generic installer ISO, `SHA256SUMS`, and `headless-usb` from the [same release](https://github.com/yeetrun/yeet-os/releases/latest). A release that includes the helper supports pairing. Verify the ISO on macOS with `shasum -a 256 -c SHA256SUMS` or on Linux with `sha256sum -c SHA256SUMS`. You’ll need Python 3, OpenSSH and xorriso on your workstation. On macOS, `brew install xorriso` installs xorriso.
+
+From the folder with the downloads, run:
+
+```sh
+python3 headless-usb yeet-os-installer.iso --public-key ~/.ssh/id_ed25519.pub --output ~/yeet-usb
+```
+
+Choose the public half of the SSH key you already use to log in to servers. The default is `~/.ssh/id_ed25519.pub`. For a shared install, repeat `--public-key` for each operator. For example:
+
+```sh
+python3 headless-usb yeet-os-installer.iso --public-key ~/.ssh/homelab.pub --public-key ./teammate.pub
+```
+
+The helper writes the new ISO, `ssh_config`, and `known_hosts` into the output folder (default `./yeet-usb`). Each login private key stays with its owner. The generated SSH configuration selects the first identity. Give another authorized operator copies of `ssh_config` and `known_hosts` through a trusted channel. From that folder they can run `ssh -F ssh_config -i ~/.ssh/their-key -t yeet-os.local`. Keep the paired ISO and stick private because they contain the installer’s own private host key. Make a fresh image for each server.
+
+On macOS, you can add `--device /dev/diskN` when making the image. Identify the USB with `diskutil list external physical` first. The helper asks you to confirm the disk before erasing it. Otherwise write **yeet-os-headless.iso** from your output folder using the [USB instructions](../README.md#make-the-installer-usb). The published ISO checksum applies to the original download.
+
+Plug the stick into the server, connect wired Ethernet and select USB in the firmware boot order. The installer boot menu continues on its own. From the same LAN (with DHCP and multicast DNS), open the wizard:
+
+```sh
+cd ~/yeet-usb
+ssh -F ssh_config -t yeet-os.local
+```
+
+SSH checks the saved host key and accepts only your paired login key. If your key has a passphrase, unlock it on the workstation. Keep the USB folder as the working directory in a second terminal when sending a ZFS key. During setup you still choose the installed host's name and login keys. If the name doesn't resolve, check that multicast DNS reaches the installer and that another device isn't using the name. The IP printed on the console or in your DHCP leases can also be used with the same pin: `ssh -F ssh_config -o Hostname=192.0.2.10 -o 'HostKeyAlias=[yeet-os.local]:2222' -t yeet-os.local` (substitute the actual IP). A host-key mismatch means you should check which stick and machine you are connecting to. An unpaired generic stick offers the console-password flow above.
+
 ## Prepare a private installer
 
 Use this option for a machine you want to reach over Tailscale as soon as it boots. The workstation needs Nix with flakes and access to an x86-64 Linux builder. A Mac can run the wizard and use a configured remote Linux builder.

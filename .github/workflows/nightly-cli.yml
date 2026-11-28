@@ -26,4 +26,4 @@ jobs:
           if ! gh release view nightly >/dev/null 2>&1; then
             gh release create nightly --verify-tag --prerelease --latest=false --title "Nightly CLI" --notes "Workstation builds from main."
           fi
-          gh release upload nightly dist/* --clobber
+          gh release upload nightly dist/install.sh dist/yeet-*.tar.gz dist/yeet-*.tar.gz.sha256 --clobber

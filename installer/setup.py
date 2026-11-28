@@ -79,7 +79,12 @@ def live_addresses():
     return installer_addresses(json.loads(run("ip", "-j", "address", "show", "up", "scope", "global")))
 
 
+HEADLESS_MEDIA = Path("/iso/yeet-headless")
+
+
 def installer_ssh_endpoints():
+    if HEADLESS_MEDIA.is_dir():
+        return [("yeet-os.local", 2222)]
     if Path("/etc/yeet-machine.json").exists():
         # Prepared media forwards tailnet port 22 to a loopback-only sshd.
         ready = Path("/run/yeet-live/ready")
@@ -444,7 +449,10 @@ class Console:
             while True:
                 addresses = live_addresses()
                 commands = [f"ssh -p 2222 -t root@{addr}" for addr in addresses]
-                if password_file.is_file() and host_key.is_file() and commands:
+                if HEADLESS_MEDIA.is_dir() and host_key.is_file() and commands:
+                    lines = ["From your headless USB folder on your laptop:",
+                             "ssh -F ssh_config -t yeet-os.local"]
+                elif password_file.is_file() and host_key.is_file() and commands:
                     fingerprint = run("ssh-keygen", "-lf", str(host_key)).split()[1]
                     lines = commands + [
                         "Password: " + password_file.read_text().strip(),
@@ -481,7 +489,7 @@ class Console:
             index = self.choose("ZFS KEYS", "Which installer address can your workstation reach?",
                                 "", [host for host, _ in endpoints])
         host, port = endpoints[index]
-        ssh = ["ssh", "-T"] + (["-p", str(port)] if port != 22 else [])
+        ssh = ["ssh"] + (["-F", "ssh_config"] if HEADLESS_MEDIA.is_dir() else []) + ["-T"] + (["-p", str(port)] if port != 22 else [])
         command = shlex.join([*ssh, "root@" + host, "yeet-zfs-key", dataset]) + " < KEYFILE"
         self.s.timeout(500)
         try:
