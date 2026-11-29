@@ -247,7 +247,24 @@ def version_tuple(value):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    if sys.argv[1:2] == ["skill"]:
+        parser = argparse.ArgumentParser(
+            prog="yeet-os skill",
+            description="Read the bundled host administration guide.",
+        )
+        parser.add_argument(
+            "action", choices=["show"], help="print the guide as Markdown"
+        )
+        parser.parse_args(sys.argv[2:])
+        guide = Path(__file__).with_name("agent-guide.md")
+        sys.stdout.write(guide.read_text(encoding="utf-8"))
+        return
+
+    parser = argparse.ArgumentParser(
+        prog="yeet-os",
+        description=__doc__,
+        epilog="Run 'yeet-os skill show' to read the bundled host administration guide.",
+    )
     parser.add_argument(
         "command", choices=["status", "check", "upgrade", "rebuild", "rollback"]
     )

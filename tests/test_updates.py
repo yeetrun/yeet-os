@@ -3,7 +3,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from subprocess import CompletedProcess
+from subprocess import CompletedProcess, run
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "installer"))
@@ -12,6 +12,21 @@ from system_build import FACTS, build_system
 
 
 class UpdateTests(unittest.TestCase):
+    def test_skill_show_prints_the_bundled_guide_outside_a_yeet_os_checkout(self):
+        script = Path(update.__file__).resolve()
+        command = [sys.executable, "-B", script, "skill"]
+        with tempfile.TemporaryDirectory() as cwd:
+            shown = run([*command, "show"], cwd=cwd, capture_output=True, check=True)
+            self.assertEqual(
+                shown.stdout, script.with_name("agent-guide.md").read_bytes()
+            )
+            self.assertIn(b"~/yeet-services", shown.stdout)
+            self.assertEqual(shown.stderr, b"")
+
+            invalid = run([*command, "show", "extra"], cwd=cwd, capture_output=True)
+            self.assertEqual(invalid.returncode, 2)
+            self.assertEqual(invalid.stdout, b"")
+
     def test_boot_status_compares_with_booted_generation_after_a_switch(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -39,9 +39,7 @@ class AgentSkillTests(unittest.TestCase):
                     self.assertEqual(installed.readlink(), SKILLS / skill)
                     content = (installed / "SKILL.md").read_text()
                     self.assertIn(f"\nname: {skill}\n", content)
-                    self.assertIn("yeet skill show", content)
-                    if skill == "yeet-os":
-                        self.assertIn("~/yeet-services", content)
+                    self.assertIn(f"{skill} skill show", content)
 
             self.assertEqual(custom.readlink(), Path(temp, "custom target"))
             self.assertFalse(legacy.is_symlink())

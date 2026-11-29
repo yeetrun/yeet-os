@@ -71,9 +71,10 @@ From a Linux checkout, run `nix build ./yeet#catch`. The output includes `result
 
 Yeet OS installs the `yeet-os` host administration skill and the `yeet` workload
 skill in `~/.agents/skills` for `root` and `yeet`. The two entries point to
-regular `SKILL.md` files managed by the OS and refreshed during upgrades. Add
-your own skills alongside them. The `yeet` account's `~/yeet-services`
-workspace holds files used for local deployments.
+regular `SKILL.md` files managed by the OS. They load the guides from the
+installed commands with `yeet-os skill show` and `yeet skill show`. Add your
+own skills alongside them. The `yeet` account's `~/yeet-services` workspace
+holds files used for local deployments.
 
 Run `codex` on the host and sign in to use the skills. Codex uses a separate
 `nixos-unstable` pin. Yeet OS system packages use the stable pin.
