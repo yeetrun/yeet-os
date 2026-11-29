@@ -7,12 +7,17 @@ from pathlib import Path
 
 
 SKILLS = Path(__file__).resolve().parents[1] / "nix" / "agent-skill"
+HOST_INSTRUCTIONS = SKILLS / "AGENTS.md"
+LOCAL_TEMPLATE = SKILLS / "AGENTS.local.md"
 
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "seeder uses GNU ln")
 class AgentSkillTests(unittest.TestCase):
-    def seed(self, home):
-        subprocess.run(["bash", SKILLS / "seed.sh", home, SKILLS], check=True)
+    def seed(self, home, instructions=HOST_INSTRUCTIONS):
+        subprocess.run(
+            ["bash", SKILLS / "seed.sh", home, SKILLS, instructions, LOCAL_TEMPLATE],
+            check=True,
+        )
 
     def test_seeds_both_skills_and_preserves_user_files(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -59,3 +64,52 @@ class AgentSkillTests(unittest.TestCase):
             self.seed(home)
             self.assertEqual((legacy / "yeet").readlink(), SKILLS / "yeet")
             self.assertEqual((legacy / "yeet-os").readlink(), SKILLS / "yeet-os")
+
+    def test_managed_instructions_follow_the_os_and_local_template_is_seeded_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "user"
+            instructions = root / "AGENTS.md"
+            instructions.write_text("First release\n")
+            self.seed(home, instructions)
+
+            managed = home / "AGENTS.md"
+            local = home / "AGENTS.local.md"
+            self.assertEqual(managed.readlink(), instructions)
+            self.assertEqual(managed.read_text(), "First release\n")
+            self.assertEqual(local.read_bytes(), LOCAL_TEMPLATE.read_bytes())
+            self.assertFalse(local.is_symlink())
+            self.assertEqual(stat.S_IMODE(local.stat().st_mode), 0o600)
+            self.assertFalse((home / ".codex").exists())
+
+            instructions.write_text("Second release\n")
+            local.write_text("Operator notes\n")
+            self.seed(home, instructions)
+            self.assertEqual(managed.read_text(), "Second release\n")
+            self.assertEqual(local.read_text(), "Operator notes\n")
+
+            local.unlink()
+            self.seed(home, instructions)
+            self.assertFalse(local.exists())
+
+    def test_preserves_existing_home_workspace_and_codex_instructions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            managed = home / "AGENTS.md"
+            managed.symlink_to(home / "missing-user-file")
+            local = home / "AGENTS.local.md"
+            workspace = home / "yeet-services/AGENTS.md"
+            codex = home / ".codex/AGENTS.md"
+            for path in (local, workspace, codex):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(f"Operator's {path.relative_to(home)}\n")
+
+            self.seed(home)
+
+            self.assertEqual(managed.readlink(), home / "missing-user-file")
+            for path in (local, workspace, codex):
+                self.assertEqual(path.read_text(), f"Operator's {path.relative_to(home)}\n")
+
+            local.unlink()
+            self.seed(home)
+            self.assertFalse(local.exists())

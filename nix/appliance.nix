@@ -66,6 +66,10 @@ in {
     };
   };
 
+  environment.etc."yeet-os/AGENTS.md" = {
+    source = ./agent-skill/AGENTS.md;
+    mode = "0444";
+  };
   # Codex follows skill directory links, but expects SKILL.md to be a regular file.
   environment.etc."yeet-os/agent-skills/yeet/SKILL.md" = {
     source = ./agent-skill/yeet/SKILL.md;
@@ -76,7 +80,7 @@ in {
     mode = "0444";
   };
   systemd.services.yeet-agent-skill = {
-    description = "Install the Yeet and Yeet OS agent skills for root and yeet";
+    description = "Install Yeet OS agent instructions and skills for root and yeet";
     wantedBy = [ "multi-user.target" ];
     before = [ "sshd.service" "sshd.socket" ];
     unitConfig.RequiresMountsFor = [
@@ -91,8 +95,12 @@ in {
     script = ''
       seed=${pkgs.bash}/bin/bash
       skills=/etc/yeet-os/agent-skills
-      "$seed" ${./agent-skill/seed.sh} ${lib.escapeShellArg config.users.users.root.home} "$skills"
-      runuser -u yeet -- "$seed" ${./agent-skill/seed.sh} ${lib.escapeShellArg config.users.users.yeet.home} "$skills"
+      instructions=/etc/yeet-os/AGENTS.md
+      template=${./agent-skill/AGENTS.local.md}
+      "$seed" ${./agent-skill/seed.sh} ${lib.escapeShellArg config.users.users.root.home} \
+        "$skills" "$instructions" "$template"
+      runuser -u yeet -- "$seed" ${./agent-skill/seed.sh} ${lib.escapeShellArg config.users.users.yeet.home} \
+        "$skills" "$instructions" "$template"
 
       # Release the store links created by the v0.12.6 package installer.
       legacy=/var/lib/yeet-claude-code
