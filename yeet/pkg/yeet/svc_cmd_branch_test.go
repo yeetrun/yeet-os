@@ -3104,6 +3104,30 @@ func TestHandleSvcCmdStatusUsesConfiguredWorkspaceHostsWithCatchHostEnv(t *testi
 	}
 }
 
+func TestClientStatusHostsOutsideWorkspace(t *testing.T) {
+	t.Setenv("CATCH_HOST", "")
+	restore := stubClientConfigState(t, clientConfig{
+		DefaultHost: "lab",
+		Hosts:       []string{"cloud", " LAB ", "CLOUD", " "},
+	})
+	defer restore()
+
+	if got := statusHosts(nil, false); !slices.Equal(got, []string{"cloud", "lab"}) {
+		t.Fatalf("client status hosts = %v", got)
+	}
+	if got := workspaceCommandHosts(nil, false); !slices.Equal(got, []string{"lab"}) {
+		t.Fatalf("docker command hosts = %v", got)
+	}
+	workspace := &projectConfigLocation{Config: &ProjectConfig{Hosts: []string{"project"}}}
+	if got := statusHosts(workspace, false); !slices.Equal(got, []string{"project"}) {
+		t.Fatalf("workspace status hosts = %v", got)
+	}
+	SetHost("env-host")
+	if got := statusHosts(nil, false); !slices.Equal(got, []string{"env-host"}) {
+		t.Fatalf("overridden status hosts = %v", got)
+	}
+}
+
 func TestSvcStatusHostsAndRenderErrors(t *testing.T) {
 	preserveSvcCommandGlobals(t)
 	loadedPrefs.DefaultHost = "default-host"

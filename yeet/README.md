@@ -83,6 +83,8 @@ mkdir -p ~/yeet-services
 cd ~/yeet-services
 ```
 
+For multi-host status without a workspace, set `default_host` and an optional `hosts` array in the client config. Bare `yeet status` queries each distinct host.
+
 After setup, yeet can remember this workspace in `$XDG_CONFIG_HOME/yeet/config.toml`, which lets commands from other directories find the right `yeet.toml`. If the current directory already has a `yeet.toml`, interactive commands such as `yeet status` can offer to adopt it as the saved workspace.
 
 That file is the local bit of state that makes a command elsewhere behave as if you ran it from the workspace. Nothing more mysterious than that.

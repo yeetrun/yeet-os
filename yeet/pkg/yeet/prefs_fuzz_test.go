@@ -14,6 +14,7 @@ import (
 func FuzzClientConfigTOMLMatches(f *testing.F) {
 	desired := clientConfig{
 		DefaultHost: "yeet-lab",
+		Hosts:       []string{"yeet-cloud"},
 		Workspaces:  []string{"/srv/services-a", "/srv/services-b"},
 	}
 	desired.normalize()
@@ -25,6 +26,7 @@ func FuzzClientConfigTOMLMatches(f *testing.F) {
 		"# formatted differently\nworkspaces = [\"/srv/services-b\", \"/srv/services-a\", \"/srv/services-b\"]\ndefault_host = \"YEET-LAB\"\n",
 	} {
 		f.Add(seed)
+		f.Add(seed + "hosts = [\" YEET-CLOUD \", \"yeet-cloud\", \"\"]\n")
 	}
 
 	f.Fuzz(func(t *testing.T, raw string) {
@@ -33,7 +35,7 @@ func FuzzClientConfigTOMLMatches(f *testing.F) {
 		want := false
 		if err == nil {
 			decoded.normalize()
-			want = decoded.DefaultHost == desired.DefaultHost && slices.Equal(decoded.Workspaces, desired.Workspaces)
+			want = decoded.DefaultHost == desired.DefaultHost && slices.Equal(decoded.Hosts, desired.Hosts) && slices.Equal(decoded.Workspaces, desired.Workspaces)
 		}
 		if got := clientConfigTOMLMatches([]byte(raw), desired); got != want {
 			t.Fatalf("clientConfigTOMLMatches() = %v, want %v for decoded %#v", got, want, decoded)

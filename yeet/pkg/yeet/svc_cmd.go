@@ -2123,6 +2123,16 @@ func shouldRenderStatusTable(format string) bool {
 }
 
 func statusHosts(cfgLoc *projectConfigLocation, hostOverrideSet bool) []string {
+	if cfgLoc != nil || hostOverrideSet {
+		return workspaceCommandHosts(cfgLoc, hostOverrideSet)
+	}
+	if host, ok := HostOverride(); ok {
+		return []string{host}
+	}
+	return sortedUniqueStrings(append([]string{Host()}, loadedPrefs.Hosts...))
+}
+
+func workspaceCommandHosts(cfgLoc *projectConfigLocation, hostOverrideSet bool) []string {
 	if hostOverrideSet || cfgLoc == nil {
 		return []string{Host()}
 	}

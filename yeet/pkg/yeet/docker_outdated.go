@@ -60,7 +60,7 @@ func handleDockerOutdatedCommand(ctx context.Context, args []string, cfgLoc *pro
 		return err
 	}
 	if service == "" {
-		return dockerOutdatedMultiHost(ctx, statusHosts(cfgLoc, hostOverrideSet), "", flags)
+		return dockerOutdatedMultiHost(ctx, workspaceCommandHosts(cfgLoc, hostOverrideSet), "", flags)
 	}
 	if shouldRenderDockerOutdatedTable(flags.Format) {
 		rows, err := fetchDockerOutdatedForHostFn(ctx, Host(), service, flags)

@@ -41,7 +41,7 @@ func handleDockerUpdateCommand(ctx context.Context, req svcCommandRequest) error
 		if len(remaining) > 0 || serviceOverride != "" || (req.Service != "" && req.Service != systemServiceName) {
 			return fmt.Errorf("docker update --outdated does not take a service; use yeet docker update <svc> for one service")
 		}
-		return dockerUpdateOutdatedMultiHost(ctx, statusHosts(req.Config, req.HostOverrideSet))
+		return dockerUpdateOutdatedMultiHost(ctx, workspaceCommandHosts(req.Config, req.HostOverrideSet))
 	}
 	services, err := dockerUpdateServicesFromRequest(remaining)
 	if err != nil {

@@ -49,6 +49,7 @@ type clientConfig struct {
 	savedHost   string   `toml:"-"`
 	warnings    []string `toml:"-"`
 	DefaultHost string   `toml:"default_host,omitempty"`
+	Hosts       []string `toml:"hosts,omitempty"`
 	Workspaces  []string `toml:"workspaces,omitempty"`
 }
 
@@ -111,7 +112,7 @@ func hasExplicitClientConfigState(c clientConfig) bool {
 	if c.DefaultHost != "" && c.DefaultHost != defaultCatchHost {
 		return true
 	}
-	return len(c.Workspaces) != 0 || c.changed || c.loadErr != nil || len(c.warnings) != 0
+	return len(c.Hosts) != 0 || len(c.Workspaces) != 0 || c.changed || c.loadErr != nil || len(c.warnings) != 0
 }
 
 func ensureClientConfigLoaded() error {
@@ -260,7 +261,7 @@ func clientConfigTOMLMatches(raw []byte, desired clientConfig) bool {
 		return false
 	}
 	existing.normalize()
-	return existing.DefaultHost == desired.DefaultHost && slices.Equal(existing.Workspaces, desired.Workspaces)
+	return existing.DefaultHost == desired.DefaultHost && slices.Equal(existing.Hosts, desired.Hosts) && slices.Equal(existing.Workspaces, desired.Workspaces)
 }
 
 func clientConfigWriteError(path string, err error) error {
@@ -276,7 +277,11 @@ func clientConfigForTOML(c clientConfig) clientConfig {
 	if host == "" {
 		host = c.DefaultHost
 	}
-	return clientConfig{DefaultHost: host, Workspaces: append([]string{}, c.Workspaces...)}
+	return clientConfig{
+		DefaultHost: host,
+		Hosts:       slices.Clone(c.Hosts),
+		Workspaces:  slices.Clone(c.Workspaces),
+	}
 }
 
 func (c *clientConfig) normalize() {
@@ -284,6 +289,10 @@ func (c *clientConfig) normalize() {
 	if c.DefaultHost == "" {
 		c.DefaultHost = defaultCatchHost
 	}
+	for i, host := range c.Hosts {
+		c.Hosts[i] = normalizeCatchHost(host)
+	}
+	c.Hosts = sortedUniqueStrings(c.Hosts)
 	seen := map[string]struct{}{}
 	out := make([]string, 0, len(c.Workspaces))
 	for _, path := range c.Workspaces {

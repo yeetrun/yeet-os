@@ -107,6 +107,7 @@ func TestClientConfigSaveLoadToml(t *testing.T) {
 	restore := stubClientConfigState(t, clientConfig{
 		loaded:      true,
 		DefaultHost: "Yeet-Lab",
+		Hosts:       []string{" YEET-CLOUD ", "yeet-cloud", "", "Yeet-Lab"},
 		Workspaces: []string{
 			filepath.Join(tmp, "workspace"),
 		},
@@ -138,6 +139,9 @@ func TestClientConfigSaveLoadToml(t *testing.T) {
 	}
 	if Host() != "yeet-lab" {
 		t.Fatalf("Host = %q, want yeet-lab", Host())
+	}
+	if got := loadedPrefs.Hosts; !reflect.DeepEqual(got, []string{"yeet-cloud", "yeet-lab"}) {
+		t.Fatalf("reloaded hosts = %v", got)
 	}
 	if got := workspacePaths(); !reflect.DeepEqual(got, []string{filepath.Join(tmp, "workspace")}) {
 		t.Fatalf("workspacePaths = %#v, want workspace", got)
@@ -592,7 +596,7 @@ func stubClientConfigState(t *testing.T, next clientConfig) func() {
 	oldHostOverride := hostOverride
 	oldHostOverrideSet := hostOverrideSet
 	oldHostOverrideHard := hostOverrideHard
-	if next.loaded || next.loadErr != nil || next.DefaultHost != "" || len(next.Workspaces) != 0 || len(next.warnings) != 0 || next.changed || next.savedHost != "" {
+	if next.loaded || next.loadErr != nil || next.DefaultHost != "" || len(next.Hosts) != 0 || len(next.Workspaces) != 0 || len(next.warnings) != 0 || next.changed || next.savedHost != "" {
 		next.loaded = true
 		next.normalize()
 		if next.savedHost == "" {

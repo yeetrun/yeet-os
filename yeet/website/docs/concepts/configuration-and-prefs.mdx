@@ -22,6 +22,7 @@ Schema:
 
 ```toml
 default_host = "morpheus-catch"
+hosts = ["trinity-catch"]
 workspaces = ["/srv/yeet-services"]
 ```
 
@@ -30,6 +31,12 @@ you do not specify a host with `@<host>`, `--host`, or `yeet.toml`. This is not
 the machine’s SSH hostname; it is the operating target after catch
 is installed. See
 [Tailscale](/docs/concepts/tailscale) for details.
+
+`hosts` is an optional list of additional Catch endpoints for bare `yeet status`.
+With no active workspace, status queries the default host and each listed host
+once, or just `CATCH_HOST` when set. A local or registered workspace supplies
+its own status hosts. Use `--host` to select a single host in either case. You can omit
+`workspaces` on a machine used only to check status.
 
 `workspaces` is the list of service workspace directories yeet can fall back to
 when the current directory does not contain a `yeet.toml`. Each registered
