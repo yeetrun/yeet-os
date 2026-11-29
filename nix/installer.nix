@@ -10,13 +10,16 @@ let
   };
 in {
   system.build.yeetSetup = setup;
-  imports = [ ./live-access.nix (modulesPath + "/installer/cd-dvd/installation-cd-minimal.nix") ];
+  imports = [
+    ./live-access.nix
+    ./switch-user-logout.nix
+    (modulesPath + "/installer/cd-dvd/installation-cd-minimal.nix")
+  ];
   image.baseName = lib.mkForce "yeet-os-installer";
   isoImage.volumeID = "YEET_INSTALL";
   isoImage.squashfsCompression = "zstd -Xcompression-level 3";
-  # The setup tool carries the Yeet OS and stable nixpkgs sources. Seed the
-  # other locked source too so installing only needs to fetch built packages.
-  isoImage.storeContents = [ releaseSources.agentNixpkgs ];
+  # Keep both locked sources and the prebuilt switch helper available during setup.
+  isoImage.storeContents = [ releaseSources.agentNixpkgs pkgs.switch-to-configuration-ng ];
   nix.settings.experimental-features = [ "nix-command" "flakes" ];
   boot.kernelParams = [ "console=ttyS0,115200" "console=tty0" ];
   networking.hostName = lib.mkIf (machine == null) (lib.mkForce "yeet-os");

@@ -35,6 +35,8 @@ let
     }
   '';
 in {
+  imports = [ ./switch-user-logout.nix ];
+
   users.users.yeet = {
     isNormalUser = true;
     description = "Yeet administrator";
@@ -64,8 +66,15 @@ in {
     };
   };
 
-  environment.etc."yeet-os/agent-skills/yeet/SKILL.md".source = ./agent-skill/yeet/SKILL.md;
-  environment.etc."yeet-os/agent-skills/yeet-os/SKILL.md".source = ./agent-skill/yeet-os/SKILL.md;
+  # Codex follows skill directory links, but expects SKILL.md to be a regular file.
+  environment.etc."yeet-os/agent-skills/yeet/SKILL.md" = {
+    source = ./agent-skill/yeet/SKILL.md;
+    mode = "0444";
+  };
+  environment.etc."yeet-os/agent-skills/yeet-os/SKILL.md" = {
+    source = ./agent-skill/yeet-os/SKILL.md;
+    mode = "0444";
+  };
   systemd.services.yeet-agent-skill = {
     description = "Install the Yeet and Yeet OS agent skills for root and yeet";
     wantedBy = [ "multi-user.target" ];

@@ -45,7 +45,7 @@ def main():
             [
                 "nix",
                 "build",
-                flake + "#yeet",
+                f"{flake}#lib.updateRuntime.{system}",
                 "--out-link",
                 work / "runtime",
                 "--print-out-paths",

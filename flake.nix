@@ -15,7 +15,7 @@
         root = ./.;
         fileset = nixpkgs.lib.fileset.unions [
           ./VERSION ./yeet/VERSION ./flake.nix ./flake.lock ./.tack/pins.toml ./.tack/pins.lock.json
-          ./nix ./installer ./tests/lan-container.nix ./yeet/cmd ./yeet/pkg
+          ./nix ./installer ./tests/lan-container.nix ./tests/live-user-activation.nix ./yeet/cmd ./yeet/pkg
           ./yeet/flake.nix ./yeet/flake.lock ./yeet/overlay.nix ./yeet/package.nix
           ./yeet/go.mod ./yeet/go.sum ./yeet/README.md ./yeet/website/docs
         ];
@@ -49,6 +49,12 @@
           nixpkgs = nixpkgs.outPath;
           agentNixpkgs = agentNixpkgs.outPath;
         };
+        updateRuntime = each (system:
+          let pkgs = (host system).pkgs;
+          in pkgs.linkFarm "yeet-os-update-runtime" [
+            { name = "yeet"; path = pkgs.yeet; }
+            { name = "switch-to-configuration"; path = pkgs.switch-to-configuration-ng; }
+          ]);
         installedSite = { machine, firmware, layout, host }:
           (installed machine firmware).extendModules {
             specialArgs = { inherit layout host; };
@@ -64,6 +70,9 @@
         '';
       in { prepare = { type = "app"; program = "${prepare}/bin/yeet-os-prepare"; }; });
       checks.x86_64-linux.lan-container = import ./tests/lan-container.nix {
+        pkgs = nixpkgs.legacyPackages.x86_64-linux;
+      };
+      checks.x86_64-linux.live-user-activation = import ./tests/live-user-activation.nix {
         pkgs = nixpkgs.legacyPackages.x86_64-linux;
       };
       nixosModules.default.imports = [ packagesModule ./nix/host.nix ];
