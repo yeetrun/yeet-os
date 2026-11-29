@@ -16,7 +16,7 @@ func TestReleaseAssetsMatchCurrentCLI(t *testing.T) {
 	repoRoot := filepath.Clean(filepath.Join("..", ".."))
 	assetPaths := []string{
 		"README.md",
-		".codex/skills/yeet-cli/references/yeet-help-agent.md",
+		"cmd/yeet/agent-guide.md",
 	}
 
 	assets := make(map[string]string, len(assetPaths))
@@ -31,14 +31,8 @@ func TestReleaseAssetsMatchCurrentCLI(t *testing.T) {
 		}
 	}
 
-	help := assets[".codex/skills/yeet-cli/references/yeet-help-agent.md"]
 	for _, assetPath := range assetPaths {
 		asset := assets[assetPath]
-		for _, flag := range []string{"--sandbox=on", "--sandbox-ro", "--sandbox-rw"} {
-			if !strings.Contains(asset, flag) {
-				t.Errorf("%s does not document %s", assetPath, flag)
-			}
-		}
 		for _, line := range strings.Split(asset, "\n") {
 			if strings.Contains(line, "yeet ") && strings.Contains(line, "--sandbox=legacy") {
 				t.Errorf("%s documents unsupported runnable --sandbox=legacy command: %s", assetPath, line)
@@ -60,29 +54,18 @@ func TestReleaseAssetsMatchCurrentCLI(t *testing.T) {
 		t.Error("README does not document current service set sandbox controls")
 	}
 
-	runStart := strings.Index(help, "## Command: run\n")
-	if runStart < 0 {
-		t.Fatal("generated help is missing the run command section")
-	}
-	runEnd := strings.Index(help[runStart+1:], "\n## Command:")
-	if runEnd < 0 {
-		runEnd = len(help)
-	} else {
-		runEnd += runStart + 1
-	}
-	if !strings.Contains(help[runStart:runEnd], "--cron") {
-		t.Error("generated run help does not document --cron")
-	}
-
-	serviceSetStart := strings.Index(help, "## Group Command: service set\n")
-	serviceSetEnd := strings.Index(help[serviceSetStart+1:], "\n## Group Command:")
-	if serviceSetStart < 0 || serviceSetEnd < 0 || !strings.Contains(help[serviceSetStart:serviceSetStart+1+serviceSetEnd], "--cron") {
-		t.Error("generated service set help does not document --cron")
+	for _, flag := range []string{"--sandbox=on", "--sandbox-ro", "--sandbox-rw"} {
+		if !strings.Contains(readme, flag) {
+			t.Errorf("README does not document %s", flag)
+		}
 	}
 
 	scheduleStart := strings.Index(readme, "### Scheduled job\n")
+	if scheduleStart < 0 {
+		t.Fatal("README is missing the scheduled job section")
+	}
 	scheduleEnd := strings.Index(readme[scheduleStart+1:], "\n### ")
-	if scheduleStart < 0 || scheduleEnd < 0 || !strings.Contains(readme[scheduleStart:scheduleStart+1+scheduleEnd], "service set") || !strings.Contains(readme[scheduleStart:scheduleStart+1+scheduleEnd], "--cron") {
+	if scheduleEnd < 0 || !strings.Contains(readme[scheduleStart:scheduleStart+1+scheduleEnd], "service set") || !strings.Contains(readme[scheduleStart:scheduleStart+1+scheduleEnd], "--cron") {
 		t.Error("README scheduled job section does not document service set --cron")
 	}
 

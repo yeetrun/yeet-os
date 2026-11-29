@@ -4,7 +4,7 @@
 
 package yeet
 
-import "github.com/shayne/yargs"
+import "github.com/shayne/yargs/v2"
 
 // LocalCompletionFlags exposes the flag schemas owned by the workstation commands.
 func LocalCompletionFlags(command string) map[string]bool {

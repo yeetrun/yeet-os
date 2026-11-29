@@ -11,7 +11,7 @@ import (
 	"reflect"
 	"strings"
 
-	"github.com/shayne/yargs"
+	"github.com/shayne/yargs/v2"
 	"github.com/yeetrun/yeet/pkg/buildinfo"
 	"github.com/yeetrun/yeet/pkg/cli"
 	"github.com/yeetrun/yeet/pkg/yeet"
@@ -89,6 +89,14 @@ func run() int {
 		yeet.PrintCLIError(os.Stderr, err)
 		exitCode = 1
 	}
+	printCommandUpdateAdvisory(args, exitCode)
+	return exitCode
+}
+
+func printCommandUpdateAdvisory(args []string, exitCode int) {
+	if len(args) > 0 && args[0] == "skill" {
+		return
+	}
 	maybePrintUpdateAdvisoryFn(
 		os.Stderr,
 		args,
@@ -97,7 +105,6 @@ func run() int {
 		isTerminalFn(int(os.Stderr.Fd())),
 		projectHostCountForAdvisoryFn(),
 	)
-	return exitCode
 }
 
 func preserveConfigHostFlag(args []string, flags globalFlagsParsed) []string {
@@ -116,45 +123,30 @@ func handleSchemaBackedHelp(args []string, config yargs.HelpConfig) bool {
 	}
 	if args[0] == "help" && len(args) > 1 {
 		target := yargs.ApplyAliases(args[1:], config)
-		return printSchemaBackedHelp(target, config, false)
-	}
-	if hasAgentHelpFlag(args) {
-		return printSchemaBackedHelp(args, config, true)
+		return printSchemaBackedHelp(target, config)
 	}
 	if hasHumanHelpFlag(args) {
-		return printSchemaBackedHelp(args, config, false)
+		return printSchemaBackedHelp(args, config)
 	}
 	return false
 }
 
-func printSchemaBackedHelp(args []string, config yargs.HelpConfig, agent bool) bool {
-	if len(args) == 0 {
+func printSchemaBackedHelp(args []string, config yargs.HelpConfig) bool {
+	resolved, ok, err := yargs.ResolveCommandWithRegistry(args, cli.RemoteCommandRegistry())
+	if err != nil || !ok || (resolved.FlagsSchema == nil && resolved.ArgsSchema == nil) {
 		return false
 	}
-	reg, path, ok := schemaBackedHelpTarget(args, config)
-	if !ok {
+	switch len(resolved.Path) {
+	case 1:
+		flagsSchema := schemaOrEmpty(resolved.FlagsSchema)
+		argsSchema := schemaOrEmpty(resolved.ArgsSchema)
+		fmt.Print(yargs.GenerateSubCommandHelp(config, resolved.Path[0], globalFlagsParsed{}, flagsSchema, argsSchema))
+	case 2:
+		help := yargs.GenerateGroupCommandHelp(config, resolved.Path[0], resolved.Path[1], globalFlagsParsed{})
+		fmt.Print(insertGroupCommandOptions(help, resolved.FlagsSchema))
+	default:
 		return false
 	}
-	if agent {
-		fmt.Print(yargs.GenerateAgentHelpFromRegistry(reg, path, globalFlagsParsed{}))
-		return true
-	}
-	info, ok := reg.CommandSpec(path)
-	if !ok {
-		return false
-	}
-	if len(path) == 2 {
-		help := yargs.GenerateGroupCommandHelp(config, path[0], path[1], globalFlagsParsed{})
-		fmt.Print(insertGroupCommandOptions(help, info.FlagsSchema))
-		return true
-	}
-	if len(path) != 1 {
-		return false
-	}
-	cmd := path[0]
-	flagsSchema := schemaOrEmpty(info.FlagsSchema)
-	argsSchema := schemaOrEmpty(info.ArgsSchema)
-	fmt.Print(stripMarkdownAliasBlock(yargs.GenerateSubCommandHelp(config, cmd, globalFlagsParsed{}, flagsSchema, argsSchema)))
 	return true
 }
 
@@ -164,8 +156,7 @@ func insertGroupCommandOptions(help string, schema any) string {
 		return help
 	}
 	section := "OPTIONS:\n" + options +
-		fmt.Sprintf("%-30s %s\n", "    -h, --help", "Show this help message") +
-		fmt.Sprintf("%-30s %s\n\n", "        --help-agent", "Show agent-readable CLI context")
+		fmt.Sprintf("%-30s %s\n\n", "    -h, --help", "Show this help message")
 	for _, marker := range []string{"GLOBAL OPTIONS:\n", "EXAMPLES:\n"} {
 		if idx := strings.Index(help, marker); idx >= 0 {
 			return help[:idx] + section + help[idx:]
@@ -205,105 +196,6 @@ func humanSchemaOptions(schema any) string {
 	return options.String()
 }
 
-func schemaBackedHelpTarget(args []string, config yargs.HelpConfig) (yargs.Registry, []string, bool) {
-	reg := cli.RemoteCommandRegistry()
-	reg.Command = config.Command
-	reg = withAgentUsage(reg)
-	resolved, ok, err := yargs.ResolveCommandWithRegistry(args, reg)
-	if err != nil || !ok {
-		return reg, nil, false
-	}
-	spec, ok := reg.CommandSpec(resolved.Path)
-	if !ok || (spec.FlagsSchema == nil && spec.ArgsSchema == nil) {
-		return reg, nil, false
-	}
-	return reg, resolved.Path, true
-}
-
-func withAgentUsage(reg yargs.Registry) yargs.Registry {
-	for name, spec := range reg.SubCommands {
-		spec.Info.Usage = schemaAwareAgentUsage([]string{name}, spec.Info.Usage, spec.ArgsSchema)
-		reg.SubCommands[name] = spec
-	}
-	for groupName, group := range reg.Groups {
-		for cmdName, spec := range group.Commands {
-			spec.Info.Usage = schemaAwareAgentUsage([]string{groupName, cmdName}, spec.Info.Usage, spec.ArgsSchema)
-			group.Commands[cmdName] = spec
-		}
-		reg.Groups[groupName] = group
-	}
-	return reg
-}
-
-func schemaAwareAgentUsage(path []string, usage string, argsSchema any) string {
-	usage = strings.TrimSpace(usage)
-	pathText := strings.Join(path, " ")
-	if usage == "" {
-		return strings.TrimSpace(pathText + " " + agentArgUsageSuffix(argsSchema))
-	}
-	if usageStartsWithCommandPath(usage, path) {
-		return usage
-	}
-	if usageStartsWithSchemaArg(usage, argsSchema) {
-		return pathText + " " + usage
-	}
-	return strings.TrimSpace(pathText + " " + agentArgUsageSuffix(argsSchema) + " " + usage)
-}
-
-func usageStartsWithCommandPath(usage string, path []string) bool {
-	if len(path) == 0 {
-		return false
-	}
-	pathText := strings.Join(path, " ")
-	if usage == pathText || strings.HasPrefix(usage, pathText+" ") {
-		return true
-	}
-	last := path[len(path)-1]
-	return usage == last || strings.HasPrefix(usage, last+" ")
-}
-
-func usageStartsWithSchemaArg(usage string, argsSchema any) bool {
-	specs := yargs.ExtractArgSpecs(argsSchema)
-	if len(specs) == 0 {
-		return false
-	}
-	token := usage
-	if idx := strings.IndexAny(token, " \t"); idx >= 0 {
-		token = token[:idx]
-	}
-	token = strings.Trim(token, "<>[].")
-	first := strings.ToUpper(specs[0].Name)
-	switch first {
-	case "SERVICE":
-		return strings.EqualFold(token, "service") || strings.EqualFold(token, "svc")
-	default:
-		return strings.EqualFold(token, first)
-	}
-}
-
-func agentArgUsageSuffix(argsSchema any) string {
-	specs := yargs.ExtractArgSpecs(argsSchema)
-	parts := make([]string, 0, len(specs))
-	for _, spec := range specs {
-		parts = append(parts, agentArgUsage(spec))
-	}
-	return strings.Join(parts, " ")
-}
-
-func agentArgUsage(spec yargs.ArgSpec) string {
-	name := strings.ToUpper(spec.Name)
-	if spec.Variadic {
-		if spec.MinCount > 0 {
-			return fmt.Sprintf("<%s...>", name)
-		}
-		return fmt.Sprintf("[%s...]", name)
-	}
-	if spec.Required {
-		return fmt.Sprintf("<%s>", name)
-	}
-	return fmt.Sprintf("[%s]", name)
-}
-
 func schemaOrEmpty(schema any) any {
 	if schema != nil {
 		return schema
@@ -313,39 +205,14 @@ func schemaOrEmpty(schema any) any {
 
 func hasHumanHelpFlag(args []string) bool {
 	for _, arg := range args {
+		if arg == "--" {
+			return false
+		}
 		if arg == "--help" || arg == "-h" {
 			return true
 		}
 	}
 	return false
-}
-
-func hasAgentHelpFlag(args []string) bool {
-	for _, arg := range args {
-		if arg == "--help-agent" {
-			return true
-		}
-	}
-	return false
-}
-
-func stripMarkdownAliasBlock(text string) string {
-	lines := strings.SplitAfter(text, "\n")
-	out := make([]string, 0, len(lines))
-	skipBlank := false
-	for _, line := range lines {
-		if strings.HasPrefix(strings.TrimSpace(line), "**Aliases**:") {
-			skipBlank = true
-			continue
-		}
-		if skipBlank && strings.TrimSpace(line) == "" {
-			skipBlank = false
-			continue
-		}
-		skipBlank = false
-		out = append(out, line)
-	}
-	return strings.Join(out, "")
 }
 
 type runtimeOverrides struct {

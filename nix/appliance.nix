@@ -63,6 +63,29 @@ in {
     };
   };
 
+  environment.etc."yeet-os/agent-skills/yeet/SKILL.md".source = ./agent-skill/yeet/SKILL.md;
+  environment.etc."yeet-os/agent-skills/yeet-os/SKILL.md".source = ./agent-skill/yeet-os/SKILL.md;
+  systemd.services.yeet-agent-skill = {
+    description = "Install the Yeet and Yeet OS agent skills for root and yeet";
+    wantedBy = [ "multi-user.target" ];
+    before = [ "sshd.service" "sshd.socket" ];
+    unitConfig.RequiresMountsFor = [
+      config.users.users.root.home
+      config.users.users.yeet.home
+    ];
+    path = [ pkgs.coreutils pkgs.util-linux ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+    };
+    script = ''
+      seed=${pkgs.bash}/bin/bash
+      skills=/etc/yeet-os/agent-skills
+      "$seed" ${./agent-skill/seed.sh} ${lib.escapeShellArg config.users.users.root.home} "$skills"
+      runuser -u yeet -- "$seed" ${./agent-skill/seed.sh} ${lib.escapeShellArg config.users.users.yeet.home} "$skills"
+    '';
+  };
+
   # Install the wizard key, or import a legacy key file once before SSH starts.
   # A key removed from the new account must stay revoked across reboots.
   systemd.services.yeet-login-migration = {

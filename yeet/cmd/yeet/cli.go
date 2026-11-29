@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/shayne/yargs"
+	"github.com/shayne/yargs/v2"
 	"github.com/yeetrun/yeet/pkg/catchrpc"
 	"github.com/yeetrun/yeet/pkg/cli"
 	"github.com/yeetrun/yeet/pkg/yeet"
@@ -75,6 +75,12 @@ func rewriteEnvSetArgs(args []string) []string {
 
 func buildGroupHandlers() map[string]yargs.Group {
 	return map[string]yargs.Group{
+		"skill": {
+			Description: "Read the bundled Yeet agent guide",
+			Commands: map[string]yargs.SubcommandHandler{
+				"show": handleSkillShow,
+			},
+		},
 		"docker": {
 			Description: "Docker compose and registry management",
 			Commands: map[string]yargs.SubcommandHandler{
@@ -225,6 +231,17 @@ func buildHelpConfig() yargs.HelpConfig {
 			Commands:    commands,
 			Hidden:      info.Hidden,
 		}
+	}
+	groups["skill"] = yargs.GroupInfo{
+		Name:        "skill",
+		Description: "Read the bundled Yeet agent guide",
+		Commands: map[string]yargs.SubCommandInfo{
+			"show": {
+				Name:        "show",
+				Description: "Print the agent guide for this CLI version",
+				Examples:    []string{"yeet skill show"},
+			},
+		},
 	}
 	if docker, ok := groups["docker"]; ok {
 		docker.Commands["push"] = yargs.SubCommandInfo{

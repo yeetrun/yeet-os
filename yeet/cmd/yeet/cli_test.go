@@ -15,7 +15,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shayne/yargs"
+	"github.com/shayne/yargs/v2"
 	"github.com/yeetrun/yeet/pkg/cli"
 	yeetpkg "github.com/yeetrun/yeet/pkg/yeet"
 )
@@ -287,49 +287,6 @@ func TestRunRemoveHelpShowsOptionsAndPlainAliases(t *testing.T) {
 	}
 	if strings.Count(stdout, "ALIASES:") != 1 {
 		t.Fatalf("stdout alias sections = %d, want 1:\n%s", strings.Count(stdout, "ALIASES:"), stdout)
-	}
-}
-
-func TestRunRemoveHelpAgentShowsOptions(t *testing.T) {
-	oldArgs := os.Args
-	oldHandleSvcCmdFn := handleSvcCmdFn
-	oldStdout := os.Stdout
-	oldBridgedArgs := bridgedArgs
-	oldRawArgs := rawArgs
-	t.Cleanup(func() {
-		os.Args = oldArgs
-		handleSvcCmdFn = oldHandleSvcCmdFn
-		os.Stdout = oldStdout
-		bridgedArgs = oldBridgedArgs
-		rawArgs = oldRawArgs
-	})
-
-	stdoutFile, err := os.CreateTemp(t.TempDir(), "stdout-*")
-	if err != nil {
-		t.Fatalf("create stdout temp file: %v", err)
-	}
-	os.Stdout = stdoutFile
-	os.Args = []string{"yeet", "rm", "--help-agent"}
-	handleSvcCmdFn = func(args []string) error {
-		t.Fatalf("remove help should not call handler with args %v", args)
-		return nil
-	}
-
-	if got := run(); got != 0 {
-		t.Fatalf("run exit code = %d, want 0", got)
-	}
-	if _, err := stdoutFile.Seek(0, 0); err != nil {
-		t.Fatalf("seek stdout: %v", err)
-	}
-	rawStdout, err := os.ReadFile(stdoutFile.Name())
-	if err != nil {
-		t.Fatalf("read stdout: %v", err)
-	}
-	stdout := string(rawStdout)
-	for _, want := range []string{"# yeet remove Agent Context", "### `--clean`", "--clean-config", "--clean-data"} {
-		if !strings.Contains(stdout, want) {
-			t.Fatalf("stdout missing %q:\n%s", want, stdout)
-		}
 	}
 }
 
@@ -705,22 +662,6 @@ func TestRunHostCleanupRoutesLiteralCommandToHostHandler(t *testing.T) {
 	}
 }
 
-func TestRunHostSetAgentHelpShowsVarLibDefaults(t *testing.T) {
-	stdout := captureCLIHelpOutput(t, "host", "set", "--help-agent")
-	for _, want := range []string{
-		"Catch state directory (default /var/lib/yeet)",
-		"Default service root (default: data directory/services)",
-		"yeet host set --data-dir=/var/lib/yeet --services-root=/var/lib/yeet/services --migrate-services=all --yes",
-	} {
-		if !strings.Contains(stdout, want) {
-			t.Fatalf("stdout missing %q:\n%s", want, stdout)
-		}
-	}
-	if strings.Contains(stdout, "yeet host set --data-dir=$HOME/yeet-data") {
-		t.Fatalf("stdout recommends the legacy home data directory:\n%s", stdout)
-	}
-}
-
 func TestRunHostSetHumanHelpShowsVarLibDefaults(t *testing.T) {
 	for _, tt := range []struct {
 		name string
@@ -915,10 +856,28 @@ func TestRunCallsUpdateAdvisoryAfterSuccessfulCommand(t *testing.T) {
 	}
 }
 
-func TestRunHelpAgentDoesNotExposeCronCommand(t *testing.T) {
-	stdout := captureCLIHelpOutput(t, "--help-agent")
-	if strings.Contains(stdout, "cron") {
-		t.Fatalf("top-level agent help exposes removed cron command:\n%s", stdout)
+func TestRunHelpDoesNotExposeRemovedCommands(t *testing.T) {
+	stdout := captureCLIHelpOutput(t, "--help")
+	for _, removed := range []string{"--help-agent", "cron"} {
+		if strings.Contains(stdout, removed) {
+			t.Fatalf("top-level help exposes %q:\n%s", removed, stdout)
+		}
+	}
+}
+
+func TestRunSkillShowPrintsBundledGuideWithoutProjectLookup(t *testing.T) {
+	t.Chdir(t.TempDir())
+	oldProjectHostCount := projectHostCountForAdvisoryFn
+	t.Cleanup(func() { projectHostCountForAdvisoryFn = oldProjectHostCount })
+	projectHostCountForAdvisoryFn = func() int {
+		t.Fatal("skill show must not look up the project or check for updates")
+		return 0
+	}
+	if got := captureCLIHelpOutput(t, "skill", "show"); got != agentGuide || !strings.HasPrefix(got, "# Yeet\n") {
+		t.Fatalf("yeet skill show did not print the bundled guide:\n%s", got)
+	}
+	if got := captureCLIHelpOutput(t, "skill", "show", "--help"); !strings.Contains(got, "Print the agent guide for this CLI version") {
+		t.Fatalf("skill show help did not describe the command:\n%s", got)
 	}
 }
 
@@ -933,7 +892,7 @@ func TestRunAsHelpMetadata(t *testing.T) {
 	}
 }
 
-func TestRunListHostsHelpAgentNotesLocalTailscaleRequirement(t *testing.T) {
+func TestRunListHostsHelpNotesLocalTailscaleRequirement(t *testing.T) {
 	oldArgs := os.Args
 	oldHandleSvcCmdFn := handleSvcCmdFn
 	oldStdout := os.Stdout
@@ -952,7 +911,7 @@ func TestRunListHostsHelpAgentNotesLocalTailscaleRequirement(t *testing.T) {
 		t.Fatalf("create stdout temp file: %v", err)
 	}
 	os.Stdout = stdoutFile
-	os.Args = []string{"yeet", "list-hosts", "--help-agent"}
+	os.Args = []string{"yeet", "list-hosts", "--help"}
 	handleSvcCmdFn = func(args []string) error {
 		t.Fatalf("list-hosts help should not call handler with args %v", args)
 		return nil
@@ -993,7 +952,7 @@ func TestRunInitHelpPointsToYeetOS(t *testing.T) {
 		t.Fatalf("create stdout temp file: %v", err)
 	}
 	os.Stdout = stdoutFile
-	os.Args = []string{"yeet", "init", "--help-agent"}
+	os.Args = []string{"yeet", "init", "--help"}
 	handleSvcCmdFn = func(args []string) error {
 		t.Fatalf("init help should not call handler with args %v", args)
 		return nil

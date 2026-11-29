@@ -6,7 +6,7 @@ buildGo127Module (finalAttrs: {
     root = ./.;
     fileset = lib.fileset.unions [ ./cmd ./pkg ./go.mod ./go.sum ./README.md ./website/docs ];
   };
-  vendorHash = "sha256-OrvBBLNS+bwSzCD9LZfhMBun7PYITzJZjc9VoyZggCs=";
+  vendorHash = "sha256-7Z613cVfPHcG1gKlWCZljKvU7JCdLIf8Q3VS+fXdljg=";
   subPackages = [ "cmd/catch" "cmd/yeet" "cmd/yeet-enroll" ];
   postInstall = ''
     install -Dm644 cmd/yeet/yeet.bash "$out/share/bash-completion/completions/yeet"

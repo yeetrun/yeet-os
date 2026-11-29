@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shayne/yargs"
+	"github.com/shayne/yargs/v2"
 )
 
 func FuzzParseRemoteArgs(f *testing.F) {
@@ -1921,7 +1921,11 @@ func TestRemoteCommandRegistryAndFlagSpecs(t *testing.T) {
 	if !reflect.DeepEqual(reg.Groups["service"].Commands["set"].Info.Examples, wantServiceSetExamples) {
 		t.Fatalf("service set examples = %#v, want %#v", reg.Groups["service"].Commands["set"].Info.Examples, wantServiceSetExamples)
 	}
-	serviceSetHelp := yargs.GenerateAgentHelpFromRegistry(reg, []string{"service", "set"}, struct{}{})
+	serviceSet := reg.Groups["service"].Commands["set"]
+	serviceSetHelp := yargs.GenerateSubCommandHelp(yargs.HelpConfig{
+		Command:     reg.Command,
+		SubCommands: map[string]yargs.SubCommandInfo{"set": serviceSet.Info},
+	}, "set", struct{}{}, serviceSet.FlagsSchema, struct{}{})
 	for _, want := range []string{
 		"Update the schedule of an existing scheduled native service with a five-field cron expression",
 		"Replace all network modes for an existing non-VM service; use yeet vm set for VMs",

@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shayne/yargs"
+	"github.com/shayne/yargs/v2"
 	"github.com/yeetrun/yeet/pkg/tui"
 )
 

@@ -100,6 +100,12 @@ curl http://web/
 
 Yeet enrolls `web` on your tailnet when you deploy it. The second Yeet command publishes nginx’s HTTP port. With MagicDNS enabled and a tailnet grant for port 80, you should see the nginx welcome page. Use `ssh yeet@minilab` if your workstation has access to port 22 on the machine tag.
 
+Use `yeet skill show` to read the guide for coding agents. Yeet OS installs
+the `yeet` and `yeet-os` skills for Codex and Claude Code in the `root` and
+`yeet` accounts. The `yeet-os` skill covers host administration.
+On a workstation, install the [Yeet skill](https://github.com/yeetrun/skills)
+for automatic discovery by supported agents.
+
 ## Already using Yeet?
 
 On a Mac or Linux workstation with an existing Yeet installation, run this once to replace the executable your shell uses. Your host and workspace settings carry over.

@@ -11,8 +11,7 @@ Codex/tooling changes.
 - Existing skills trigger for the tasks they describe and stay compact.
 - The Stop hook catches real final-state drift without frequent false positives.
 - `docs/agent/codebase-map.md` points to the current starting files.
-- `.codex/skills/yeet-cli/references/yeet-help-agent.md` matches current help
-  output for changed commands.
+- `cmd/yeet/agent-guide.md` matches the current workflows and command syntax.
 - Release, docs, and quality workflows still match `AGENTS.md` and any
   dedicated skills that have landed.
 - New Codex capabilities have not made local guidance obsolete.

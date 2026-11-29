@@ -69,6 +69,11 @@ From a Linux checkout, run `nix build ./yeet#catch`. The output includes `result
 
 ## Update an installed host
 
+Yeet OS installs the `yeet-os` host administration skill and the `yeet` workload
+skill in `~/.agents/skills` and `~/.claude/skills` for `root` and `yeet`. Existing
+skills in those directories are preserved. The `yeet` account's `~/yeet-services`
+workspace holds files used for local deployments.
+
 Sign in as `yeet`. Run `sudo -s` for an administrative shell, or prefix individual administrative commands with `sudo`. `yeet-os check` shows the running, selected and available releases. `sudo yeet-os upgrade` activates the latest stable release and selects it for future boots. An ordinary SSH shell can use newly installed programs immediately. NixOS starts enabled system services and reloads or restarts affected units. Use `sudo yeet-os upgrade --boot-only` to defer activation to a maintenance window.
 
 If you connected with `yeet ssh`, run the upgrade as a systemd job so it continues if the Yeet service restarts and disconnects your session.

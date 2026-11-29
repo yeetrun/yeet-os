@@ -13,12 +13,8 @@ installed binary.
 
 - Read `docs/agent/codebase-map.md` for command ownership.
 - Read `AGENTS.local.md` before live host testing.
-- For exact syntax, use
-  `mise exec -- go run ./cmd/yeet <command> --help-agent` or read
-  `.codex/skills/yeet-cli/references/yeet-help-agent.md`.
-- If help output changes, update
-  `.codex/skills/yeet-cli/references/yeet-help-agent.md` with
-  `tools/generate-yeet-help-agent.sh`.
+- Read the bundled agent guide with `mise exec -- go run ./cmd/yeet skill show`.
+- For exact syntax, use `mise exec -- go run ./cmd/yeet <command> --help`.
 
 ## Common Commands
 
