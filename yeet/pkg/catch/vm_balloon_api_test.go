@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -63,10 +64,34 @@ func TestFirecrackerBalloonStatsUsesUnixHTTP(t *testing.T) {
 		TargetBytes:          512 * 4096,
 		ActualBytes:          384 * 4096,
 		FreeMemoryBytes:      1048576,
-		AvailableMemoryBytes: 2097152,
+		AvailableMemoryBytes: new(int64(2097152)),
 	}
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("stats = %#v, want %#v", got, want)
+	}
+}
+
+func TestFirecrackerBalloonStatsDistinguishesZeroAndMissingAvailableMemory(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		body string
+		want *int64
+	}{
+		{name: "zero", body: `{"available_memory":0}`, want: new(int64(0))},
+		{name: "missing", body: `{}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			socket, _ := newFirecrackerBalloonUnixHTTPTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = io.WriteString(w, tt.body)
+			}))
+			stats, err := firecrackerBalloonAPI{}.Stats(context.Background(), socket)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(stats.AvailableMemoryBytes, tt.want) {
+				t.Fatalf("available memory = %v, want %v", stats.AvailableMemoryBytes, tt.want)
+			}
+		})
 	}
 }
 

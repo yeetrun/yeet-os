@@ -26,7 +26,7 @@ type vmBalloonStats struct {
 	TargetBytes          int64
 	ActualBytes          int64
 	FreeMemoryBytes      int64
-	AvailableMemoryBytes int64
+	AvailableMemoryBytes *int64
 }
 
 type firecrackerBalloonAPI struct{}
@@ -38,10 +38,10 @@ type firecrackerBalloonTargetRequest struct {
 }
 
 type firecrackerBalloonStatsResponse struct {
-	TargetPages     int64 `json:"target_pages"`
-	ActualPages     int64 `json:"actual_pages"`
-	FreeMemory      int64 `json:"free_memory"`
-	AvailableMemory int64 `json:"available_memory"`
+	TargetPages     int64  `json:"target_pages"`
+	ActualPages     int64  `json:"actual_pages"`
+	FreeMemory      int64  `json:"free_memory"`
+	AvailableMemory *int64 `json:"available_memory"`
 }
 
 func (firecrackerBalloonAPI) SetTarget(ctx context.Context, socket string, targetBytes int64) error {

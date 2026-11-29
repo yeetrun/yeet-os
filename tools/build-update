@@ -13,7 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / "installer"))
-from update import PARTS, VERSION, asset, validate
+from update import PARTS, PUBLIC_RELEASE_SYSTEM, VERSION, asset, validate
 
 
 def main():
@@ -21,8 +21,8 @@ def main():
     parser.add_argument("output", type=Path, help="new directory for release assets")
     args = parser.parse_args()
     system = platform.machine() + "-linux"
-    if platform.system() != "Linux" or system not in ("x86_64-linux", "aarch64-linux"):
-        parser.error("run on an x86-64 or ARM64 Linux builder")
+    if platform.system() != "Linux" or system != PUBLIC_RELEASE_SYSTEM:
+        parser.error("run on a native AMD64 Linux builder")
     version = (ROOT / "VERSION").read_text().strip()
     if not VERSION.fullmatch(version):
         parser.error("invalid VERSION")

@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 REPO = "yeetrun/yeet-os"
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / "installer"))
-from update import PARTS, asset, validate
+from update import PARTS, PUBLIC_RELEASE_SYSTEM, asset, validate
 
 
 def digest(path):
@@ -43,15 +43,15 @@ def release_files(directory, version):
         for arch in ("amd64", "arm64"):
             name = f"yeet-{os_name}-{arch}.tar.gz"
             checked(name, name + ".sha256")
-    for system in ("x86_64-linux", "aarch64-linux"):
-        name = f"yeet-os-{system}.json"
-        manifest = json.loads((directory / name).read_text())
-        validate(manifest, system)
-        if manifest["version"] != version:
-            raise ValueError(f"{name} has the wrong release version")
-        add(name)
-        for part in PARTS:
-            add(asset(part, system), manifest[part]["sha256"])
+    system = PUBLIC_RELEASE_SYSTEM
+    name = f"yeet-os-{system}.json"
+    manifest = json.loads((directory / name).read_text())
+    validate(manifest, system)
+    if manifest["version"] != version:
+        raise ValueError(f"{name} has the wrong release version")
+    add(name)
+    for part in PARTS:
+        add(asset(part, system), manifest[part]["sha256"])
     return files
 
 

@@ -1,4 +1,6 @@
+import hashlib
 import json
+import runpy
 import sys
 import tempfile
 import unittest
@@ -59,7 +61,7 @@ class UpdateTests(unittest.TestCase):
     def test_latest_manifest_uses_tag_pinned_assets_and_checks_before_import(self):
         data = {
             "format": 1,
-            "system": update.SYSTEM,
+            "system": update.PUBLIC_RELEASE_SYSTEM,
             "version": "1.2.3",
             **{
                 part: {
@@ -78,7 +80,10 @@ class UpdateTests(unittest.TestCase):
                 else:
                     dest.write_bytes(b"truncated download")
 
-            with patch.object(update, "fetch", side_effect=download) as fetch:
+            with (
+                patch.object(update, "SYSTEM", update.PUBLIC_RELEASE_SYSTEM),
+                patch.object(update, "fetch", side_effect=download) as fetch,
+            ):
                 release = update.metadata(None, root)
                 fetch.assert_called_once_with(
                     f"{update.RELEASES}/latest/download/yeet-os-{update.SYSTEM}.json",
@@ -98,6 +103,49 @@ class UpdateTests(unittest.TestCase):
                     fetch.call_args.args,
                     (f"{update.RELEASES}/download/v1.2.3/{name}", root / name),
                 )
+
+    def test_public_manifest_is_amd64_only(self):
+        with (
+            patch.object(update, "SYSTEM", "aarch64-linux"),
+            patch.object(update, "fetch") as fetch,
+            self.assertRaisesRegex(ValueError, "available for AMD64 Linux"),
+        ):
+            update.metadata(None, Path("unused"))
+        fetch.assert_not_called()
+
+    def test_release_requires_amd64_os_and_both_workstation_architectures(self):
+        repo = Path(update.__file__).resolve().parents[1]
+        release_files = runpy.run_path(str(repo / "tools/publish-release"))["release_files"]
+        version = "1.2.3"
+        system = "x86_64-linux"
+        manifest = {"format": 1, "system": system, "version": version}
+        with tempfile.TemporaryDirectory() as tmp:
+            assets = Path(tmp)
+
+            def write(name):
+                (assets / name).write_bytes(name.encode())
+                return hashlib.sha256(name.encode()).hexdigest()
+
+            def write_checked(name, checksum):
+                (assets / checksum).write_text(f"{write(name)}  {name}\n")
+
+            write_checked("yeet-os-installer.iso", "SHA256SUMS")
+            for name, source in {"install.sh": "yeet/install.sh", "headless-usb": "tools/headless-usb"}.items():
+                (assets / name).write_bytes((repo / source).read_bytes())
+            for platform in ("darwin", "linux"):
+                for arch in ("amd64", "arm64"):
+                    name = f"yeet-{platform}-{arch}.tar.gz"
+                    write_checked(name, f"{name}.sha256")
+            for part in update.PARTS:
+                manifest[part] = {
+                    "path": f"/nix/store/{'0' * 32}-{part}",
+                    "sha256": write(update.asset(part, system)),
+                }
+            (assets / f"yeet-os-{system}.json").write_text(json.dumps(manifest))
+            self.assertEqual(release_files(assets, version).keys(), {p.name for p in assets.iterdir()})
+            (assets / "yeet-linux-arm64.tar.gz").unlink()
+            with self.assertRaises(FileNotFoundError):
+                release_files(assets, version)
 
     def test_legacy_facts_and_local_imports_survive_without_copying_the_old_tree(self):
         with tempfile.TemporaryDirectory() as tmp:

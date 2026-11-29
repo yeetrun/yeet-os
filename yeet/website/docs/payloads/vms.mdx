@@ -80,9 +80,12 @@ yeet run <vm> vm://ubuntu/26.04 --vcpus=4 --memory=4g --disk=128g
 
 `--memory` is the VM's maximum RAM. Firecracker ballooning is enabled by default,
 so catch can reclaim guest memory under host pressure without lowering the
-configured maximum. If a guest stops making progress toward its reclaim target,
-catch lowers that target and waits before trying again. When host memory pressure
-clears, catch gradually returns reclaimed memory to guests.
+configured maximum. Catch reclaims memory in small steps and preserves a cushion
+of available memory in each guest. It lowers a stalled reclaim
+target and waits before trying again. When a guest runs low on available memory,
+catch cancels pending reclaim for that guest and returns memory as the host's
+reserve allows. When host pressure clears, catch gradually returns reclaimed
+memory to all guests.
 
 Set the minimum floor when you create the VM:
 

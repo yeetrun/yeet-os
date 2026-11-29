@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -20,6 +22,7 @@ const (
 	vmBalloonStallTimeout = 30 * time.Second
 	vmBalloonRetryDelay   = time.Minute
 	vmBalloonTargetUnit   = 1 << 20 // Firecracker accepts targets in whole MiB.
+	vmBalloonInflateStep  = 128 * vmBalloonTargetUnit
 	vmBalloonReturnStep   = 128 * vmBalloonTargetUnit
 )
 
@@ -36,26 +39,43 @@ func planVMBalloonTargets(input vmBalloonControllerInput) map[string]int64 {
 	candidates := append([]vmBalloonReclaimCandidate(nil), input.Candidates...)
 	sortVMBalloonReclaimCandidates(candidates)
 	targets := map[string]int64{}
+	var pressured []vmBalloonReclaimCandidate
 	var inflating, deflating int64
 	for _, candidate := range candidates {
-		delta := candidate.CurrentTarget - candidate.ActualBytes
-		switch {
-		case candidate.Stalled:
-			// Cancel the unfulfilled part of the target so the guest stops retrying.
-			targets[candidate.Service] = roundVMBalloonTarget(candidate.ActualBytes)
-		case delta > 0:
-			inflating += delta
-		case delta < 0:
-			deflating -= delta
+		if candidate.guestUnderPressure() && candidate.ActualBytes <= candidate.CurrentTarget {
+			pressured = append(pressured, candidate)
 		}
+		target := candidate.CurrentTarget
+		if target > candidate.ActualBytes {
+			// An outstanding target can become unsafe as the guest uses more memory.
+			headroom := candidate.guestReclaimHeadroom()
+			if candidate.Stalled {
+				headroom = 0
+			}
+			target = min(target, roundVMBalloonTarget(candidate.ActualBytes+headroom))
+		}
+		if target != candidate.CurrentTarget {
+			targets[candidate.Service] = target
+		}
+		inflating += max(0, target-candidate.ActualBytes)
+		deflating += max(0, candidate.ActualBytes-target)
 	}
+	// Give memory to pressured guests first while protecting the host reserve.
+	sort.SliceStable(pressured, func(i, j int) bool {
+		return *pressured[i].AvailableBytes < *pressured[j].AvailableBytes
+	})
+	guestBudget := min(input.MemAvailable-reserve-deflating, vmBalloonReturnStep)
+	deflating += planVMBalloonDeflation(pressured, targets, max(0, guestBudget))
+
 	switch {
 	case input.MemAvailable < startReclaim:
-		planVMBalloonInflation(candidates, targets, startReturn-input.MemAvailable-inflating)
+		// Reclaim only enough to leave host pressure, including changes in flight.
+		planVMBalloonInflation(candidates, targets, startReclaim-input.MemAvailable-inflating+deflating)
 	case input.MemAvailable >= startReturn:
-		// Keep a gap between the thresholds and cap the total returned per poll.
+		// Return surplus host memory to guests with the least free memory first.
+		slices.Reverse(candidates)
 		budget := min(input.MemAvailable-startReturn, vmBalloonReturnStep) - deflating
-		planVMBalloonDeflation(candidates, targets, budget)
+		planVMBalloonDeflation(candidates, targets, max(0, budget))
 	}
 	return targets
 }
@@ -69,7 +89,7 @@ func planVMBalloonInflation(candidates []vmBalloonReclaimCandidate, targets map[
 			continue
 		}
 		headroom := candidate.MaxBytes - candidate.MinBytes - candidate.CurrentTarget
-		reclaim := roundVMBalloonTarget(min(headroom, candidate.FreeBytes, remaining))
+		reclaim := roundVMBalloonTarget(min(headroom, candidate.FreeBytes, candidate.guestReclaimHeadroom(), vmBalloonInflateStep, remaining))
 		if reclaim == 0 {
 			continue
 		}
@@ -78,19 +98,40 @@ func planVMBalloonInflation(candidates []vmBalloonReclaimCandidate, targets map[
 	}
 }
 
-func planVMBalloonDeflation(candidates []vmBalloonReclaimCandidate, targets map[string]int64, remaining int64) {
-	// The inflation order starts with the most free memory. Return it to the
-	// guests with the least free memory first.
-	for i := len(candidates) - 1; i >= 0; i-- {
-		candidate := candidates[i]
-		// Cancel outstanding inflation as soon as host memory recovers.
-		held := roundVMBalloonTarget(min(candidate.CurrentTarget, candidate.ActualBytes))
+func planVMBalloonDeflation(candidates []vmBalloonReclaimCandidate, targets map[string]int64, remaining int64) int64 {
+	var returned int64
+	for _, candidate := range candidates {
+		target, ok := targets[candidate.Service]
+		if !ok {
+			target = candidate.CurrentTarget
+		}
+		// Cancel outstanding inflation before giving back held memory.
+		held := roundVMBalloonTarget(min(target, candidate.ActualBytes))
 		release := roundVMBalloonTarget(min(held, remaining))
-		if target := held - release; target < candidate.CurrentTarget {
-			targets[candidate.Service] = target
+		if newTarget := held - release; newTarget < candidate.CurrentTarget {
+			targets[candidate.Service] = newTarget
 		}
 		remaining -= release
+		returned += release
 	}
+	return returned
+}
+
+func (c vmBalloonReclaimCandidate) guestReserve() int64 {
+	// Scale the low watermark with configured RAM, within 64–256 MiB.
+	return min(256*vmBalloonTargetUnit, max(64*vmBalloonTargetUnit, c.MaxBytes/16))
+}
+
+func (c vmBalloonReclaimCandidate) guestUnderPressure() bool {
+	return c.AvailableBytes != nil && *c.AvailableBytes >= 0 && *c.AvailableBytes < c.guestReserve()
+}
+
+func (c vmBalloonReclaimCandidate) guestReclaimHeadroom() int64 {
+	if c.AvailableBytes == nil || *c.AvailableBytes <= 0 {
+		return 0
+	}
+	// Leave more headroom when reclaiming than we require to trigger a return.
+	return max(0, min(*c.AvailableBytes, c.MaxBytes)-2*c.guestReserve())
 }
 
 func roundVMBalloonTarget(bytes int64) int64 {
@@ -116,7 +157,7 @@ func (o vmBalloonObservation) observe(now time.Time, candidate *vmBalloonReclaim
 		o.lastProgress = now
 	}
 	candidate.Stalled = candidate.ActualBytes < candidate.CurrentTarget && now.Sub(o.lastProgress) >= vmBalloonStallTimeout
-	if candidate.Stalled {
+	if candidate.Stalled || candidate.guestUnderPressure() {
 		o.retryAfter = now.Add(vmBalloonRetryDelay)
 	}
 	candidate.BackingOff = now.Before(o.retryAfter)
@@ -217,13 +258,14 @@ func (s *Server) vmBalloonControllerCandidate(ctx context.Context, name string, 
 		return vmBalloonReclaimCandidate{}, false, fmt.Errorf("VM %q balloon stats: %w", name, err)
 	}
 	return vmBalloonReclaimCandidate{
-		Service:       name,
-		Socket:        socket,
-		MaxBytes:      vm.MemoryBytes,
-		MinBytes:      balloon.MinBytes,
-		CurrentTarget: stats.TargetBytes,
-		ActualBytes:   stats.ActualBytes,
-		FreeBytes:     stats.FreeMemoryBytes,
+		Service:        name,
+		Socket:         socket,
+		MaxBytes:       vm.MemoryBytes,
+		MinBytes:       balloon.MinBytes,
+		CurrentTarget:  stats.TargetBytes,
+		ActualBytes:    stats.ActualBytes,
+		FreeBytes:      stats.FreeMemoryBytes,
+		AvailableBytes: stats.AvailableMemoryBytes,
 	}, true, nil
 }
 

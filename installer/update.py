@@ -18,6 +18,7 @@ from system_build import build_system
 
 RELEASES = "https://github.com/yeetrun/yeet-os/releases"
 SYSTEM = platform.machine() + "-linux"
+PUBLIC_RELEASE_SYSTEM = "x86_64-linux"
 PROFILE = Path("/nix/var/nix/profiles/system")
 RUNNING = Path("/run/current-system")
 BOOTED = Path("/run/booted-system")
@@ -67,8 +68,10 @@ def metadata(local, work):
     if local:
         manifest = local.resolve()
     else:
+        if SYSTEM != PUBLIC_RELEASE_SYSTEM:
+            raise ValueError("Public Yeet OS updates are available for AMD64 Linux")
         manifest = work / "manifest.json"
-        fetch(f"{RELEASES}/latest/download/yeet-os-{SYSTEM}.json", manifest)
+        fetch(f"{RELEASES}/latest/download/yeet-os-{PUBLIC_RELEASE_SYSTEM}.json", manifest)
     return validate(json.loads(manifest.read_bytes()), SYSTEM)
 
 

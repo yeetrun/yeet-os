@@ -138,15 +138,15 @@ The updater reads the existing installer settings and records the boot mode from
 
 ## Build update assets for a release
 
-Set `VERSION` to the intended stable version before tagging the source. On a native Linux builder, use a clean checkout of that tag. Run the following with Python 3.11+, Nix and zstd:
+Set `VERSION` to the intended stable version before tagging the source. On an x86-64 Linux builder, use a clean checkout of that tag. Run the following with Python 3.11+, Nix and zstd.
 
 ```sh
 tools/build-update /tmp/yeet-release-assets
 ```
 
-Run once per supported architecture. Upload all four files from each output directory alongside the ISO and checksum to the **draft** GitHub Release tagged `v<VERSION>`. Publish it as latest after the assets are present. Keep published assets immutable.
+Collect the four OS update files alongside the installer and workstation CLI downloads. Follow the unified release procedure to upload and verify them. [Publishing a Yeet release](release.md)
 
-Hosts read a small JSON file at `releases/latest/download/yeet-os-<system>.json` over HTTPS. Its version selects a tag-specific URL for each missing asset, so concurrent releases cannot mix downloads. Each manifest names the exact Nix store paths and SHA-256 digests of the compressed exports. Hosts verify downloaded exports and reuse paths already in the store. The trust anchor for the manifest is the project's GitHub release over HTTPS. For a staged rollout, copy the manifest and assets to a directory on a test host and run `yeet-os upgrade --manifest /path/to/yeet-os-x86_64-linux.json`.
+Hosts read `releases/latest/download/yeet-os-x86_64-linux.json` over HTTPS. Its version selects a tag-specific URL for each missing asset, so concurrent releases cannot mix downloads. The manifest names the exact Nix store paths and SHA-256 digests of the compressed exports. Hosts verify downloaded exports and reuse paths already in the store. The trust anchor for the manifest is the project's GitHub release over HTTPS. For a staged rollout, copy the manifest and assets to a directory on a test host and run `yeet-os upgrade --manifest /path/to/yeet-os-x86_64-linux.json`.
 
 ## Update nixpkgs for a release
 

@@ -5,6 +5,11 @@ description: Release notes for users deciding whether to install or upgrade.
 
 ## November 29, 2026
 
+### v0.12.10
+
+- Automatic VM ballooning gives memory back to guests under memory pressure when the host has room. Catch reclaims memory in smaller steps and preserves guest headroom to avoid stalls.
+- Yeet OS publishes an AMD64 installer and AMD64 host updates. The workstation CLI continues to ship for AMD64 and ARM64 on macOS and Linux.
+
 ### v0.12.9
 
 - Run `yeet-os skill show` for the host administration guide bundled with the installed command. The managed `yeet-os` skill loads this guide, so it follows the installed version.
