@@ -34,6 +34,8 @@ let
     }
   '';
 in {
+  imports = [ ./agent-tools.nix ];
+
   users.users.yeet = {
     isNormalUser = true;
     description = "Yeet administrator";

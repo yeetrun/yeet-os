@@ -103,6 +103,8 @@ Yeet enrolls `web` on your tailnet when you deploy it. The second Yeet command p
 Use `yeet skill show` to read the guide for coding agents. Yeet OS installs
 the `yeet` and `yeet-os` skills for Codex and Claude Code in the `root` and
 `yeet` accounts. The `yeet-os` skill covers host administration.
+Run `codex` or `claude` on a Yeet OS host. Claude Code downloads automatically
+once the host is online. Sign in to each tool with your own account.
 On a workstation, install the [Yeet skill](https://github.com/yeetrun/skills)
 for automatic discovery by supported agents.
 

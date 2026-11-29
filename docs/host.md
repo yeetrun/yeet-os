@@ -74,6 +74,12 @@ skill in `~/.agents/skills` and `~/.claude/skills` for `root` and `yeet`. Existi
 skills in those directories are preserved. The `yeet` account's `~/yeet-services`
 workspace holds files used for local deployments.
 
+Run `codex` or `claude` after signing in to the host. Codex ships in the image.
+Claude Code is downloaded from Anthropic by `yeet-claude-code.service` and
+verified against the release's pinned package. If Claude Code is unavailable,
+check `systemctl status yeet-claude-code.service` and the host's internet
+connection. Each agent still needs its own sign-in.
+
 Sign in as `yeet`. Run `sudo -s` for an administrative shell, or prefix individual administrative commands with `sudo`. `yeet-os check` shows the running, selected and available releases. `sudo yeet-os upgrade` activates the latest stable release and selects it for future boots. An ordinary SSH shell can use newly installed programs immediately. NixOS starts enabled system services and reloads or restarts affected units. Use `sudo yeet-os upgrade --boot-only` to defer activation to a maintenance window.
 
 If you connected with `yeet ssh`, run the upgrade as a systemd job so it continues if the Yeet service restarts and disconnects your session.
