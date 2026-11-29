@@ -1,8 +1,8 @@
-{ lib, pkgs, modulesPath, profiles, osSource, machine ? null, ... }:
+{ lib, pkgs, modulesPath, releaseSources, machine ? null, ... }:
 let
   setup = pkgs.callPackage ./setup-tool.nix {
-    inherit profiles osSource;
-    nixpkgsSource = pkgs.path;
+    osSource = releaseSources.source;
+    nixpkgsSource = releaseSources.nixpkgs;
     extraInputs = with pkgs; [
       parted dosfstools e2fsprogs gptfdisk nixos-install-tools nix grub2
       shadow openssl iproute2 tailscale
@@ -14,7 +14,9 @@ in {
   image.baseName = lib.mkForce "yeet-os-installer";
   isoImage.volumeID = "YEET_INSTALL";
   isoImage.squashfsCompression = "zstd -Xcompression-level 3";
-  isoImage.storeContents = [ profiles.uefi profiles.bios setup ];
+  # The setup tool carries the Yeet OS and stable nixpkgs sources. Seed the
+  # other locked source too so installing only needs to fetch built packages.
+  isoImage.storeContents = [ releaseSources.agentNixpkgs ];
   nix.settings.experimental-features = [ "nix-command" "flakes" ];
   boot.kernelParams = [ "console=ttyS0,115200" "console=tty0" ];
   networking.hostName = lib.mkIf (machine == null) (lib.mkForce "yeet-os");

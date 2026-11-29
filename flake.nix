@@ -1,7 +1,11 @@
 {
   description = "Yeet OS and the Yeet CLI";
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
-  outputs = { self, nixpkgs }:
+  inputs.agentNixpkgs = {
+    url = "github:NixOS/nixpkgs/nixos-unstable";
+    flake = false;
+  };
+  outputs = { self, nixpkgs, agentNixpkgs }:
     let
       systems = [ "x86_64-linux" "aarch64-linux" ];
       each = nixpkgs.lib.genAttrs systems;
@@ -33,18 +37,18 @@
         system = "x86_64-linux";
         specialArgs = {
           inherit machine;
-          inherit osSource;
-          profiles = builtins.mapAttrs (_: system: system.config.system.build.toplevel) {
-            uefi = installed machine "uefi";
-            bios = installed machine "bios";
-          };
+          releaseSources = self.lib.updateSources;
         };
         modules = [ packagesModule ./nix/installer.nix ] ++ nixpkgs.lib.optional (machine != null) ./nix/machine.nix;
       };
     in {
       lib = {
         inherit installed;
-        updateSources = { source = toString osSource; nixpkgs = nixpkgs.outPath; };
+        updateSources = {
+          source = toString osSource;
+          nixpkgs = nixpkgs.outPath;
+          agentNixpkgs = agentNixpkgs.outPath;
+        };
         installedSite = { machine, firmware, layout, host }:
           (installed machine firmware).extendModules {
             specialArgs = { inherit layout host; };

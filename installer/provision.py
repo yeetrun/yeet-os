@@ -484,8 +484,14 @@ def install(config, key, event):
             layout["encryptionRoots"] = sorted(keys)
         config = dict(config, layout=layout)
     with tempfile.TemporaryDirectory(prefix="yeet-site-") as stage:
-        event("progress", "Preparing the NixOS configuration for this machine")
-        profile = prepare_system(Path(stage), config, firmware)
+        event("progress", "Downloading packages and preparing the NixOS configuration")
+        try:
+            profile = prepare_system(Path(stage), config, firmware)
+        except SetupError as exc:
+            raise SetupError(
+                "Could not prepare the system. Check internet and DNS access to "
+                f"cache.nixos.org, then retry.\n\n{exc}"
+            ) from exc
         if not Path(profile, "bin/switch-to-configuration").is_file():
             raise SetupError("The installer could not prepare the host system.")
         if legacy:

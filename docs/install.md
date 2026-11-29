@@ -2,6 +2,8 @@
 
 [Download the x86-64 installer](https://github.com/yeetrun/yeet-os/releases/latest/download/yeet-os-installer.iso) and follow the [USB writing instructions](../README.md#make-the-installer-usb), or attach it as a virtual CD. It boots with UEFI or legacy BIOS. Have a spare OS disk of at least 10 GiB. Yeet host data and app files can live on separate disks. To verify the download, save the [checksum file](https://github.com/yeetrun/yeet-os/releases/latest/download/SHA256SUMS) beside it and run `shasum -a 256 -c SHA256SUMS`.
 
+Connect the server to the internet for a fresh install or a replacement boot disk. The ISO carries the locked Yeet OS configuration and nixpkgs sources. Setup downloads packages from `cache.nixos.org` and prepares the selected system before it partitions the OS disk. For a VM, allocate 8 GiB of RAM during setup so the live installer has room to stage the packages in memory. Bootloader repair uses the existing installed system on disk.
+
 ## Connect to the installer
 
 Boot the machine on a wired network with DHCP. The physical or VM console shows a command such as `ssh -p 2222 -t root@192.168.1.42`, an SSH host-key fingerprint, and a random password. From a computer on the same network, run the command displayed on **your** screen. Check the fingerprint, then enter the displayed password. This opens the setup wizard. You can do the rest over SSH, including disk selection and Tailscale sign-in. Use a trusted installation network.
@@ -54,7 +56,7 @@ nix --extra-experimental-features 'nix-command flakes' run github:yeetrun/yeet-o
 3. Paste a **single-use, preauthorized, non-ephemeral** Tailscale auth key for `tag:catch`. Your tailnet policy must let your workstation reach the installer on TCP 22 and reach your Yeet host after installation. [Create an auth key](https://tailscale.com/kb/1085/auth-keys) · [Yeet tailnet grants](../yeet/website/docs/concepts/tailscale.mdx)
 4. Choose where to save the ISO. Nix builds the public system, then the workstation adds the enrollment key to the private ISO. Anyone who can read the ISO can use its key until consumed or expired. Keep it outside the repository. Convert it to a USB image with `headless-usb --usb-image` or attach it as a virtual CD, then boot it.
 
-From your workstation, use the assigned tailnet name. OpenSSH authenticates with the public key you selected. If the machine cannot get online, the physical or hypervisor console offers the same storage wizard.
+From your workstation, use the assigned tailnet name. OpenSSH authenticates with the public key you selected. If you cannot reach the machine over Tailscale, use the physical or hypervisor console to check networking or open the same storage wizard.
 
 ```sh
 ssh -t root@yeet-home

@@ -9,6 +9,7 @@ Yeet lets you run apps on your own server from your laptop. Give `yeet run` a Co
 [Download the latest installer ISO (x86-64)](https://github.com/yeetrun/yeet-os/releases/latest/download/yeet-os-installer.iso) · [SHA-256 checksum](https://github.com/yeetrun/yeet-os/releases/latest/download/SHA256SUMS)
 
 Download the ISO and its checksum into the same directory on your laptop.
+The server needs internet access during installation to download the locked system packages from the Nix binary cache.
 
 ```sh
 curl -fL --retry 3 -o yeet-os-installer.iso https://github.com/yeetrun/yeet-os/releases/latest/download/yeet-os-installer.iso
@@ -100,11 +101,9 @@ curl http://web/
 
 Yeet enrolls `web` on your tailnet when you deploy it. The second Yeet command publishes nginx’s HTTP port. With MagicDNS enabled and a tailnet grant for port 80, you should see the nginx welcome page. Use `ssh yeet@minilab` if your workstation has access to port 22 on the machine tag.
 
-Use `yeet skill show` to read the guide for coding agents. Yeet OS installs
-the `yeet` and `yeet-os` skills for Codex and Claude Code in the `root` and
-`yeet` accounts. The `yeet-os` skill covers host administration.
-Run `codex` or `claude` on a Yeet OS host. Claude Code downloads automatically
-once the host is online. Sign in to each tool with your own account.
+Use `yeet skill show` to read the workload guide. Run `codex` on a Yeet OS host
+and sign in to use the built-in `yeet` and `yeet-os` skills. Both skills are
+available to `root` and `yeet`. The `yeet-os` skill covers host administration.
 On a workstation, install the [Yeet skill](https://github.com/yeetrun/skills)
 for automatic discovery by supported agents.
 

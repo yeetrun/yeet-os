@@ -55,8 +55,12 @@ def main():
         data = {"format": 1, "version": version, "system": system}
         for part in PARTS:
             path = paths[part]
+            roots = [path]
+            if part == "source":
+                # The existing source archive also seeds the locked Codex input.
+                roots.append(paths["agentNixpkgs"])
             closure = subprocess.check_output(
-                ["nix-store", "-qR", path], text=True
+                ["nix-store", "-qR", *roots], text=True
             ).splitlines()
             archive = out / asset(part, system)
             with subprocess.Popen(

@@ -442,6 +442,25 @@ class StorageAndProfileTests(unittest.TestCase):
                 }
             )
 
+    def test_package_download_failure_leaves_the_os_disk_unpartitioned(self):
+        disk = "/dev/install-target"
+        with (
+            patch.object(provision, "validate", return_value={"path": disk}),
+            patch.object(provision, "Path", wraps=Path) as path,
+            patch.object(
+                provision, "prepare_system",
+                side_effect=provision.SetupError("nix failed: could not resolve host"),
+            ),
+            patch.object(provision, "partition") as partition,
+        ):
+            path.side_effect = lambda value: (
+                Mock(exists=lambda: False)
+                if value == "/dev/disk/by-label/YEETROOT" else Path(value)
+            )
+            with self.assertRaisesRegex(provision.SetupError, "cache\\.nixos\\.org"):
+                provision.install({"hostname": "lab"}, None, Mock())
+        partition.assert_not_called()
+
     def test_generic_static_install_saves_network_and_preserves_recovered_host_id(self):
         network = dict(
             mode="static",

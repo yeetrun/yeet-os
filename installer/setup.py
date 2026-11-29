@@ -530,7 +530,7 @@ class Console:
         return self.field("REVIEW", "Review installation", copy)
 
     def wizard(self):
-        live = "YEET_UEFI_SYSTEM" in os.environ
+        live = "YEET_OS_SOURCE" in os.environ
         if not live:
             with locked():
                 self.clients(existing_host(self.event), False)
@@ -543,7 +543,7 @@ class Console:
                 choice = self.choose(
                     "INSTALLER",
                     "Set up Yeet OS",
-                    "Choose what to do with this machine. Storage is reviewed before any disk is erased.",
+                    "Fresh installs and replacement disks need internet access to download packages. Storage is reviewed before any disk is erased.",
                     [
                         "Install a fresh host",
                         "Recover an existing host",
@@ -819,7 +819,7 @@ def main():
     original = os.environ.get("SSH_ORIGINAL_COMMAND", "")
     if original.startswith("yeet-zfs-key"):
         args = original.split()
-        if len(args) != 2 or args[0] != "yeet-zfs-key" or os.isatty(0) or "YEET_UEFI_SYSTEM" not in os.environ:
+        if len(args) != 2 or args[0] != "yeet-zfs-key" or os.isatty(0) or "YEET_OS_SOURCE" not in os.environ:
             raise SetupError("Use ssh -T root@INSTALLER yeet-zfs-key POOL/ROOT < KEYFILE on the installer SSH port.")
         from zfs_keys import upload
 
@@ -830,7 +830,7 @@ def main():
         machine_profile()
         return
     if options.auto or options.config:
-        if "YEET_UEFI_SYSTEM" not in os.environ:
+        if "YEET_OS_SOURCE" not in os.environ:
             raise SetupError("Boot the installer media for a disk install.")
         with locked():
             unattended(options.config)
@@ -847,7 +847,7 @@ def main():
             ui = Console(screen)
             if (
                 options.show_login
-                and "YEET_UEFI_SYSTEM" in os.environ
+                and "YEET_OS_SOURCE" in os.environ
                 and re.fullmatch(r"/dev/tty(?:S)?[0-9]+", tty)
             ):
                 ui.show_login()

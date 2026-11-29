@@ -27,22 +27,37 @@ class AgentSkillTests(unittest.TestCase):
             custom = user / ".claude/skills/yeet"
             custom.parent.mkdir(parents=True)
             custom.symlink_to(Path(temp, "custom target"))
+            legacy = root / ".claude/skills/yeet"
+            legacy.parent.mkdir(parents=True)
+            legacy.symlink_to(SKILLS / "yeet")
 
             for home in (root, user):
                 self.seed(home)
                 self.seed(home)
-                for app in (".agents", ".claude"):
-                    for skill in ("yeet", "yeet-os"):
-                        installed = home / app / "skills" / skill
-                        if installed == custom:
-                            continue
-                        self.assertEqual(installed.readlink(), SKILLS / skill)
-                        content = (installed / "SKILL.md").read_text()
-                        self.assertIn(f"\nname: {skill}\n", content)
-                        self.assertIn("yeet skill show", content)
-                        if skill == "yeet-os":
-                            self.assertIn("~/yeet-services", content)
+                for skill in ("yeet", "yeet-os"):
+                    installed = home / ".agents/skills" / skill
+                    self.assertEqual(installed.readlink(), SKILLS / skill)
+                    content = (installed / "SKILL.md").read_text()
+                    self.assertIn(f"\nname: {skill}\n", content)
+                    self.assertIn("yeet skill show", content)
+                    if skill == "yeet-os":
+                        self.assertIn("~/yeet-services", content)
 
             self.assertEqual(custom.readlink(), Path(temp, "custom target"))
+            self.assertFalse(legacy.is_symlink())
+            self.assertFalse((root / ".claude/skills/yeet-os").is_symlink())
+            self.assertFalse((user / ".claude/skills/yeet-os").is_symlink())
             self.assertEqual(manual.read_text(), "User skill\n")
             self.assertEqual(stat.S_IMODE(standard.stat().st_mode), 0o751)
+
+    def test_preserves_skills_when_legacy_directory_is_a_user_alias(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            self.seed(home)
+            self.assertFalse((home / ".claude").exists())
+            legacy = home / ".claude/skills"
+            legacy.parent.mkdir()
+            legacy.symlink_to(home / ".agents/skills")
+            self.seed(home)
+            self.assertEqual((legacy / "yeet").readlink(), SKILLS / "yeet")
+            self.assertEqual((legacy / "yeet-os").readlink(), SKILLS / "yeet-os")

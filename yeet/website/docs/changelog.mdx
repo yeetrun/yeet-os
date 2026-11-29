@@ -5,6 +5,12 @@ description: Release notes for users deciding whether to install or upgrade.
 
 ## November 28, 2026
 
+### v0.12.7
+
+- The x86-64 installer downloads system packages during fresh installs and replacement-disk recovery. The smaller ISO carries the locked configuration and boots on UEFI or legacy BIOS.
+- Updates Codex CLI from a dedicated nixpkgs unstable pin. Yeet OS continues to use NixOS 26.05.
+- Removes the bundled Claude Code launcher, automatic download service, and Yeet-managed Claude skill links.
+
 ### v0.12.6
 
 - Yeet OS includes Codex CLI and automatically downloads Claude Code when the host is online. Run `codex` or `claude` and sign in to use the built-in Yeet skills.

@@ -1,5 +1,6 @@
 { config, lib, pkgs, releaseSources, ... }:
 let
+  agentPkgs = import releaseSources.agentNixpkgs { inherit (pkgs.stdenv.hostPlatform) system; };
   networkBackup = job: builtins.elem (job.connect.type or (job.serve.type or "")) [
     "ssh+stdinserver" "tcp" "tls"
   ];
@@ -34,8 +35,6 @@ let
     }
   '';
 in {
-  imports = [ ./agent-tools.nix ];
-
   users.users.yeet = {
     isNormalUser = true;
     description = "Yeet administrator";
@@ -85,6 +84,17 @@ in {
       skills=/etc/yeet-os/agent-skills
       "$seed" ${./agent-skill/seed.sh} ${lib.escapeShellArg config.users.users.root.home} "$skills"
       runuser -u yeet -- "$seed" ${./agent-skill/seed.sh} ${lib.escapeShellArg config.users.users.yeet.home} "$skills"
+
+      # Release the store links created by the v0.12.6 package installer.
+      legacy=/var/lib/yeet-claude-code
+      if [ -d "$legacy" ] && [ ! -L "$legacy" ]; then
+        for profile in "$legacy"/*-source; do
+          case "$(readlink -- "$profile" 2>/dev/null || true)" in
+            /nix/store/*-claude-code-*) unlink -- "$profile" ;;
+          esac
+        done
+        rmdir -- "$legacy" 2>/dev/null || true
+      fi
     '';
   };
 
@@ -113,7 +123,7 @@ in {
     after = [ "network-online.target" ];
   };
   environment.systemPackages = with pkgs; [
-    (callPackage ./update-tool.nix {}) home-manager
+    (callPackage ./update-tool.nix {}) home-manager agentPkgs.codex
     # Processes, open files and performance
     htop btop sysstat iotop lsof strace
     # Network troubleshooting
@@ -126,6 +136,7 @@ in {
   system.systemBuilderCommands = ''
     ln -s ${releaseSources.source} "$out/yeet-os-source"
     ln -s ${releaseSources.nixpkgs} "$out/yeet-os-nixpkgs"
+    ln -s ${releaseSources.agentNixpkgs} "$out/yeet-os-agent-nixpkgs"
   '';
   environment.etc."yeet-os/version".text = version + "\n";
   system.nixos.label = "yeet-os-${version}";
