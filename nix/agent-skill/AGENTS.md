@@ -2,7 +2,8 @@
 
 This server runs Yeet OS, a NixOS system that uses Catch to manage workloads.
 Use `hostname` and `yeet-os status` to confirm the host and running release.
-Read `$HOME/AGENTS.local.md` if present for the operator's site-specific guidance.
+Read `AGENTS.local.md` in the current Codex home (`$CODEX_HOME`, normally
+`~/.codex`) if present for the operator's site-specific guidance.
 
 - For host configuration, upgrades, networking, storage, or system services,
   use the `yeet-os` skill or run `yeet-os skill show`.

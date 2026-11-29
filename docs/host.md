@@ -77,11 +77,11 @@ own skills alongside them. The `yeet` account's `~/yeet-services` workspace
 holds files used for local deployments.
 
 Yeet OS makes its host instructions available at `/etc/yeet-os/AGENTS.md`
-and links them into the `root` and `yeet` home directories where the name is
-free. Each account gets a commented `~/AGENTS.local.md` template once. Use
-that file for site-specific guidance. Existing files and local edits are
-preserved. For Codex sessions launched elsewhere, you can add a reference to
-`/etc/yeet-os/AGENTS.md` in your own `$CODEX_HOME/AGENTS.md`.
+and links them as `~/.codex/AGENTS.md` for `root` and `yeet` where the name is
+free. Each account gets a commented `~/.codex/AGENTS.local.md` template once
+for site-specific guidance. Existing files and local edits are preserved.
+If you use a custom `CODEX_HOME`, you can reference `/etc/yeet-os/AGENTS.md`
+in that profile's `AGENTS.md`.
 
 Run `codex` on the host and sign in to use the skills. Codex uses a separate
 `nixos-unstable` pin. Yeet OS system packages use the stable pin.

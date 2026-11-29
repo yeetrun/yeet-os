@@ -27,16 +27,18 @@ for skill in yeet yeet-os; do
   fi
 done
 
-link_if_missing "$instructions" "$home/AGENTS.md"
+codex_home=$home/.codex
+mkdir -p "$codex_home"
+link_if_missing "$instructions" "$codex_home/AGENTS.md"
 
 # Remember seeding even if the operator later removes the template.
 state_dir=$home/.local/state/yeet-os
 initialized=$state_dir/agent-instructions-initialized
 if [ ! -e "$initialized" ] && [ ! -L "$initialized" ]; then
   mkdir -p "$state_dir"
-  local_file=$home/AGENTS.local.md
+  local_file=$codex_home/AGENTS.local.md
   if [ ! -e "$local_file" ] && [ ! -L "$local_file" ]; then
-    tmp=$(mktemp "$home/.AGENTS.local.md.XXXXXXXX")
+    tmp=$(mktemp "$codex_home/.AGENTS.local.md.XXXXXXXX")
     trap 'rm -f -- "$tmp"' EXIT
     cat -- "$template" > "$tmp"
     # Publish the complete template without replacing a concurrent user file.

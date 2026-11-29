@@ -73,14 +73,15 @@ class AgentSkillTests(unittest.TestCase):
             instructions.write_text("First release\n")
             self.seed(home, instructions)
 
-            managed = home / "AGENTS.md"
-            local = home / "AGENTS.local.md"
+            managed = home / ".codex/AGENTS.md"
+            local = home / ".codex/AGENTS.local.md"
             self.assertEqual(managed.readlink(), instructions)
             self.assertEqual(managed.read_text(), "First release\n")
             self.assertEqual(local.read_bytes(), LOCAL_TEMPLATE.read_bytes())
             self.assertFalse(local.is_symlink())
             self.assertEqual(stat.S_IMODE(local.stat().st_mode), 0o600)
-            self.assertFalse((home / ".codex").exists())
+            self.assertFalse((home / "AGENTS.md").exists())
+            self.assertFalse((home / "AGENTS.local.md").exists())
 
             instructions.write_text("Second release\n")
             local.write_text("Operator notes\n")
@@ -99,17 +100,33 @@ class AgentSkillTests(unittest.TestCase):
             managed.symlink_to(home / "missing-user-file")
             local = home / "AGENTS.local.md"
             workspace = home / "yeet-services/AGENTS.md"
-            codex = home / ".codex/AGENTS.md"
-            for path in (local, workspace, codex):
+            codex_local = home / ".codex/AGENTS.local.md"
+            existing = (
+                local, workspace, codex_local, home / ".codex/AGENTS.md",
+                home / ".codex/AGENTS.override.md",
+            )
+            for path in existing:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(f"Operator's {path.relative_to(home)}\n")
 
             self.seed(home)
 
             self.assertEqual(managed.readlink(), home / "missing-user-file")
-            for path in (local, workspace, codex):
+            for path in existing:
                 self.assertEqual(path.read_text(), f"Operator's {path.relative_to(home)}\n")
 
-            local.unlink()
+            codex_local.unlink()
             self.seed(home)
-            self.assertFalse(local.exists())
+            self.assertFalse(codex_local.exists())
+
+    def test_existing_seed_marker_preserves_the_choice_to_delete_the_template(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            marker = home / ".local/state/yeet-os/agent-instructions-initialized"
+            marker.parent.mkdir(parents=True)
+            marker.touch()
+
+            self.seed(home)
+
+            self.assertEqual((home / ".codex/AGENTS.md").readlink(), HOST_INSTRUCTIONS)
+            self.assertFalse((home / ".codex/AGENTS.local.md").exists())
