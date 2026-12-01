@@ -17,7 +17,7 @@
           ./VERSION ./yeet/VERSION ./flake.nix ./flake.lock ./.tack/pins.toml ./.tack/pins.lock.json
           ./nix ./installer ./tests/lan-container.nix ./tests/live-user-activation.nix ./yeet/cmd ./yeet/pkg
           ./yeet/flake.nix ./yeet/flake.lock ./yeet/overlay.nix ./yeet/package.nix
-          ./yeet/go.mod ./yeet/go.sum ./yeet/README.md ./yeet/website/docs
+          ./yeet/tools/connect-client ./yeet/go.mod ./yeet/go.sum ./yeet/README.md ./yeet/website/docs
         ];
       };
       appliance = {

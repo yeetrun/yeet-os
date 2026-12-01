@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Copyright (c) 2026 AUTHORS All rights reserved.
+# Use of this source code is governed by a BSD-style license in the LICENSE file.
+set -euo pipefail
+exec "$(dirname "$0")/../yeet/tools/connect-client/macos/install" "$@"

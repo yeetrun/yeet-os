@@ -1,0 +1,129 @@
+// Copyright (c) 2026 AUTHORS All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package catch
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"os"
+	"tailscale.com/client/tailscale/apitype"
+	"time"
+)
+
+// HTTPSMux serves the registry and dashboard on the Catch tailnet TLS listener.
+func (s *Server) HTTPSMux() http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("/v2/", s.RegistryHandler())
+	s.registerDashboard(mux)
+	return mux
+}
+
+// The private listener runs as the same operator as a Yeet OS host login.
+// Register exact endpoints so new operator actions need an explicit grant.
+func (s *Server) registerDashboard(mux *http.ServeMux) {
+	socket := os.Getenv("YEET_DASHBOARD_SOCKET")
+	if socket == "" {
+		return
+	}
+	dialer := net.Dialer{Timeout: 3 * time.Second}
+	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return dialer.DialContext(ctx, "unix", socket)
+	}, IdleConnTimeout: time.Minute}
+	register := func(pattern string, chat bool, perms ...yeetPermission) {
+		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			if !validDashboardRequest(r) {
+				http.Error(w, "Same-origin dashboard request required", http.StatusForbidden)
+				return
+			}
+			if err := s.authorizeCaller(r.Context(), r.RemoteAddr, perms...); err != nil {
+				http.Error(w, err.Error(), http.StatusForbidden)
+				return
+			}
+			owner, err := s.chatOwner(r, chat)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusForbidden)
+				return
+			}
+			if r.URL.Path == "/dashboard/inventory" {
+				s.inventoryHeaders(w, r)
+			}
+			proxy := httputil.ReverseProxy{Transport: transport, Rewrite: func(p *httputil.ProxyRequest) {
+				p.Out.URL.Scheme = "http"
+				p.Out.URL.Host = "dashboard"
+				p.Out.Host = "dashboard"
+				p.Out.Header = make(http.Header)
+				p.Out.Header.Set("X-Yeet-Owner", owner)
+				if r.Method == "POST" {
+					p.Out.Header.Set("Content-Type", "application/json")
+				}
+			}}
+			proxy.ServeHTTP(w, r)
+		})
+	}
+	mux.HandleFunc("GET /dashboard/cron/{name}", s.dashboardCron)
+	mux.HandleFunc("POST /dashboard/cron/{name}", s.dashboardCron)
+	mux.HandleFunc("GET /dashboard/cron/{name}/{run}", s.dashboardCron)
+	mux.HandleFunc("GET /dashboard/ssh/{name}", s.dashboardTerminal)
+	mux.HandleFunc("GET /dashboard/connect/{name}", s.vmClientTerminal)
+	for _, path := range []string{"/{$}", "/dashboard/style.css", "/dashboard/app.js", "/dashboard/controls.js", "/dashboard/shell.js", "/dashboard/yeet-connect-macos.tar.gz", "/dashboard/ghostty-web.js", "/dashboard/ghostty-vt.wasm", "/dashboard/mark.svg", "/dashboard/icons/{name}", "/dashboard/inventory", "/dashboard/history", "/dashboard/sample", "/dashboard/service", "/dashboard/logs", "/dashboard/images", "/dashboard/events"} {
+		register("GET "+path, false, permissionRead)
+	}
+	register("POST /dashboard/restart", false, permissionManage)
+	register("GET /dashboard/chat/stream", true, permissionManage, permissionSSH)
+	register("POST /dashboard/chat", true, permissionManage, permissionSSH)
+}
+
+func (s *Server) inventoryHeaders(w http.ResponseWriter, r *http.Request) {
+	if s.authorizeCaller(r.Context(), r.RemoteAddr, permissionSSH) == nil {
+		w.Header().Set("X-Yeet-Can-SSH", "1")
+	}
+	if viewer, _ := s.chatOwner(r, true); viewer != "" {
+		w.Header().Set("X-Yeet-Viewer", viewer)
+	}
+	if s.authorizeCaller(r.Context(), r.RemoteAddr, permissionManage) == nil {
+		w.Header().Set("X-Yeet-Can-Manage", "1")
+	}
+}
+
+func validDashboardRequest(r *http.Request) bool {
+	if r.Method != "POST" {
+		return true
+	}
+	origin := r.Header.Get("Origin")
+	return r.Header.Get("X-Yeet-Dashboard") == "1" && r.Header.Get("Content-Type") == "application/json" && (origin == "" || origin == "https://"+r.Host)
+}
+func dashboardOwner(who *apitype.WhoIsResponse) string {
+	if who == nil || who.Node == nil {
+		return ""
+	}
+	if len(who.Node.Tags) > 0 {
+		if who.Node.StableID == "" {
+			return ""
+		}
+		return "node/" + string(who.Node.StableID)
+	}
+	if who.UserProfile == nil || who.UserProfile.ID == 0 {
+		return ""
+	}
+	return fmt.Sprintf("user/%d", who.UserProfile.ID)
+}
+
+func (s *Server) chatOwner(r *http.Request, required bool) (string, error) {
+	if !required {
+		return "", nil
+	}
+	who, err := s.whoIs(r.Context(), r.RemoteAddr)
+	if err != nil {
+		return "", err
+	}
+	owner := dashboardOwner(who)
+	if owner == "" {
+		return "", fmt.Errorf("missing tailnet identity")
+	}
+	return owner, nil
+}

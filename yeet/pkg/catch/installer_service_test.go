@@ -871,11 +871,14 @@ func TestInstallerDockerComposeCommandFactoryUsesInstallerNewCmd(t *testing.T) {
 }
 
 func TestInstallerEventTypeForInstallUsesCreationOnlyForFirstGeneration(t *testing.T) {
-	if got := installEventType(1); got != EventTypeServiceCreated {
-		t.Fatalf("installEventType(1) = %s, want %s", got, EventTypeServiceCreated)
+	if got := installEventType(0, 1); got != EventTypeServiceCreated {
+		t.Fatalf("installEventType(0,1) = %s, want %s", got, EventTypeServiceCreated)
 	}
-	if got := installEventType(2); got != EventTypeServiceConfigChanged {
-		t.Fatalf("installEventType(2) = %s, want %s", got, EventTypeServiceConfigChanged)
+	if got := installEventType(1, 1); got != EventTypeServiceConfigChanged {
+		t.Fatalf("reapplying generation one emitted %s", got)
+	}
+	if got := installEventType(0, 2); got != EventTypeServiceConfigChanged {
+		t.Fatalf("installEventType(0,2) = %s, want %s", got, EventTypeServiceConfigChanged)
 	}
 }
 
@@ -1055,12 +1058,12 @@ func TestInstallPhaseSelectionAndValidation(t *testing.T) {
 	}
 
 	inst := &Installer{}
-	err := inst.doInstall(nil, &db.Service{ServiceType: db.ServiceType("bogus")})
+	err := inst.doInstall(&db.Service{ServiceType: db.ServiceType("bogus")}, EventTypeServiceCreated)
 	if err == nil {
 		t.Fatal("expected unknown service type error")
 	}
 	inst.icfg.Pull = true
-	if err := inst.doInstall(nil, &db.Service{ServiceType: db.ServiceTypeSystemd}); err == nil {
+	if err := inst.doInstall(&db.Service{ServiceType: db.ServiceTypeSystemd}, EventTypeServiceCreated); err == nil {
 		t.Fatal("expected pull validation error")
 	}
 }
@@ -1463,7 +1466,7 @@ func TestPublishInstallEventIncludesServiceView(t *testing.T) {
 	defer server.RemoveEventListener(handle)
 	service := &db.Service{Name: "api", LatestGeneration: 2}
 
-	(&Installer{s: server}).publishInstallEvent(service)
+	(&Installer{s: server}).publishInstallEvent(service, EventTypeServiceConfigChanged)
 
 	event := <-ch
 	if event.Type != EventTypeServiceConfigChanged || event.ServiceName != "api" {

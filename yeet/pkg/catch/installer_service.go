@@ -571,7 +571,7 @@ func (si *Installer) installGenWithExpected(gen int, expected *int) error {
 		if err != nil {
 			return fmt.Errorf("failed to prune committed generation: %v", err)
 		}
-		return si.doInstall(nil, s)
+		return si.doInstall(s, installEventType(gen, s.LatestGeneration))
 	}
 	if preService == nil {
 		return operation()
@@ -589,7 +589,7 @@ func (si *Installer) Install() error {
 	return si.InstallGen(0)
 }
 
-func (si *Installer) doInstall(_ *db.Data, s *db.Service) error {
+func (si *Installer) doInstall(s *db.Service, eventType EventType) error {
 	if err := validateInstallRequest(si.icfg.Pull, s.ServiceType); err != nil {
 		return err
 	}
@@ -599,7 +599,7 @@ func (si *Installer) doInstall(_ *db.Data, s *db.Service) error {
 	if err := runInstallPhaseForSnapshot(si, s); err != nil {
 		return err
 	}
-	si.publishInstallEvent(s)
+	si.publishInstallEvent(s, eventType)
 	return nil
 }
 
@@ -613,7 +613,7 @@ func (si *Installer) installDefinitionOnly(s *db.Service) error {
 	if err := si.runDefinitionInstallPhase(s); err != nil {
 		return err
 	}
-	si.publishInstallEvent(s)
+	si.publishInstallEvent(s, EventTypeServiceConfigChanged)
 	return nil
 }
 
@@ -1506,16 +1506,16 @@ func (si *Installer) newCommandContext(ctx context.Context, name string, args ..
 	return si.NewCmd(name, args...)
 }
 
-func (si *Installer) publishInstallEvent(s *db.Service) {
+func (si *Installer) publishInstallEvent(s *db.Service, eventType EventType) {
 	si.s.PublishEvent(Event{
-		Type:        installEventType(s.LatestGeneration),
+		Type:        eventType,
 		ServiceName: s.Name,
 		Data:        EventData{s.View()},
 	})
 }
 
-func installEventType(latestGeneration int) EventType {
-	if latestGeneration == 1 {
+func installEventType(requestedGeneration, latestGeneration int) EventType {
+	if requestedGeneration == 0 && latestGeneration == 1 {
 		return EventTypeServiceCreated
 	}
 	return EventTypeServiceConfigChanged

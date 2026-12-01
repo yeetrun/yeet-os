@@ -11,6 +11,8 @@ import (
 	"log"
 	"os/exec"
 	"strings"
+
+	"github.com/yeetrun/yeet/pkg/catchrpc"
 )
 
 var systemdMessageIDs = map[string]ComponentStatus{
@@ -85,9 +87,10 @@ func (s *Server) handleSystemdMonitorEntry(entry systemdMonitorEntry) bool {
 		return false
 	}
 
-	data := s.updateSystemdComponentStatus(sn, status, ServiceDataTypeForService(sv))
+	data, previous := s.updateSystemdComponentStatus(sn, status, ServiceDataTypeForService(sv))
 	log.Printf("Service %q status: %v", entry.Unit, status)
 	s.PublishEvent(Event{
+		Change:      &catchrpc.ComponentChange{Name: sn, From: string(previous), To: string(status)},
 		Type:        EventTypeServiceStatusChanged,
 		ServiceName: sn,
 		Data:        EventData{Data: data},
@@ -114,7 +117,7 @@ func systemdMonitorStatus(entry systemdMonitorEntry) (string, ComponentStatus, b
 	return sn, status, true
 }
 
-func (s *Server) updateSystemdComponentStatus(sn string, status ComponentStatus, serviceType ServiceDataType) ServiceStatusData {
+func (s *Server) updateSystemdComponentStatus(sn string, status ComponentStatus, serviceType ServiceDataType) (ServiceStatusData, ComponentStatus) {
 	s.serviceStatus.mu.Lock()
 	defer s.serviceStatus.mu.Unlock()
 	if s.serviceStatus.m == nil {
@@ -123,10 +126,11 @@ func (s *Server) updateSystemdComponentStatus(sn string, status ComponentStatus,
 	if _, ok := s.serviceStatus.m[sn]; !ok {
 		s.serviceStatus.m[sn] = make(map[string]ComponentStatus)
 	}
+	previous := s.serviceStatus.m[sn][sn]
 	s.serviceStatus.m[sn][sn] = status
 	return ServiceStatusData{
 		ServiceName:     sn,
 		ServiceType:     serviceType,
 		ComponentStatus: []ComponentStatusData{{Name: sn, Status: status}},
-	}
+	}, previous
 }

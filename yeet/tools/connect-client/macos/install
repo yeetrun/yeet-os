@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Copyright (c) 2026 AUTHORS All rights reserved.
+# Use of this source code is governed by a BSD-style license in the LICENSE file.
+set -euo pipefail
+src=$(cd "$(dirname "$0")" && pwd)
+[[ $(uname -s) == Darwin ]] || { echo 'Run this installer on the Mac where you use the dashboard.' >&2; exit 1; }
+/usr/bin/xcrun --find swiftc >/dev/null 2>&1 || { echo 'Install the Apple Command Line Tools with xcode-select --install, then run setup again.' >&2; exit 1; }
+cli=$(command -v yeet) || { echo 'Install the Yeet CLI first: https://yeetrun.com/docs/getting-started/quick-start' >&2; exit 1; }
+apps="$HOME/Applications"
+mkdir -p "$apps"
+stage=$(mktemp -d "$apps/.yeet-connect.XXXXXXXX")
+trap 'rm -rf "$stage"' EXIT
+bundle="$stage/Yeet Connect.app"
+mkdir -p "$bundle/Contents/MacOS"
+cp "$src/Info.plist" "$bundle/Contents/Info.plist"
+/usr/bin/plutil -insert YeetExecutable -string "$cli" "$bundle/Contents/Info.plist"
+/usr/bin/xcrun swiftc -O "$src/main.swift" -o "$bundle/Contents/MacOS/Yeet Connect"
+if [[ -d "$src/bin" ]]; then
+  install -m755 "$src/bin/connect-client-$(uname -m)" "$bundle/Contents/MacOS/connect-client"
+else
+  (cd "$src/.." && go build -trimpath -o "$bundle/Contents/MacOS/connect-client" .)
+fi
+/usr/bin/codesign --force --deep --sign - "$bundle"
+dest="$apps/Yeet Connect.app"
+if [[ -e "$dest" ]]; then
+  [[ $(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$dest/Contents/Info.plist") == com.yeetrun.connect ]]
+  mv "$dest" "$stage/previous.app"
+fi
+mv "$bundle" "$dest" || { [[ ! -d "$stage/previous.app" ]] || mv "$stage/previous.app" "$dest"; exit 1; }
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$dest"
+echo "Installed $dest"

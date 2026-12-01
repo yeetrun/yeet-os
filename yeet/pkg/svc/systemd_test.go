@@ -1319,6 +1319,23 @@ func TestSystemdServiceRenderPreservesTailscaleSocketRuntimePath(t *testing.T) {
 	}
 }
 
+func TestSystemdStatusForHostProvidedUnit(t *testing.T) {
+	tmp := t.TempDir()
+	installFakeSystemctl(t, tmp)
+	cfg := db.Service{Name: "demo"}
+	service := &SystemdService{cfg: cfg.View(), systemdDir: tmp}
+	t.Setenv("YEET_TEST_UNIT_LOAD_STATE", "loaded")
+	status, err := service.Status()
+	if err != nil || status != StatusRunning {
+		t.Fatalf("loaded host unit status = %v, %v", status, err)
+	}
+	t.Setenv("YEET_SYSTEMCTL_FAIL", "is-active demo.service")
+	status, err = service.Status()
+	if err != nil || status != StatusStopped {
+		t.Fatalf("inactive host unit status = %v, %v", status, err)
+	}
+}
+
 func TestSystemdServiceLifecycleUsesConfiguredSystemdDir(t *testing.T) {
 	tmp := t.TempDir()
 	systemdDir := filepath.Join(tmp, "systemd")
@@ -1733,6 +1750,10 @@ if [ -n "$YEET_SYSTEMCTL_FAIL" ] && [ "$*" = "$YEET_SYSTEMCTL_FAIL" ]; then
 	exit 1
 fi
 case "$*" in
+	"show --property=LoadState --value "*)
+		printf '%s\n' "${YEET_TEST_UNIT_LOAD_STATE:-not-found}"
+		exit 0
+		;;
 	"is-active demo.service"|"is-active demo.timer")
 		exit 0
 		;;

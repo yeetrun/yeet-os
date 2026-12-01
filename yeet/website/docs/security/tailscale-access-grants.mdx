@@ -146,3 +146,12 @@ permission instead.
 - [Tailscale Setup](/docs/concepts/tailscale)
 - [Quick Start](/docs/getting-started/quick-start)
 - [yeet Commands](/docs/cli/yeet-cli)
+
+## Host dashboard
+
+Allow TCP 443 to the Catch node for HTTPS dashboard access. Add `tcp:443`
+alongside `tcp:41548` in the workstation grant's `ip` list. Dashboard telemetry,
+logs and upstream image checks require `read`. Restart, manually starting a scheduled job, listing its recent runs, and viewing run-specific output each require `manage`.
+All Codex operations, including account sign-in and chat history, require
+both `manage` and `ssh`. The app-server runs as the Yeet OS operator, `yeet`,
+in the host service workspace. Its transport is private to the host.

@@ -48,6 +48,12 @@ test -s /var/lib/yeet/tsnet/tailscaled.state && rm -f /run/yeet-enrollment.env
 
 The existing Yeet tailnet grants apply. A host auth key connects the Yeet host to Tailscale. Workloads requesting their own Tailscale identity also need an authorized service enrollment credential. Yeet accepts `TS_CLIENT_SECRET` in the same enrollment file and persists it for service provisioning. Keep credentials outside the flake and VM image. [Tailnet permissions and service tags](../yeet/website/docs/concepts/tailscale.mdx)
 
+Open a service window’s **SSH** tab to use its interactive shell. Catch checks the caller’s Tailscale `ssh` grant. Native and Compose services use the same identity and working directory as `yeet ssh <service>`. Switching tabs or minimizing keeps the shell connected. Closing the window or refreshing disconnects it.
+
+For VMs, install Yeet Connect once on your Mac. On each Mac where you use the dashboard, install the Yeet CLI and Apple Command Line Tools (`xcode-select --install`). In the VM’s SSH tab, open **Set up this Mac → Download Mac setup**, expand the archive in Downloads, and run `bash ~/Downloads/yeet-connect-macos/install`. Setup installs the app in your user Applications folder. The download contains Intel and Apple Silicon helpers built with the host package. The installer builds the native launcher locally. Developers with Go can also run `tools/install-yeet-connect` from this checkout. Open the host’s HTTPS tailnet dashboard in Chrome, choose **SSH → Connect with Yeet**, then confirm the host and VM in the Mac dialog. The terminal opens in the service window. Catch checks both `manage` and `ssh` on each connection and pairs the browser with the same tailnet device using a single-use ticket that expires after 90 seconds.
+
+Your local Yeet CLI and OpenSSH authenticate to the guest using the Mac’s existing SSH configuration. The private key stays on the Mac. If the guest rejects the key, check that `yeet --host=<dashboard-hostname> ssh -o BatchMode=yes <service> -- hostname` works on the Mac and that any encrypted key is unlocked in the local SSH agent. The guest account must authorize the matching public key.
+
 On your workstation, use the existing Yeet client and your usual service workspace. To build the workstation client locally, run `cd yeet && mise exec -- go build -o ./yeet ./cmd/yeet` and invoke `./yeet` from that directory.
 
 ```bash

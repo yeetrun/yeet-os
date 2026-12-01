@@ -839,9 +839,7 @@ func runServer(dataDir string, scfg *catch.Config) {
 	defer logClose("Docker network plugin listener", runtime.dockerPluginListener)
 	server := runtime.server
 	go serveRegistry(internalRegLn, server.RegistryHandler())
-	registryMux := http.NewServeMux()
-	registryMux.Handle("/v2/", server.RegistryHandler())
-	go serveRegistry(regln, registryMux)
+	go serveRegistry(regln, server.HTTPSMux())
 
 	if admin != nil {
 		go func() { must.Do(http.Serve(admin, server.RPCMux())) }()

@@ -46,6 +46,9 @@ func TestDockerMonitorEventPublishesStatusTransition(t *testing.T) {
 	if data.ServiceName != "web" || data.ServiceType != ServiceDataTypeDocker {
 		t.Fatalf("unexpected status data: %#v", data)
 	}
+	if event.Change == nil || event.Change.Name != "app" || event.Change.To != "running" || event.Change.From != "" || event.Change.Action != "start" {
+		t.Fatalf("change: %+v", event.Change)
+	}
 	assertComponentStatus(t, data.ComponentStatus, "app", ComponentStatusRunning)
 	assertStoredComponentStatus(t, server, "web", "app", ComponentStatusRunning)
 }
@@ -226,6 +229,9 @@ func TestSystemdMonitorEntryPublishesStatusTransition(t *testing.T) {
 	}
 	if data.ServiceName != "worker" || data.ServiceType != ServiceDataTypeService {
 		t.Fatalf("unexpected status data: %#v", data)
+	}
+	if event.Change == nil || event.Change.Name != "worker" || event.Change.To != "running" {
+		t.Fatalf("change: %+v", event.Change)
 	}
 	assertComponentStatus(t, data.ComponentStatus, "worker", ComponentStatusRunning)
 	assertStoredComponentStatus(t, server, "worker", "worker", ComponentStatusRunning)

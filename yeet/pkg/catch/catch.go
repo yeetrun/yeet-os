@@ -69,9 +69,10 @@ var reconcileDockerNetNSPortForwards = dnet.ReconcilePortForwards
 
 // Server hosts the RPC handlers that manage services and exec commands.
 type Server struct {
-	cfg       Config
-	registry  *containerRegistry
-	waitGroup sync.WaitGroup
+	vmTerminals vmTerminalPairs
+	cfg         Config
+	registry    *containerRegistry
+	waitGroup   sync.WaitGroup
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -143,6 +144,7 @@ func (m EventData) MarshalJSON() ([]byte, error) {
 }
 
 type Event struct {
+	Change *catchrpc.ComponentChange `json:"change,omitempty"`
 	// Time is the time the event was created in milliseconds since the epoch.
 	Time        int64     `json:"time"`
 	ServiceName string    `json:"serviceName"`

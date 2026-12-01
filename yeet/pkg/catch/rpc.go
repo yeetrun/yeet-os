@@ -544,7 +544,11 @@ func (s *Server) handleExecWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx, cancel := context.WithCancel(r.Context())
+	s.streamExec(r.Context(), conn, req)
+}
+
+func (s *Server) streamExec(parent context.Context, conn *websocket.Conn, req catchrpc.ExecRequest) {
+	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 
 	pr, pw := io.Pipe()
@@ -582,6 +586,7 @@ func (s *Server) handleExecWS(w http.ResponseWriter, r *http.Request) {
 	writeExecRunResult(conn, err)
 	_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""), time.Now().Add(5*time.Second))
 	closeWebSocketConn(conn, "exec")
+	_ = pr.Close() // unblock an input frame still waiting for the shell
 	<-readDone
 }
 

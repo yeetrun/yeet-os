@@ -584,6 +584,7 @@ func vmSSHHostFromNetworks(vm db.VMConfigView, discovered map[string]vmDiscovere
 
 func serviceVMNetworkInfo(network db.VMNetworkConfig, discovered map[string]vmDiscoveredIP) catchrpc.ServiceVMNetwork {
 	out := catchrpc.ServiceVMNetwork{
+		HostTap:   network.Tap,
 		Mode:      network.Mode,
 		Interface: network.Interface,
 		MAC:       network.MAC,

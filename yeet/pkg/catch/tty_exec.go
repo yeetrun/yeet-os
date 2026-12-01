@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -106,6 +107,7 @@ type PtySpec struct {
 
 type ttyExecer struct {
 	// Inputs
+	ptyMu              sync.Mutex // protects publication of the PTY and remote window changes
 	ctx                context.Context
 	args               []string
 	s                  *Server
@@ -201,7 +203,9 @@ func (e *ttyExecer) runAction(action, step string, fn func() error) error {
 }
 
 func (e *ttyExecer) run() error {
+	e.ptyMu.Lock()
 	e.rw = e.rawRW
+	e.ptyMu.Unlock()
 	if e.trace {
 		e.traceStart = time.Now()
 		e.tracef("exec start service=%s args=%s pty=%v", e.sn, strings.Join(e.args, " "), e.isPty)
@@ -247,8 +251,10 @@ func (e *ttyExecer) startPtySession() (*ttyPtySession, error) {
 		stdout:               stdout,
 		doneWritingToSession: make(chan struct{}),
 	}
+	e.ptyMu.Lock()
 	e.rw = tty
 	setWinsizeForTTY(tty, e.ptyReq.Window.Width, e.ptyReq.Window.Height)
+	e.ptyMu.Unlock()
 	session.copyOutputToSession(e)
 	if !e.bypassPtyInput {
 		session.copyInputFromSession(e)
@@ -346,8 +352,15 @@ func (e *ttyExecer) ResizeTTY(cols, rows int) {
 	if !e.isPty {
 		return
 	}
+	e.ptyMu.Lock()
+	defer e.ptyMu.Unlock()
+	if cols < 1 || rows < 1 || cols > 65535 || rows > 65535 {
+		return
+	}
 	if tty, ok := e.rw.(*os.File); ok {
 		setWinsizeForTTY(tty, cols, rows)
+	} else {
+		e.ptyReq.Window = PtyWindow{Width: cols, Height: rows}
 	}
 }
 

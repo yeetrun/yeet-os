@@ -3265,7 +3265,7 @@ func (i *FileInstaller) installStagedNativeIdentity(si *Installer) (retErr error
 	}
 	i.installedGeneration = prepared.target.Generation
 	si.prune()
-	si.publishInstallEvent(prepared.target)
+	si.publishInstallEvent(prepared.target, installEventType(0, prepared.target.LatestGeneration))
 	i.printf("Service %q installed\n", i.cfg.ServiceName)
 	return nil
 }

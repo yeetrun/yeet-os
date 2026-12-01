@@ -1332,10 +1332,15 @@ func (s *SystemdService) uninstallDisableUnits() []string {
 }
 
 func (s *SystemdService) Status() (Status, error) {
+	unit := s.primaryUnit()
 	if !s.isInstalled() {
-		return StatusUnknown, nil
+		// On Yeet OS, PID 1 also loads declarative units outside the Catch-managed tree.
+		load, err := exec.Command("systemctl", "show", "--property=LoadState", "--value", unit).Output()
+		if err != nil || strings.TrimSpace(string(load)) != "loaded" {
+			return StatusUnknown, nil
+		}
 	}
-	if err := s.run("is-active", s.primaryUnit()); err != nil {
+	if err := s.run("is-active", unit); err != nil {
 		return StatusStopped, nil
 	}
 	return StatusRunning, nil

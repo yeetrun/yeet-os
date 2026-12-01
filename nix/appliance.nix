@@ -48,6 +48,29 @@ in {
   }];
   services.openssh.settings.PermitRootLogin = lib.mkDefault "no";
   systemd.services.catch.environment.YEET_HOST_LOGIN = toString hostLogin;
+  systemd.services.catch.environment.YEET_DASHBOARD_SOCKET = "/run/yeet-dashboard/http.sock";
+  systemd.services.yeet-dashboard = lib.mkIf config.services.yeet-host.enable {
+    description = "Yeet host dashboard";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "catch.service" "yeet-workspace.service" "yeet-agent-skill.service" ];
+    wants = [ "catch.service" "yeet-workspace.service" "yeet-agent-skill.service" ];
+    environment = {
+      HOME = config.users.users.yeet.home;
+      PATH = lib.mkForce "/run/wrappers/bin:/run/current-system/sw/bin";
+    };
+    serviceConfig = {
+      User = "yeet";
+      WorkingDirectory = "${config.users.users.yeet.home}/yeet-services";
+      RuntimeDirectory = "yeet-dashboard";
+      RuntimeDirectoryMode = "0700";
+      StateDirectory = "yeet-dashboard";
+      StateDirectoryMode = "0700";
+      UMask = "0077";
+      ExecStart = "${pkgs.yeet}/bin/yeet-dashboard";
+      Restart = "on-failure";
+      RestartSec = 3;
+    };
+  };
   systemd.sockets.catch.socketConfig = {
     DirectoryMode = "0711";
     SocketUser = "yeet";

@@ -87,11 +87,23 @@ type EventsRequest struct {
 	All     bool   `json:"all,omitempty"`
 }
 
+// ComponentChange describes the one component that triggered a status event.
+// From is empty until Catch has observed an earlier state.
+type ComponentChange struct {
+	Name     string `json:"name"`
+	From     string `json:"from,omitempty"`
+	To       string `json:"to"`
+	Action   string `json:"action,omitempty"`
+	ExitCode *int   `json:"exitCode,omitempty"`
+	Signal   string `json:"signal,omitempty"`
+}
+
 type Event struct {
-	Time        int64  `json:"time"`
-	ServiceName string `json:"serviceName"`
-	Type        string `json:"type"`
-	Data        any    `json:"data,omitempty"`
+	Change      *ComponentChange `json:"change,omitempty"`
+	Time        int64            `json:"time"`
+	ServiceName string           `json:"serviceName"`
+	Type        string           `json:"type"`
+	Data        any              `json:"data,omitempty"`
 }
 
 type ServiceInfoRequest struct {
@@ -472,6 +484,7 @@ type ServiceVMConsole struct {
 }
 
 type ServiceVMNetwork struct {
+	HostTap   string `json:"hostTap,omitempty"`
 	Mode      string `json:"mode,omitempty"`
 	Interface string `json:"interface,omitempty"`
 	IP        string `json:"ip,omitempty"`

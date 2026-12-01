@@ -23,7 +23,7 @@ import (
 	"github.com/yeetrun/yeet/pkg/catchrpc"
 )
 
-//go:embed web_run_assets/*
+//go:embed web_run_assets/*.js web_run_assets/*.css web_run_assets/*.html web_run_assets/*.svg web_run_assets/*.wasm web_run_assets/*.json web_run_assets/*.LICENSE
 var webRunAssets embed.FS
 
 const runWebTokenCookieName = "yeet_run_token"

@@ -7,9 +7,11 @@ package catch
 import (
 	"encoding/json"
 	"errors"
+	"github.com/yeetrun/yeet/pkg/catchrpc"
 	"io"
 	"log"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 
@@ -114,9 +116,20 @@ func (s *Server) handleDockerMonitorEvent(entry dockerMonitorEvent) bool {
 		return false
 	}
 
-	data := s.updateDockerComponentStatus(sn, cn, st)
+	data, previous := s.updateDockerComponentStatus(sn, cn, st)
+	action, _, _ := strings.Cut(entry.Action, ":")
+	change := catchrpc.ComponentChange{Name: cn, From: string(previous), To: string(st), Action: action}
+	if action == "die" {
+		if code, err := strconv.Atoi(entry.Actor.Attributes["exitCode"]); err == nil {
+			change.ExitCode = &code
+		}
+	}
+	if action == "kill" {
+		change.Signal = entry.Actor.Attributes["signal"]
+	}
 	log.Printf("docker event: %s %s %s", sn, cn, entry.Action)
 	s.PublishEvent(Event{
+		Change:      &change,
 		Type:        EventTypeServiceStatusChanged,
 		ServiceName: sn,
 		Data:        EventData{Data: data},
@@ -182,7 +195,7 @@ func (s *Server) removeDockerComponentStatus(sn, cn string) {
 	}
 }
 
-func (s *Server) updateDockerComponentStatus(sn, cn string, st ComponentStatus) ServiceStatusData {
+func (s *Server) updateDockerComponentStatus(sn, cn string, st ComponentStatus) (ServiceStatusData, ComponentStatus) {
 	s.serviceStatus.mu.Lock()
 	defer s.serviceStatus.mu.Unlock()
 	if s.serviceStatus.m == nil {
@@ -191,6 +204,7 @@ func (s *Server) updateDockerComponentStatus(sn, cn string, st ComponentStatus) 
 	if _, ok := s.serviceStatus.m[sn]; !ok {
 		s.serviceStatus.m[sn] = make(map[string]ComponentStatus)
 	}
+	previous := s.serviceStatus.m[sn][cn]
 	s.serviceStatus.m[sn][cn] = st
 	data := ServiceStatusData{
 		ServiceName: sn,
@@ -202,5 +216,5 @@ func (s *Server) updateDockerComponentStatus(sn, cn string, st ComponentStatus) 
 			Status: st,
 		})
 	}
-	return data
+	return data, previous
 }
