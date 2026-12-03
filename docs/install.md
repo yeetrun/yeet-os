@@ -12,7 +12,14 @@ Press **N** on the console to change live network settings if needed, or **Enter
 
 Choose a hostname and DHCP or static IPv4 for the installed host. At **SSH into the installed host**, choose **Import keys from GitHub** and enter the GitHub username where you keep your public SSH keys. For each fingerprint, choose **Use this key** or **Skip this key**. To check your laptop’s fingerprint, run `ssh-keygen -lf ~/.ssh/id_ed25519.pub` (use your own public key’s path). Anyone with a matching private key can sign in as `yeet` and use sudo. The installer copies the keys you select once. Later changes on GitHub do not change access on the host.
 
-You can also choose **Paste a public key** or **Use the local console only**. Set a separate local console password. To join Tailscale, open the login URL or scan the QR code when prompted, or paste a single-use preauthorized, non-ephemeral auth key for `tag:catch` during setup. The installed system accepts SSH keys on port 22. [Tailscale permissions](../yeet/website/docs/concepts/tailscale.mdx)
+You can also choose **Paste a public key** or **Use the local console only**. Set a separate local console password. For full Tailscale setup, review the machine and service tags, then paste your OAuth client secret over SSH. The installer checks tag permissions while you are on this screen. If you choose to connect only the Yeet server, you can sign in with a URL, QR code or single-use preauthorized, non-ephemeral key for `tag:catch`. The installed system accepts SSH keys on port 22. [Tailscale permissions](../yeet/website/docs/concepts/tailscale.mdx)
+
+## Install on separate boot, app and media disks
+
+Choose **Install a fresh host**, then select the boot disk by model, serial and capacity. Under payload storage choose **Set up blank disks for apps and media (guided)**. Select a spare disk for app files, Docker volumes and images. An SSD works well here. To add media storage, mark two blank drives for a mirror, or at least three for RAIDZ1. Both layouts tolerate one failed media drive. The single app disk needs its own backup.
+
+The review lists every disk that will be initialized. The installer creates the pools after you confirm. The installed host mounts the app datasets under `/apps` and the media dataset at `/srv/media` on every boot. To use drives that already contain data, choose the existing ZFS storage or recovery path.
+
 
 ## Make a headless installer USB
 
@@ -84,11 +91,11 @@ Select **Install a fresh host**, then identify the OS disk by size, model and se
 | Yeet host data | Host identity, deployment database, registry and VM image cache. A custom layout also keeps payload systemd units and Docker/containerd storage here, including named volumes. | `/var/lib/yeet` |
 | App files | One working directory per payload, including its files and VM disks managed under that directory. | `<Yeet host data>/services` |
 
-**Keep both on the OS disk** uses the defaults. **Choose where to store host data and app files** lets you choose each independently. Select a directory on the OS disk, an empty dataset, or a new child of an existing dataset. For example, create `tank/yeet-data` for host data and `tank/yeet-services` for app files. Choosing a dedicated dataset as the services root lets Yeet create a child dataset per service. A plain directory inside a dataset uses ordinary service directories.
+**Keep everything on the OS disk** uses the defaults. **Choose where to store host data and app files** lets you choose each independently. Select a directory on the OS disk, an empty dataset, or a new child of an existing dataset. For example, create `tank/yeet-data` for host data and `tank/yeet-services` for app files. Choosing a dedicated dataset as the services root lets Yeet create a child dataset per service. A plain directory inside a dataset uses ordinary service directories.
 
 Under **Manage ZFS pools or open shell**, choose **Import existing pools**. Use **Space** to mark each pool by name and ID, then press **Enter** and confirm. **Pool import status** shows which pools ZFS has imported. To create a pool, open the ZFS shell, check disk serials with `lsblk`, then use `zpool` and `zfs` to build the desired topology. If your shell commands mounted filesystems, export the new pool before leaving the shell. Type `exit` to return, then import it through the wizard so the live system leaves its filesystems unmounted. You can keep unrelated datasets in the same pool. The host mounts the selected storage and its service children.
 
-Review the exact OS disk and the action for each storage location. Type the OS disk path to confirm. Setup prepares the selected NixOS generation before partitioning. When installation completes, note the Yeet host address and continue to **First boot**. Press **Enter** to power off. Wait until the machine is off or the VM shows **Stopped**, then pull the installer USB or eject the ISO from the virtual CD/DVD drive. Start the machine to boot from disk. On a fresh install with prepared media, your Yeet host keeps the Tailscale identity you used to reach the installer. [Storage choices](screenshots/installer-payload-storage.png)
+Review the exact OS disk and the action for each storage location. Type the OS disk path to confirm. Setup prepares the selected NixOS generation before partitioning. The final screen shows how to sign in after boot. Press **Enter** to power off. Wait until the machine is off or the VM shows **Stopped**, then pull the installer USB or eject the ISO from the virtual CD/DVD drive. Start the machine to boot from disk. On a fresh install with prepared media, your Yeet host keeps the Tailscale identity you used to reach the installer. [Storage choices](screenshots/installer-payload-storage.png)
 
 ## Find the installed host on the LAN
 

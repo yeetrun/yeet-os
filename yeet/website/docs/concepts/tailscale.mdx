@@ -21,13 +21,25 @@ layers, but they fail differently.
 
 ## Yeet OS installer
 
-For a machine named `minilab`, use `ssh yeet@minilab` for a regular shell and
-`yeet --host=yeet-minilab status` to manage deployments. The installer lets you
-choose both names. A single OAuth client with **Auth Keys write** enrolls the
-two devices and supplies a separate one-time key for each new service. In the
-policy example below, also add `"tag:yeet-host": ["tag:yeet"]` to `tagOwners`.
-Grant your operators TCP 22 on the machine tag and grant app clients the ports
-they need on the service tag. Enable MagicDNS to reach devices by name.
+Open **Access controls** in the Tailscale admin console and look under
+`tagOwners` in your tailnet policy. Match the three rows on **Review tailnet
+settings** to tags your OAuth client can assign.
+
+| Installer row | Default tag | What joins your tailnet |
+| --- | --- | --- |
+| Machine | `tag:yeet-host` | The operating system you SSH into |
+| Yeet server | `tag:catch` | The server your workstation contacts for Yeet commands |
+| New services | `tag:app` | Each app you deploy with automatic enrollment |
+
+For example, if you already use `tag:server` for machines, choose **Change
+machine tag** in the installer and use that name in the policy below.
+The **owner tag** (here, `tag:yeet`) goes on the OAuth client. It gives the
+client permission to assign the three device tags. [Create the credential and check the policy example](#first-time-host-setup).
+
+For a machine named `homelab`, use `ssh yeet@homelab` for a regular shell and
+`yeet --host=yeet-homelab status` to manage deployments. Grant operators TCP
+22 on the machine tag and grant app clients the ports they need on the
+service tag. Enable MagicDNS to reach devices by name.
 
 With automatic service enrollment selected, `yeet run web nginx:alpine`
 uses `svc,ts` and the installer's service tag. An explicit `--net=svc` keeps
@@ -37,33 +49,15 @@ The installer also offers Yeet-server-only setup for browser sign-in or an auth 
 
 ## First-time host setup
 
-Catch must join your tailnet as a tagged node, usually `tag:catch`. Catch
-rejects user-owned nodes.
-
-Before installing Yeet OS, set up Tailscale in this order:
-
-1. Add a yeet owner tag, such as `tag:yeet`.
-2. Let that owner tag own the catch tag, usually `tag:catch`.
-3. Let that owner tag own any service tags you plan to use later, such as
-   `tag:app`.
-4. Open `Trust credentials` -> `Credential` -> `OAuth` in the Tailscale admin
-   console.
-5. Choose `All - Read & Write` for a simple broad credential, or choose custom
-   scopes with Auth Keys write (`auth_keys`) for least privilege.
-6. For catch-only installs, select `tag:catch` directly. For future service
-   `--net=ts`, select the owner tag, such as `tag:yeet`, so the credential can
-   create keys for `tag:catch` and service tags such as `tag:app`.
-7. Copy the `tskey-client-...` OAuth client secret.
-
-Paste the secret in the installer’s Tailscale setup screen.
-Validate the host with `yeet status`.
-
-Minimal policy shape:
+1. In **Access controls**, merge the `tagOwners` entries below into your existing policy. Use the machine and app tags you selected in the installer.
+2. Open **Trust credentials** in the Tailscale admin console and create an **OAuth** client. Choose the **Auth Keys** write scope and select the owner tag, `tag:yeet` in this example.
+3. Copy the client secret and paste it into the installer over SSH. The installer checks each tag before you confirm the disks. If a tag fails, check its spelling and owners in the policy or change the corresponding installer setting.
 
 ```jsonc
 {
   "tagOwners": {
     "tag:yeet": ["autogroup:admin"],
+    "tag:yeet-host": ["tag:yeet"],
     "tag:catch": ["tag:yeet"],
     "tag:app": ["tag:yeet"],
   },
@@ -90,16 +84,6 @@ commands. See [Tailscale Access Grants](/docs/security/tailscale-access-grants)
 for the `read`, `manage`, and `ssh` permissions attached to that grant.
 Keep `autogroup:admin` directly in the grant `src`; do not put it inside a
 custom policy-file group.
-
-The catch node joins as `tag:catch`. With the least-privilege owner-tag setup,
-the OAuth client uses `tag:yeet` only so it can mint auth keys for `tag:catch`
-and later service tags.
-
-If you are comfortable with broad Tailscale API access, `All - Read & Write` is
-the simplest OAuth scope choice. If you do not plan to use `--net=ts` for
-services, a least-privilege OAuth client can assign `tag:catch` directly. The
-owner-tag pattern is more flexible because the credential can mint the future
-service tags you deliberately allowed.
 
 ## Host naming
 

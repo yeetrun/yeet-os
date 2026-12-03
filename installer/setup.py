@@ -29,6 +29,7 @@ from provision import (
     validate_network,
 )
 
+TAILNET_GUIDE = "https://yeetrun.com/docs/concepts/tailscale#yeet-os-installer"
 CLIENT_GUIDE = "https://yeetrun.com/docs/getting-started/host-setup"
 CLIENT_INSTALL = "curl -fsSL https://yeetrun.com/install.sh | sh"
 
@@ -167,6 +168,58 @@ def choose_login_keys(ui):
         message = "Choose how you’ll sign in as yeet after reboot."
 
 
+def tailnet_setup(ui, name, server, *, recovery):
+    from tailnet import Enrollment, validate_settings
+
+    machine_tag, service_tag, auto = "tag:yeet-host", "tag:app", True
+    message = ""
+    secret = ""
+    while True:
+        settings = dict(osTag=machine_tag, serviceTag=service_tag, autoServices=auto)
+        choices = ["Continue", "Change machine tag", "Change service tag", "Change service networking"]
+        if not recovery:
+            choices.append("Change Yeet server name")
+        help_label = "How to set up these tags in Tailscale"
+        choices.append(help_label)
+        action = ui.choose("TAILSCALE", "Review tailnet settings",
+            f"Machine   {name}   {machine_tag}\nYeet server   {server}   tag:catch\n"
+            f"New services   {service_tag}   " + ("automatically join" if auto else "join with --net=ts")
+            + ("\n" + message if message else ""), choices)
+        if choices[action] == help_label:
+            try:
+                ui.choose("TAILSCALE", help_label,
+                    f"Machine: {machine_tag}    Yeet server: tag:catch    New services: {service_tag}\n"
+                    "In the Tailscale admin console, open Access controls and check tagOwners. "
+                    "Your OAuth client needs Auth Keys write and an owner tag allowed to assign these tags.\n"
+                    f"Open the setup guide on your workstation:\n{TAILNET_GUIDE}", ["Back to settings"])
+            except Cancelled:
+                pass
+        elif action == 1:
+            machine_tag = ui.field("TAILSCALE", "Machine tag", "Use the tag your client can assign to the OS.", machine_tag)
+        elif action == 2:
+            service_tag = ui.field("TAILSCALE", "Service tag", "Use the tag your client can assign to apps.", service_tag)
+        elif action == 3:
+            auto = ui.choose("TAILSCALE", "Give new services a Tailscale address?", "",
+                             ["Automatically enroll new services", "Enroll only with --net=ts"]) == 0
+        elif action == 4:
+            server = ui.field("TAILSCALE", "Name your Yeet server", "Use this address for Yeet commands.", server)
+        else:
+            try:
+                validate_settings(settings, name, server)
+                secret = ui.field("TAILSCALE", "Paste your OAuth client secret",
+                    "Use a Tailscale OAuth client with Auth Keys write and permission to assign the three tags. "
+                    "Paste the secret here in your SSH session.", secret, secret=True).strip()
+                with tempfile.NamedTemporaryFile(dir="/run", mode="w") as credential:
+                    credential.write(secret)
+                    credential.flush()
+                    enrollment = Enrollment(Path(credential.name))
+                    ui.page("TAILSCALE", "Checking tag permissions", "Contacting Tailscale…")
+                    enrollment.preflight((machine_tag, "tag:catch", service_tag))
+                return server, settings, secret
+            except SetupError as exc:
+                message = str(exc)
+
+
 def static_addresses(ui):
     return {
         "address": ui.field(
@@ -187,18 +240,31 @@ class Console:
         self.s = screen
         screen.keypad(True)
         curses.noecho()
-        curses.curs_set(0)
-        curses.start_color()
-        curses.use_default_colors()
-        for pair, fg, bg in [
-            (1, curses.COLOR_CYAN, -1),
-            (2, curses.COLOR_BLACK, curses.COLOR_CYAN),
-            (3, curses.COLOR_WHITE, -1),
-            (4, curses.COLOR_BLACK, curses.COLOR_WHITE),
-        ]:
-            curses.init_pair(pair, fg, bg)
+        self.cursor(False)
+        self.colors = {1: 0, 2: curses.A_REVERSE, 3: 0, 4: curses.A_REVERSE}
+        if curses.has_colors():
+            curses.start_color()
+            background = curses.COLOR_BLACK
+            try:
+                curses.use_default_colors()
+                background = -1
+            except curses.error:
+                pass
+            for pair, fg, bg in [
+                (1, curses.COLOR_CYAN, background),
+                (2, curses.COLOR_BLACK, curses.COLOR_CYAN),
+                (3, curses.COLOR_WHITE, background),
+                (4, curses.COLOR_BLACK, curses.COLOR_WHITE),
+            ]:
+                curses.init_pair(pair, fg, bg)
+                self.colors[pair] = curses.color_pair(pair)
         self.step = ""
         self.footer = ""
+
+    @staticmethod
+    def cursor(visible):
+        with contextlib.suppress(curses.error):
+            curses.curs_set(int(visible))
 
     def put(self, y, x, value, style=0):
         h, w = self.s.getmaxyx()
@@ -212,14 +278,14 @@ class Console:
     def page(self, step, title, copy="", footer=""):
         self.s.erase()
         h, w = self.s.getmaxyx()
-        self.put(1, 3, " YEET OS ", curses.color_pair(2) | curses.A_BOLD)
-        self.put(1, max(14, w - len(step) - 4), step, curses.color_pair(1))
-        self.put(2, 3, "─" * max(10, w - 7), curses.color_pair(1))
-        self.put(4, 4, title, curses.color_pair(3) | curses.A_BOLD)
+        self.put(1, 3, " YEET OS ", self.colors[2] | curses.A_BOLD)
+        self.put(1, max(14, w - len(step) - 4), step, self.colors[1])
+        self.put(2, 3, "─" * max(10, w - 7), self.colors[1])
+        self.put(4, 4, title, self.colors[3] | curses.A_BOLD)
         lines = self.wrap_copy(copy)
         for n, line in enumerate(lines):
             self.put(6 + n, 4, line)
-        self.put(h - 2, 4, footer, curses.color_pair(1))
+        self.put(h - 2, 4, footer, self.colors[1])
         self.s.refresh()
         return 8 + len(lines)
 
@@ -241,7 +307,7 @@ class Console:
                     y + (n - start) * 2,
                     4,
                     (" ›  " if selected else "    ") + label + "  ",
-                    curses.color_pair(2) if selected else 0,
+                    self.colors[2] if selected else 0,
                 )
             self.s.refresh()
             key = self.s.getch()
@@ -270,7 +336,7 @@ class Console:
                     top + n - start,
                     4,
                     ("[x] " if name in enabled else "[ ] ") + name,
-                    curses.color_pair(2) if n == index else 0,
+                    self.colors[2] if n == index else 0,
                 )
             self.s.refresh()
             key = self.s.getch()
@@ -291,7 +357,7 @@ class Console:
     def field(self, step, title, copy, initial="", secret=False, limit=255):
         value = initial
         try:
-            curses.curs_set(1)
+            self.cursor(True)
             while True:
                 y = self.page(
                     step,
@@ -301,7 +367,7 @@ class Console:
                 )
                 text = "*" * len(value) if secret else value
                 visible = text[-max(1, self.s.getmaxyx()[1] - 8) :]
-                self.put(y, 4, "› " + visible, curses.color_pair(1) | curses.A_BOLD)
+                self.put(y, 4, "› " + visible, self.colors[1] | curses.A_BOLD)
                 self.s.move(y, min(self.s.getmaxyx()[1] - 2, 6 + len(text)))
                 key = self.s.get_wch()
                 if key in ("\n", "\r", curses.KEY_ENTER):
@@ -313,7 +379,7 @@ class Console:
                 elif isinstance(key, str) and key.isprintable() and len(value) < limit:
                     value += key
         finally:
-            curses.curs_set(0)
+            self.cursor(False)
 
     def qr(self, step, title, url, labels, footer):
         matrix = qr_matrix(url)
@@ -325,8 +391,8 @@ class Console:
             self.page(step, title, url, footer)
             self.s.refresh()
             return
-        self.put(0, 2, " YEET OS ", curses.color_pair(2) | curses.A_BOLD)
-        self.put(0, 13, step, curses.color_pair(1))
+        self.put(0, 2, " YEET OS ", self.colors[2] | curses.A_BOLD)
+        self.put(0, 13, step, self.colors[1])
         top = max(2, (h - qrrows) // 2)
         for i in range(0, len(matrix), 2):
             # In a Linux text console each half-block is one square QR module.
@@ -336,7 +402,7 @@ class Console:
                     matrix[i], matrix[i + 1] if i + 1 < len(matrix) else [False] * side
                 )
             )
-            self.put(top + i // 2, 2, row, curses.color_pair(4))
+            self.put(top + i // 2, 2, row, self.colors[4])
         col = side + 5
         self.put(3, col, title, curses.A_BOLD)
         line = 5
@@ -345,7 +411,7 @@ class Console:
                 self.put(line, col, part)
                 line += 1
             line += 1
-        self.put(h - 1, 2, footer, curses.color_pair(1))
+        self.put(h - 1, 2, footer, self.colors[1])
         self.s.refresh()
 
     def event(self, event, detail):
@@ -421,20 +487,20 @@ class Console:
                 "yeet ssh",
             )
         ):
-            self.put(y + 2 * i, 4, cmd, curses.color_pair(1))
+            self.put(y + 2 * i, 4, cmd, self.colors[1])
         self.s.refresh()
         self.s.getch()
         if live:
             self.finish_install("Yeet OS is installed")
 
-    def finish_install(self, title):
+    def finish_install(self, title, login=""):
         while True:
             self.page(
                 "FIRST BOOT", title,
                 "Press Enter to power off. If you’re connected over SSH, your session will close.\n"
                 "Wait until the machine is fully off or the VM shows Stopped. "
                 "Then pull the installer USB or eject the ISO from the VM’s virtual CD/DVD drive.\n"
-                "Turn the machine back on to boot Yeet OS from disk.",
+                "Turn the machine back on to boot Yeet OS from disk.\n" + login,
                 "Enter  Power off",
             )
             if self.s.getch() in (10, 13, curses.KEY_ENTER):
@@ -588,10 +654,10 @@ class Console:
                         )
                     )
                 )
-                layout = (
-                    recovery[1]["layout"]
+                layout, guided = (
+                    (recovery[1]["layout"], None)
                     if recovery
-                    else fresh_layout(self, name, machine)
+                    else fresh_layout(self, name, machine, disk)
                 )
                 server = (layout or {}).get("catchHostname", name)
                 settings = (layout or {}).get("tailnet") if recovery else None
@@ -641,24 +707,8 @@ class Console:
                     mode = self.choose("TAILSCALE", "Connect to your tailnet",
                                        "Full setup uses one OAuth client secret from your tailnet.", options)
                     if mode == 0:
-                        if not recovery:
-                            server = self.field("TAILSCALE", "Name your Yeet server",
-                                f"SSH to the machine as yeet@{name}. Use this second name for Yeet commands.",
-                                "yeet-" + name)
-                        os_tag = self.field("TAILSCALE", "Machine tag",
-                            "Use a tag your OAuth client can assign to the operating system.", "tag:yeet-host")
-                        service_tag = self.field("TAILSCALE", "Service tag",
-                            "Yeet uses this tag when enrolling payloads.", "tag:app")
-                        auto = self.choose("TAILSCALE", "Give new services a Tailscale address?",
-                            "You can override this for an individual deployment with --net.",
-                            ["Automatically enroll new services", "Enroll only with --net=ts"])
-                        settings = dict(osTag=os_tag, serviceTag=service_tag, autoServices=auto == 0)
-                        from tailnet import validate_settings
-                        validate_settings(settings, name, server)
-                        auth_key = self.field("TAILSCALE", "Paste your OAuth client secret",
-                            f"In the Tailscale admin console, create an OAuth client with Auth Keys write. "
-                            f"Its tag must own {os_tag}, tag:catch and {service_tag}. "
-                            "Setup guide: yeetrun.com/docs/concepts/tailscale", secret=True).strip()
+                        server, settings, auth_key = tailnet_setup(
+                            self, name, server if recovery else "yeet-" + name, recovery=bool(recovery))
                     elif not recovery and not machine:
                         auth_key = self.field("TAILSCALE", "Connect your Yeet server",
                             "Press Enter for browser sign-in or paste a one-time key for tag:catch.",
@@ -666,7 +716,7 @@ class Console:
                         if auth_key and not auth_key.startswith("tskey-auth-"):
                             raise SetupError("Enter a Tailscale auth key or leave the field blank.")
                 summary = [
-                    f"Erase {disk}   {dev['model'] or 'Disk'}   {dev['size'] / 1024**3:.1f} GiB",
+                    f"Erase {disk}   {dev['size'] / 1024**3:.1f} GiB   {dev['model'] or 'Disk'} {dev['serial'] or ''}".rstrip(),
                     f"Host   {name}",
                     "SSH login as yeet   " + (
                         f"{len(public_keys)} authorized " + ("key" if len(public_keys) == 1 else "keys")
@@ -678,7 +728,9 @@ class Console:
                                     f"Service enrollment   {settings['serviceTag']}"])
                     if recovery and (layout or {}).get("tailnet"):
                         summary.append("Restore the saved machine and Yeet server identities.")
-                if layout:
+                if guided:
+                    summary.extend(guided.summary())
+                elif layout:
                     from zfs_keys import verified_keys
 
                     roots = sorted(verified_keys(layout))
@@ -747,8 +799,13 @@ class Console:
                         key_file.write(auth_key)
                         key_file.flush()
                         key_path = Path(key_file.name)
-                    result = install(plan, key_path, self.event)
-                self.clients(result, True)
+                    result = install(plan, key_path, self.event, guided=guided)
+                login = "After boot, sign in as yeet at the console."
+                if public_keys:
+                    login = f"On your LAN, run ssh yeet@{name}.local\n"
+                    if settings:
+                        login += f"With tailnet access to port 22, run ssh yeet@{name}\n"
+                self.finish_install("Yeet OS is installed", login + f"\nYeet server: {result}")
                 return
             except Cancelled:
                 continue

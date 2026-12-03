@@ -48,11 +48,18 @@ class Enrollment:
             raise SetupError("Paste the OAuth client secret from Tailscale.")
         self.client_id = parts[2]
 
-    @contextlib.contextmanager
-    def key(self, tag):
+    def token(self, tag):
         body = urlencode(dict(grant_type="client_credentials", scope="auth_keys", tags=tag,
                               client_id=self.client_id, client_secret=self.secret)).encode()
-        token = api("oauth/token", body=body)["access_token"]
+        try:
+            return api("oauth/token", body=body)["access_token"]
+        except SetupError as exc:
+            raise SetupError(f"Could not authorize {tag}. Check the tag in your tailnet policy "
+                             f"and the OAuth client’s permissions. {exc}") from exc
+
+    @contextlib.contextmanager
+    def key(self, tag):
+        token = self.token(tag)
         caps = {"devices": {"create": {"tags": [tag], "preauthorized": True,
                                        "ephemeral": False, "reusable": False}}}
         try:

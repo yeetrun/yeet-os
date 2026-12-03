@@ -57,6 +57,7 @@ class InstallerTests(unittest.TestCase):
         import setup
 
         ui = Mock()
+        ui.colors = {1: 0}
         ui.page.return_value = 8
         with patch.object(setup.curses, "color_pair", return_value=0):
             setup.Console.clients(ui, "yeet-home", False)
@@ -533,19 +534,18 @@ class StorageAndProfileTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "public profile"):
                 prepare.validate_machine(m | {"authKey": "secret"})
 
-    def test_export_only_selected_idle_pools(self):
+    def test_export_selected_pools_including_live_shell_mounts(self):
         import storage
 
-        layout = {
-            "data": {"dataset": "one/host"},
-            "services": {"dataset": "two/services"},
-        }
-        with patch.object(storage, "run", side_effect=["no\nno", "", "no\nyes"]) as run:
-            storage.release_idle_pools(layout)
-        self.assertIn(("zpool", "export", "one"), [c.args for c in run.call_args_list])
-        self.assertNotIn(
-            ("zpool", "export", "two"), [c.args for c in run.call_args_list]
-        )
+        layout = {"data": {"dataset": "one/host"}, "services": {"dataset": "one/services"},
+                  "extraFilesystems": [{"dataset": "two/media", "path": "/srv/media"}]}
+        with patch.object(storage, "run") as run:
+            storage.release_install_pools(layout)
+        self.assertEqual([c.args for c in run.call_args_list],
+                         [("zpool", "export", "one"), ("zpool", "export", "two")])
+        with patch.object(storage, "run", side_effect=provision.SetupError("busy")):
+            with self.assertRaisesRegex(provision.SetupError, "before powering off"):
+                storage.release_install_pools(layout)
 
     def test_takeover_requires_exact_pool_confirmation(self):
         import storage_ui

@@ -44,7 +44,7 @@
   environment.systemPackages = [ (pkgs.callPackage ./setup-tool.nix {}) ];
   environment.etc."issue".text = ''
     Yeet OS
-    Sign in as yeet and run sudo yeet-setup for workstation setup and host enrollment.
+    Sign in as yeet. Run yeet status to see your apps.
   '';
   system.stateVersion = "26.05";
 }

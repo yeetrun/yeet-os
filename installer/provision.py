@@ -42,7 +42,7 @@ def disks():
             "lsblk",
             "--tree",
             "-Jbpo",
-            "PATH,TYPE,SIZE,MODEL,SERIAL,RO,MOUNTPOINTS,FSTYPE,LABEL",
+            "PATH,TYPE,SIZE,MODEL,SERIAL,RO,MOUNTPOINTS,FSTYPE,LABEL,PTTYPE",
         )
     )
 
@@ -404,12 +404,12 @@ def enroll(root, hostname, key, event, data_dir=None):
             event("progress", "Enrolling with the selected key file")
 
 
-def install(config, key, event):
+def install(config, key, event, *, guided=None):
     # Build the selected hardware configuration before writing to the boot disk.
     from storage import (
         create_and_mount,
         recovery_descriptor,
-        release_idle_pools,
+        release_install_pools,
         tpath,
         validate_layout,
     )
@@ -450,6 +450,8 @@ def install(config, key, event):
             saved = recovery_descriptor(recovery)
         if saved["hostname"] != config["hostname"] or saved["layout"] != layout:
             raise SetupError("The recovery record changed. Rescan storage.")
+    elif guided:
+        guided.validate(disk)
     elif layout:
         validate_layout(layout)
     from zfs_keys import verified_keys, install_keys
@@ -474,7 +476,7 @@ def install(config, key, event):
                 tags.append("tag:catch")
             enrollment.preflight(tags)
         config = dict(config, tailnet=settings, catchHostname=server)
-    keys = verified_keys(layout)
+    keys = {} if guided else verified_keys(layout)
     if layout:
         layout = dict(layout)
         if settings:
@@ -488,10 +490,13 @@ def install(config, key, event):
         try:
             profile = prepare_system(Path(stage), config, firmware)
         except SetupError as exc:
-            raise SetupError(
-                "Could not prepare the system. Check internet and DNS access to "
-                f"cache.nixos.org, then retry.\n\n{exc}"
-            ) from exc
+            if "no space left" in str(exc).lower():
+                raise SetupError("The live installer ran out of temporary storage. For a VM, increase its RAM "
+                                 "and boot the USB again. No install disks have been written.") from exc
+            detail = str(exc).lower()
+            if any(hint in detail for hint in ("resolve host", "resolve hostname", "name resolution", "cache.nixos.org")):
+                raise SetupError(f"Could not download packages. Check internet and DNS access to cache.nixos.org. {exc}") from exc
+            raise SetupError(f"Could not prepare the system. {exc}") from exc
         if not Path(profile, "bin/switch-to-configuration").is_file():
             raise SetupError("The installer could not prepare the host system.")
         if legacy:
@@ -503,6 +508,10 @@ def install(config, key, event):
                     "A saved payload unit conflicts with the new host configuration."
                 )
         device = validate(config)
+        if guided:
+            event("progress", "Creating the reviewed ZFS pools")
+            guided.create(disk)
+            validate_layout(layout)
         event("progress", "Partitioning " + disk)
         parts = partition(device["path"], firmware)
         Path("/mnt").mkdir(exist_ok=True)
@@ -608,7 +617,7 @@ def install(config, key, event):
             finally:
                 run("umount", "-R", tmp)
             if layout:
-                release_idle_pools(layout)
+                release_install_pools(layout)
             return name
 
 

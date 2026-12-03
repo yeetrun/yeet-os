@@ -212,21 +212,26 @@ def choose_location(ui, label, default, suggested, help_text):
     return choose_dataset(ui, label, suggested)
 
 
-def fresh_layout(ui, name, machine):
+def fresh_layout(ui, name, machine, boot):
     while True:
         choice = ui.choose(
             "PAYLOAD STORAGE",
             "Where should Yeet keep its data?",
             "Yeet saves this host’s identity and a list of your apps. Each app also has its own files. Choose where to keep them.",
             [
-                "Keep both on the OS disk",
+                "Keep everything on the OS disk",
+                "Set up blank disks for apps and media (guided)",
                 "Choose where to store host data and app files",
                 "Manage ZFS pools or open shell",
             ],
         )
         if choice == 0:
-            return None
-        if choice == 2:
+            return None, None
+        if choice == 1:
+            from guided_storage import choose
+            plan = choose(ui, boot)
+            return plan.layout(machine["hostId"] if machine else host_id()), plan
+        if choice == 3:
             pool_tools(ui)
             continue
         data = choose_location(
@@ -249,7 +254,7 @@ def fresh_layout(ui, name, machine):
             hostId=machine["hostId"] if machine else host_id(),
         )
         validate_layout(result)
-        return result
+        return result, None
 
 
 def recover(ui):

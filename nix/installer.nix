@@ -15,6 +15,16 @@ in {
     ./switch-user-logout.nix
     (modulesPath + "/installer/cd-dvd/installation-cd-minimal.nix")
   ];
+  # The ISO's writable store normally stops at half of RAM. Compressed swap
+  # lets small machines fetch the install closure before partitioning.
+  zramSwap.enable = true;
+  system.activationScripts.yeetLiveStore.text = ''
+    if [ "$(${pkgs.util-linux}/bin/findmnt -n -o FSTYPE -M /nix/.rw-store)" = tmpfs ]; then
+      ${pkgs.util-linux}/bin/mount -o remount,size=90% /nix/.rw-store
+    fi
+  '';
+  system.nixos.distroName = "Yeet OS";
+  system.nixos.label = lib.removeSuffix "\n" (builtins.readFile ../VERSION);
   image.baseName = lib.mkForce "yeet-os-installer";
   isoImage.volumeID = "YEET_INSTALL";
   isoImage.squashfsCompression = "zstd -Xcompression-level 3";

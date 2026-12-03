@@ -254,9 +254,10 @@ def create_and_mount(layout, root, recover=False, bind_units=True):
     run("mount", "--bind", str(data / "host-systemd"), str(units))
 
 
-def release_idle_pools(layout):
+def release_install_pools(layout):
     # A replacement may use the saved host ID rather than the live ISO's ID.
-    # Export only selected pools with no remaining live filesystem mounts.
+    # A pool created in the live shell can still have its root dataset mounted.
+    # Normal export unmounts it and refuses busy mounts without forcing I/O.
     pools = {
         loc["dataset"].split("/")[0]
         for loc in (
@@ -268,11 +269,12 @@ def release_idle_pools(layout):
     }
     pools.update(vol.split("/")[0] for vol in layout.get("vmVolumes", []))
     for pool in sorted(pools):
-        mounted = run(
-            "zfs", "list", "-H", "-r", "-t", "filesystem", "-o", "mounted", pool
-        )
-        if "yes" not in mounted.splitlines():
+        try:
             run("zpool", "export", pool)
+        except SetupError as exc:
+            raise SetupError(f"Installation was written, but {pool} is still in use. "
+                             f"Close any shell or file using that pool and run zpool export {pool} "
+                             "in the rescue shell before powering off.") from exc
 
 
 def check_saved_services(root, layout):
