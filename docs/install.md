@@ -114,6 +114,8 @@ After recovery, you can use the same Yeet address from your workstation. If you 
 
 ### Move an existing Yeet host to a new SSD
 
+If your datasets are encrypted, [watch how to unlock them over SSH during recovery](https://github.com/yeetrun/yeet-os/releases/download/v0.3.7/encrypted-zfs-recovery.mp4).
+
 [Watch the recovery walkthrough](legacy-migration.mp4) to see **Restore Yeet from my data disks** in the Proxmox console. It shows how to import the original pool, recognize the replacement SSD and verify the same app file after reboot. It also shows the app list Yeet displays when a disk has no saved OS settings.
 
 Boot the public ISO and use the LAN login on its console. If you use a private installer instead, give it a temporary hostname for SSH access.

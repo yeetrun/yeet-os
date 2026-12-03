@@ -6,6 +6,14 @@ Yeet lets you run apps on your own server from your laptop. Give `yeet run` a Co
 
 ## Install Yeet OS
 
+Follow the install from a USB stick to a movie playing in Jellyfin. In 3 minutes 58 seconds, you’ll see how to choose the ZFS disks over SSH, deploy Jellyfin with `yeet run`, and stream it over HTTPS on your tailnet.
+
+https://github.com/user-attachments/assets/4c243643-40e7-44d4-a1ee-d51298ffb3b0
+
+[Download the walkthrough (MP4)](https://github.com/yeetrun/yeet-os/releases/download/v0.12.14/yeet-os-v0.12.14-jellyfin-walkthrough.mp4)
+
+### Download the installer
+
 [Download the latest installer ISO (x86-64)](https://github.com/yeetrun/yeet-os/releases/latest/download/yeet-os-installer.iso) · [SHA-256 checksum](https://github.com/yeetrun/yeet-os/releases/latest/download/SHA256SUMS)
 
 Download the ISO and its checksum into the same directory on your laptop.
@@ -121,7 +129,7 @@ From then on, run `yeet upgrade` on your workstation. On a Yeet OS host, run `su
 
 - **Run the things you already have.** Deploy Docker Compose stacks, Dockerfiles, container images, Linux binaries, and scripts. Schedule a backup script as a cron job, or run a Linux microVM on a host with KVM support. Each app can be deployed independently of OS updates. [Workload guide](yeet/website/docs/payloads/index.mdx)
 - **Manage apps over SSH.** Run `yeet ssh` from your laptop, or use `ssh yeet@yeet-home.local` on your LAN. Once you’re in, `yeet status`, `yeet logs web`, and `yeet restart web` work directly on the host. The `yeet` account has a `~/yeet-services` workspace for local deployments. Its README has examples for images, Compose files, scripts and VMs. Bash completes service names with Tab. Tools like `btop`, `duf`, `lnav`, and `tcpdump` are already installed.
-- **Replace a boot disk and keep your apps.** If your Yeet host data and workloads live on ZFS data disks, boot the ISO with the replacement disk attached and choose **Recover an existing host**. Import your pools, then select **Restore Yeet from my data disks** to see what the installer found. For encrypted datasets, you can supply your backed-up key over SSH so the host unlocks them on reboot. [Recovery guide](docs/install.md#move-an-existing-yeet-host-to-a-new-ssd) · [Watch encrypted disk recovery over SSH (video)](https://github.com/yeetrun/yeet-os/releases/download/v0.3.7/encrypted-zfs-recovery.mp4)
+- **Replace a boot disk and keep your apps.** If your Yeet host data and workloads live on ZFS data disks, boot the ISO with the replacement disk attached and choose **Recover an existing host**. Import your pools, then select **Restore Yeet from my data disks** to see what the installer found. For encrypted datasets, you can supply your backed-up key over SSH so the host unlocks them on reboot. [Recovery guide](docs/install.md#move-an-existing-yeet-host-to-a-new-ssd)
 - **Customize your machine.** Put host-wide settings such as extra packages or network mounts in `/etc/nixos/local/default.nix`. Use Home Manager for your own shell and tools. Both carry forward when you upgrade. [Host settings](docs/host.md#change-settings-on-one-machine)
 
 ## Update the host
