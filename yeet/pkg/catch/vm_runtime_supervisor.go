@@ -26,6 +26,10 @@ import (
 
 const VMRuntimeNoFallbackExitCode = 76
 
+const vmRuntimeStabilityWindow = 5 * time.Second
+
+var errVMRuntimePaused = errors.New("firecracker instance is paused")
+
 var ErrVMRuntimeNoFallback = errors.New("VM runtime candidate and configured fallback both failed")
 
 type vmRuntimeProcessWaiter struct {
@@ -520,8 +524,11 @@ func waitVMRuntimeInitialHostReady(ctx context.Context, cfg VMConsoleProxyConfig
 }
 
 func waitVMRuntimeHostStabilization(ctx context.Context, cfg VMConsoleProxyConfig, attempt *vmRuntimeLaunchAttempt, ticker *time.Ticker) error {
-	stable := time.NewTimer(5 * time.Second)
-	defer stable.Stop()
+	runningSince := time.Now()
+	// Snapshotting a newly booted guest can briefly pause its vCPUs.
+	// Require a full running interval after resume before confirming a trial.
+	deadline := time.NewTimer(2*vmRuntimeStabilityWindow + vmSnapshotRecoveryTimeout)
+	defer deadline.Stop()
 	for {
 		select {
 		case <-ctx.Done():
@@ -529,13 +536,29 @@ func waitVMRuntimeHostStabilization(ctx context.Context, cfg VMConsoleProxyConfi
 		case <-attempt.waiter.done:
 			return fmt.Errorf("VM runtime exited during host stabilization: %w", attempt.waiter.err)
 		case <-ticker.C:
-			if err := probeVMRuntimeHostReady(ctx, cfg, attempt); err != nil {
-				return fmt.Errorf("VM runtime lost host readiness during stabilization: %w", err)
+			err := probeVMRuntimeHostReady(ctx, cfg, attempt)
+			ready, err := observeVMRuntimeStability(&runningSince, time.Now(), err)
+			if err != nil || ready {
+				return err
 			}
-		case <-stable.C:
-			return probeVMRuntimeHostReady(ctx, cfg, attempt)
+		case <-deadline.C:
+			return errors.New("VM runtime did not stabilize after a startup pause")
 		}
 	}
+}
+
+func observeVMRuntimeStability(runningSince *time.Time, now time.Time, probeErr error) (bool, error) {
+	if errors.Is(probeErr, errVMRuntimePaused) {
+		*runningSince = time.Time{}
+		return false, nil
+	}
+	if probeErr != nil {
+		return false, fmt.Errorf("VM runtime lost host readiness during stabilization: %w", probeErr)
+	}
+	if runningSince.IsZero() {
+		*runningSince = now
+	}
+	return now.Sub(*runningSince) >= vmRuntimeStabilityWindow, nil
 }
 
 func probeVMRuntimeHostReady(ctx context.Context, cfg VMConsoleProxyConfig, attempt *vmRuntimeLaunchAttempt) error {
@@ -580,17 +603,28 @@ func probeFirecrackerInstance(ctx context.Context, socket, expectedID, expectedV
 	if response.StatusCode != http.StatusOK {
 		return fmt.Errorf("firecracker instance API returned %s", response.Status)
 	}
-	var state struct {
-		ID         string `json:"id"`
-		State      string `json:"state"`
-		VMMVersion string `json:"vmm_version"`
-	}
+	var state vmRuntimeInstanceState
 	decoder := json.NewDecoder(io.LimitReader(response.Body, 64<<10))
 	if err := decoder.Decode(&state); err != nil {
 		return fmt.Errorf("decode Firecracker instance state: %w", err)
 	}
-	if state.ID != expectedID || state.State != "Running" || state.VMMVersion != expectedVersion {
-		return fmt.Errorf("firecracker instance state is id=%q state=%q version=%q, want id=%q state=Running version=%q", state.ID, state.State, state.VMMVersion, expectedID, expectedVersion)
+	return state.check(expectedID, expectedVersion)
+}
+
+type vmRuntimeInstanceState struct {
+	ID         string `json:"id"`
+	State      string `json:"state"`
+	VMMVersion string `json:"vmm_version"`
+}
+
+func (state vmRuntimeInstanceState) check(expectedID, expectedVersion string) error {
+	if state.ID == expectedID && state.VMMVersion == expectedVersion {
+		switch state.State {
+		case "Running":
+			return nil
+		case "Paused":
+			return errVMRuntimePaused
+		}
 	}
-	return nil
+	return fmt.Errorf("firecracker instance state is id=%q state=%q version=%q, want id=%q state=Running version=%q", state.ID, state.State, state.VMMVersion, expectedID, expectedVersion)
 }

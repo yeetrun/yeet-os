@@ -10,7 +10,7 @@ builders, Firecracker kernel assets, package-source defaults, and image policy.
 
 Yeet consumes the catalog at:
 
-`https://raw.githubusercontent.com/yeetrun/yeet-vm-images/main/catalog.json`
+`https://raw.githubusercontent.com/yeetrun/yeet-vm-images/main/v2/catalog.json`
 
 Each catalog entry points at a stable latest manifest release. Publishing a new
 image version updates the immutable release and the matching `*-latest` release;

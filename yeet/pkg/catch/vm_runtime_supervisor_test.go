@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -264,6 +266,7 @@ func TestVMRuntimeTrialDoesNotUseGuestAgentAsAuthority(t *testing.T) {
 }
 
 func TestProbeFirecrackerInstanceRequiresExactHostState(t *testing.T) {
+	var paused atomic.Bool
 	dir := shortUnixSocketDirForTest(t)
 	socket := filepath.Join(dir, "fc.sock")
 	listener, err := net.Listen("unix", socket)
@@ -271,7 +274,11 @@ func TestProbeFirecrackerInstanceRequiresExactHostState(t *testing.T) {
 		t.Fatal(err)
 	}
 	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"id":"devbox","state":"Running","vmm_version":"1.17.0"}`))
+		state := "Running"
+		if paused.Load() {
+			state = "Paused"
+		}
+		_, _ = fmt.Fprintf(w, `{"id":"devbox","state":%q,"vmm_version":"1.17.0"}`, state)
 	})}
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(func() { _ = server.Close() })
@@ -280,6 +287,16 @@ func TestProbeFirecrackerInstanceRequiresExactHostState(t *testing.T) {
 	}
 	if err := probeFirecrackerInstance(context.Background(), socket, "devbox", "1.16.1"); err == nil {
 		t.Fatal("version mismatch accepted")
+	}
+	paused.Store(true)
+	if err := probeFirecrackerInstance(context.Background(), socket, "devbox", "1.17.0"); !errors.Is(err, errVMRuntimePaused) {
+		t.Fatalf("matching paused instance: %v", err)
+	}
+	for _, identity := range [][2]string{{"another-vm", "1.17.0"}, {"devbox", "1.16.1"}} {
+		err := probeFirecrackerInstance(context.Background(), socket, identity[0], identity[1])
+		if err == nil || errors.Is(err, errVMRuntimePaused) {
+			t.Fatalf("mismatched paused instance %v: %v", identity, err)
+		}
 	}
 }
 
@@ -414,5 +431,31 @@ func vmRuntimeSupervisorFakeAttempt(artifact db.VMRuntimeArtifactConfig, generat
 			FirecrackerSHA256: artifact.FirecrackerSHA256, JailerSHA256: artifact.JailerSHA256,
 			RunnerPID: runnerPID, ChildPID: childPID, StartedAt: "2026-07-20T12:00:00Z",
 		},
+	}
+}
+
+func TestVMRuntimeStabilityRequiresFullWindowAfterSnapshot(t *testing.T) {
+	start := time.Unix(100, 0)
+	since := start
+	resume := start.Add(8 * time.Second)
+	for _, observation := range []struct {
+		at    time.Time
+		probe error
+		ready bool
+	}{
+		{start.Add(time.Second), nil, false},
+		{start.Add(4 * time.Second), errVMRuntimePaused, false},
+		{resume, nil, false},
+		{resume.Add(vmRuntimeStabilityWindow - time.Millisecond), nil, false},
+		{resume.Add(vmRuntimeStabilityWindow), nil, true},
+	} {
+		ready, err := observeVMRuntimeStability(&since, observation.at, observation.probe)
+		if err != nil || ready != observation.ready {
+			t.Fatalf("at %v with probe %v: ready=%t err=%v", observation.at, observation.probe, ready, err)
+		}
+	}
+	failure := errors.New("wrong launch identity")
+	if _, err := observeVMRuntimeStability(&since, resume, failure); !errors.Is(err, failure) {
+		t.Fatalf("unexpected readiness error: %v", err)
 	}
 }

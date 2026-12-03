@@ -7,8 +7,10 @@ package catch
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -123,7 +125,7 @@ func (e *ttyExecer) vmImagesListCmdFunc(flags cli.VMImagesFlags) error {
 	}
 	var rows []vmImageListRow
 	for _, image := range catalog.Images {
-		state, _, err := vmImageInspectCatalogFunc(ctx, cache, image)
+		state, err := e.inspectCatalogImage(ctx, cache, catalog.ComponentCatalogs, image)
 		if err != nil {
 			return err
 		}
@@ -147,6 +149,39 @@ func (e *ttyExecer) vmImagesListCmdFunc(flags cli.VMImagesFlags) error {
 		rows = append(rows, vmImageListRowFromPruneRow(row))
 	}
 	return renderVMImageListRows(e.rw, flags.Format, rows)
+}
+
+func (e *ttyExecer) inspectCatalogImage(ctx context.Context, cache vmImageCache, refs *vmImageComponentCatalogs, image vmImageCatalogImage) (vmImageCacheState, error) {
+	if image.ManifestURL != "" {
+		state, _, err := vmImageInspectCatalogFunc(ctx, cache, image)
+		return state, err
+	}
+	catalogs, err := fetchVMImagesUpdateComponentCatalogs(ctx, refs)
+	if err != nil {
+		return vmImageCacheState{}, err
+	}
+	family, err := vmProvisionGuestFamily(image)
+	if err != nil {
+		return vmImageCacheState{}, err
+	}
+	state := vmImageCacheState{Payload: image.Payload, State: "unavailable"}
+	ref, ok := catalogs.GuestBases.GuestBaseForChannel(family, "stable")
+	if !ok {
+		return state, nil
+	}
+	state.LatestVersion, state.State = ref.GuestBaseID, vmImageCacheMissing
+	dir := filepath.Join(e.s.vmGuestBaseCache().Root, ref.Architecture, ref.GuestBaseID, ref.ManifestSHA256)
+	info, err := os.Lstat(filepath.Join(dir, vmGuestBaseRootFSFilename))
+	if errors.Is(err, os.ErrNotExist) {
+		return state, nil
+	}
+	if err != nil {
+		return state, err
+	}
+	if info.Mode().IsRegular() {
+		state.State, state.CachePath, state.CachedVersion = vmImageCacheCurrent, dir, ref.GuestBaseID
+	}
+	return state, nil
 }
 
 func (e *ttyExecer) vmImagesCatalogCmdFunc(flags cli.VMImagesFlags) error {
@@ -207,6 +242,17 @@ func fetchVMImagesUpdateComponentCatalogs(ctx context.Context, refs *vmImageComp
 }
 
 func (e *ttyExecer) updateVMImageState(ctx context.Context, cache vmImageCache, flags cli.VMImagesFlags, image vmImageCatalogImage, componentCatalogs *vmImageGuestKernelCatalogs) (vmImageCacheState, error) {
+	if image.ManifestURL == "" {
+		state := vmImageCacheState{Payload: image.Payload}
+		if err := e.addVMImageUpdateComponents(ctx, &state, image, componentCatalogs); err != nil {
+			return state, err
+		}
+		if state.CachedVersion == "" {
+			return state, fmt.Errorf("no stable guest base or kernel for %s", image.Payload)
+		}
+		return state, nil
+	}
+
 	asset, err := e.ensureCatalogVMImageAndPrune(ctx, cache, image, e.vmImagesProgressUI(flags))
 	if err != nil {
 		return vmImageCacheState{}, err
@@ -240,6 +286,13 @@ func (e *ttyExecer) addVMImageUpdateComponents(ctx context.Context, state *vmIma
 	state.GuestBaseManifestSHA256 = guest.ManifestSHA256
 	state.KernelID = kernel.Manifest.KernelID
 	state.KernelManifestSHA256 = kernel.ManifestSHA256
+	if image.ManifestURL == "" && guest.Manifest.GuestBaseID != "" {
+		state.CachedVersion = guest.Manifest.GuestBaseID
+		state.LatestVersion = state.CachedVersion
+		state.CachePath = guest.Dir
+		state.State = vmImageCacheCurrent
+	}
+
 	return nil
 }
 

@@ -42,6 +42,6 @@ yeet run hello-clock ./jobs/clock.sh --cron='0 * * * *'
 
 ## Other payloads
 
-For a Dockerfile, run `yeet run my-app ./my-app/Dockerfile`. For a long-running Linux executable built for this server, run `yeet run my-worker ./bin/my-worker`. On a host with KVM, `yeet run devbox vm://nixos/26.05` creates a microVM and `yeet ssh devbox` opens its shell.
+For a Dockerfile, run `yeet run my-app ./my-app/Dockerfile`. For a long-running Linux executable built for this server, run `yeet run my-worker ./bin/my-worker`. On a host with KVM, `yeet run devbox vm://nixos/26.11` creates a microVM and `yeet ssh devbox` opens its shell.
 
 Back up this directory alongside your other source files. Yeet keeps the running apps and their data in the storage chosen during installation. [Payload guide](https://yeetrun.com/docs/payloads)

@@ -157,7 +157,7 @@ func vmGuestBaseCatalogFixture(t testing.TB) []byte {
 			"manifest_sha256": "` + strings.Repeat("a", 64) + `"
 		}],
 		"channels": {
-			"nixos-26.05-amd64": {"stable": null, "candidate": null},
+			"nixos-26.11-amd64": {"stable": null, "candidate": null},
 			"ubuntu-26.04-amd64": {
 				"stable": {
 					"guest_base_id": "guest-ubuntu-26.04-amd64-v1",

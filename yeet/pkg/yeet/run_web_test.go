@@ -231,8 +231,8 @@ func TestRunWebBootstrapExposesWorkloadsAndCatalogVMImages(t *testing.T) {
 	if boot.Options.VMImages[0].Payload != "vm://ubuntu/26.04" || boot.Options.VMImages[0].Label != "Ubuntu 26.04" {
 		t.Fatalf("first VM image = %#v, want Ubuntu 26.04", boot.Options.VMImages[0])
 	}
-	if boot.Options.VMImages[1].Payload != "vm://nixos/26.05" || boot.Options.VMImages[1].Label != "NixOS 26.05" {
-		t.Fatalf("second VM image = %#v, want NixOS 26.05", boot.Options.VMImages[1])
+	if boot.Options.VMImages[1].Payload != "vm://nixos/26.11" || boot.Options.VMImages[1].Label != "NixOS 26.11" {
+		t.Fatalf("second VM image = %#v, want NixOS 26.11", boot.Options.VMImages[1])
 	}
 }
 

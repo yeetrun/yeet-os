@@ -15,7 +15,7 @@ import (
 	"strings"
 )
 
-const defaultVMImageCatalogURL = "https://raw.githubusercontent.com/yeetrun/yeet-vm-images/main/catalog.json"
+const defaultVMImageCatalogURL = "https://raw.githubusercontent.com/yeetrun/yeet-vm-images/main/v2/catalog.json"
 
 type vmImageCatalog struct {
 	SchemaVersion     int                       `json:"schema_version"`
@@ -80,7 +80,7 @@ func fetchVMImageCatalogFromURL(ctx context.Context, client *http.Client, rawURL
 }
 
 func (c vmImageCatalog) validate(requireTrustedURL bool) error {
-	if c.SchemaVersion != 1 {
+	if c.SchemaVersion != 1 && c.SchemaVersion != 2 {
 		return fmt.Errorf("unsupported VM image catalog schema_version %d", c.SchemaVersion)
 	}
 	if len(c.Images) == 0 {
@@ -106,7 +106,8 @@ func (c vmImageCatalog) validateImages(requireTrustedURL bool) (int, error) {
 	seenVersionPrefixes := map[string]struct{}{}
 	defaults := 0
 	for _, image := range c.Images {
-		if err := image.validate(requireTrustedURL); err != nil {
+		allowComponentOnly := c.SchemaVersion == 2 && c.ComponentCatalogs != nil
+		if err := image.validate(requireTrustedURL, allowComponentOnly); err != nil {
 			return 0, err
 		}
 		payload := strings.TrimSpace(image.Payload)
@@ -136,13 +137,15 @@ func (c vmImageCatalog) validateDefaultCount(defaults int) error {
 	return nil
 }
 
-func (i vmImageCatalogImage) validate(requireTrustedURL bool) error {
+func (i vmImageCatalogImage) validate(requireTrustedURL, allowComponentOnly bool) error {
 	payload, err := i.validateIdentity()
 	if err != nil {
 		return err
 	}
-	if err := i.validateManifestURL(requireTrustedURL); err != nil {
-		return err
+	if i.ManifestURL != "" || !allowComponentOnly {
+		if err := i.validateManifestURL(requireTrustedURL); err != nil {
+			return err
+		}
 	}
 	if err := i.validateVersionPrefix(payload); err != nil {
 		return err

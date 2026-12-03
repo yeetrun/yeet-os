@@ -25,7 +25,7 @@ Yeet currently has two official catalog images:
 | Payload             | Guest        |
 | ------------------- | ------------ |
 | `vm://ubuntu/26.04` | Ubuntu 26.04 |
-| `vm://nixos/26.05`  | NixOS 26.05  |
+| `vm://nixos/26.11`  | NixOS 26.11  |
 
 Official image bundles are built and published from
 [yeetrun/yeet-vm-images](https://github.com/yeetrun/yeet-vm-images). That repo
@@ -63,7 +63,7 @@ yeet ssh <vm>
 Create a NixOS microVM:
 
 ```bash
-yeet run <vm> vm://nixos/26.05
+yeet run <vm> vm://nixos/26.11
 yeet ssh <vm>
 ```
 
@@ -454,7 +454,7 @@ automatically on the first VM create.
 yeet vm images catalog
 yeet vm images
 yeet vm images update
-yeet vm images update vm://nixos/26.05
+yeet vm images update vm://nixos/26.11
 yeet vm images prune --dry-run
 ```
 

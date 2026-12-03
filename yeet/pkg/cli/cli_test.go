@@ -1835,7 +1835,7 @@ func TestRemoteCommandRegistryAndFlagSpecs(t *testing.T) {
 	if !containsString(reg.SubCommands["run"].Info.Examples, "yeet run <svc> ./compose.yml --service-root=tank/apps/<svc> --zfs") {
 		t.Fatalf("run examples = %#v, want zfs service-root example", reg.SubCommands["run"].Info.Examples)
 	}
-	if !containsString(reg.SubCommands["run"].Info.Examples, "yeet run <svc> vm://nixos/26.05") {
+	if !containsString(reg.SubCommands["run"].Info.Examples, "yeet run <svc> vm://nixos/26.11") {
 		t.Fatalf("run examples = %#v, want NixOS VM example", reg.SubCommands["run"].Info.Examples)
 	}
 	if reg.SubCommands["remove"].Info.Aliases[0] != "rm" {
@@ -2253,7 +2253,7 @@ func TestRemoteRegistryIncludesVMConsole(t *testing.T) {
 	if !containsString(group.Commands["images"].Examples, "yeet vm images catalog") {
 		t.Fatalf("vm images examples = %#v, want catalog example", group.Commands["images"].Examples)
 	}
-	if !containsString(group.Commands["images"].Examples, "yeet vm images update vm://nixos/26.05") {
+	if !containsString(group.Commands["images"].Examples, "yeet vm images update vm://nixos/26.11") {
 		t.Fatalf("vm images examples = %#v, want selected NixOS update example", group.Commands["images"].Examples)
 	}
 	if _, ok := group.Commands["kernel"]; !ok {

@@ -1006,7 +1006,7 @@ func TestRunVMProvisionUsesManifestDefaultUser(t *testing.T) {
 		if err != nil {
 			return vmImageAsset{}, err
 		}
-		asset.Manifest.Name = "yeet-nixos-26.05"
+		asset.Manifest.Name = "yeet-nixos-26.11"
 		asset.Manifest.DefaultUser = "nixos"
 		asset.Manifest.MetadataDriver = "nixos"
 		asset.Manifest.GuestInit = vmGuestInitPath
@@ -2012,11 +2012,11 @@ func TestRunVMCachedImagePolicyUsesRequestedOfficialFamily(t *testing.T) {
 	ubuntuDir := writeCachedVMImageManifest(t, cacheRoot, vmProvisionImageTestManifest(testUbuntuVMImageVersion, contents))
 	writeCachedVMImageArtifacts(t, ubuntuDir, contents)
 	nixosCached := vmProvisionImageTestManifest(testNixOSVMImageVersion, contents)
-	nixosCached.Name = "yeet-nixos-26.05"
+	nixosCached.Name = "yeet-nixos-26.11"
 	nixosDir := writeCachedVMImageManifest(t, cacheRoot, nixosCached)
 	writeCachedVMImageArtifacts(t, nixosDir, contents)
-	nixosLatest := vmProvisionImageTestManifest("nixos-26.05-amd64-v2", contents)
-	nixosLatest.Name = "yeet-nixos-26.05"
+	nixosLatest := vmProvisionImageTestManifest("nixos-26.11-amd64-v2", contents)
+	nixosLatest.Name = "yeet-nixos-26.11"
 	manifestServer := newVMImageArtifactTestServer(t, nixosLatest, contents)
 	defer manifestServer.Close()
 

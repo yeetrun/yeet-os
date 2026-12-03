@@ -3,6 +3,14 @@ title: Changelog
 description: Release notes for users deciding whether to install or upgrade.
 ---
 
+## December 3, 2026
+
+### v0.12.15
+
+- Create a NixOS 26.11 VM with `yeet run devbox vm://nixos/26.11` or choose it in the image picker. Existing 26.05 VMs keep their disks and configuration.
+- `yeet vm images ls` and `yeet vm images update` now work with images published as a guest filesystem and a separate boot kernel.
+- A ZFS snapshot taken just after a VM boots can now finish while Catch verifies the new runtime.
+
 ## December 2, 2026
 
 ### v0.12.14

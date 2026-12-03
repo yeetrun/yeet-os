@@ -338,16 +338,8 @@ func resolveVMProvisionArtifactsDefault(e *ttyExecer, ctx context.Context, flags
 		if err != nil {
 			return vmProvisionArtifacts{}, err
 		}
-		if _, promoted := catalogs.GuestBases.GuestBaseForChannel(family, "stable"); promoted {
-			policy, err := e.vmProvisionRuntimePolicy()
-			if err != nil {
-				return vmProvisionArtifacts{}, err
-			}
-			refs, err := resolveVMProvisionComponentRefs(imageRef, catalogs, vmProvisionComponentSelection{}, policy.Channel)
-			if err != nil {
-				return vmProvisionArtifacts{}, err
-			}
-			return e.materializeVMProvisionComponents(ctx, serviceRoot, imageRef, refs)
+		if _, promoted := catalogs.GuestBases.GuestBaseForChannel(family, "stable"); promoted || imageRef.ManifestURL == "" {
+			return e.provisionCatalogVMGuest(ctx, serviceRoot, imageRef, catalogs)
 		}
 	}
 
@@ -356,6 +348,18 @@ func resolveVMProvisionArtifactsDefault(e *ttyExecer, ctx context.Context, flags
 		return vmProvisionArtifacts{}, err
 	}
 	return e.materializeVMLegacyProvisionArtifacts(ctx, image)
+}
+
+func (e *ttyExecer) provisionCatalogVMGuest(ctx context.Context, root resolvedServiceRoot, image vmImageCatalogImage, catalogs vmComponentCatalogSet) (vmProvisionArtifacts, error) {
+	policy, err := e.vmProvisionRuntimePolicy()
+	if err != nil {
+		return vmProvisionArtifacts{}, err
+	}
+	refs, err := resolveVMProvisionComponentRefs(image, catalogs, vmProvisionComponentSelection{}, policy.Channel)
+	if err != nil {
+		return vmProvisionArtifacts{}, err
+	}
+	return e.materializeVMProvisionComponents(ctx, root, image, refs)
 }
 
 func (e *ttyExecer) vmProvisionRuntimePolicy() (effectiveVMRuntimePolicy, error) {

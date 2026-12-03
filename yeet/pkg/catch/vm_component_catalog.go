@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	defaultVMGuestBaseCatalogURL = "https://raw.githubusercontent.com/yeetrun/yeet-vm-images/main/guest-catalog.json"
+	defaultVMGuestBaseCatalogURL = "https://raw.githubusercontent.com/yeetrun/yeet-vm-images/main/v2/guest-catalog.json"
 	defaultVMKernelCatalogURL    = "https://raw.githubusercontent.com/yeetrun/yeet-vm-images/main/kernel-catalog.json"
 	maxVMComponentCatalogBytes   = 4 << 20
 )
@@ -224,7 +224,7 @@ func (c vmGuestBaseCatalog) validate(requireTrustedURL bool) error {
 	if err != nil {
 		return err
 	}
-	wantFamilies := []string{"nixos-26.05-amd64", "ubuntu-26.04-amd64"}
+	wantFamilies := []string{"nixos-26.11-amd64", "ubuntu-26.04-amd64"}
 	if !sameVMComponentKeys(c.Channels, wantFamilies) {
 		return fmt.Errorf("VM guest-base catalog channels must contain exactly %s", strings.Join(wantFamilies, ", "))
 	}

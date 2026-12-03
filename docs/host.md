@@ -57,7 +57,7 @@ yeet run web nginx:alpine -p 8080:80
 yeet ssh -- curl -fsS http://127.0.0.1:8080/
 yeet run worker ./worker.sh
 yeet run nightly ./backup.sh --cron='0 2 * * *'
-yeet run devbox vm://nixos/26.05
+yeet run devbox vm://nixos/26.11
 yeet ssh devbox -- uname -a
 ```
 

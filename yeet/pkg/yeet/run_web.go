@@ -151,7 +151,7 @@ func defaultRunWebOptionHints() runWebOptionHints {
 		},
 		VMImages: []runWebVMImageHint{
 			{Payload: "vm://ubuntu/26.04", Label: "Ubuntu 26.04"},
-			{Payload: "vm://nixos/26.05", Label: "NixOS 26.05"},
+			{Payload: "vm://nixos/26.11", Label: "NixOS 26.11"},
 		},
 	}
 }

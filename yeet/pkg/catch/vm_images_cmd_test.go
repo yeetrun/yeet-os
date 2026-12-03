@@ -171,7 +171,7 @@ func TestVMImagesCmdCatalogShowsOfficialImagesWithoutCacheInspect(t *testing.T) 
 	if got := byPayload[testUbuntuVMPayload]; got.Kind != "builtin" || got.Name != "Ubuntu 26.04" || got.DefaultUser != "ubuntu" || got.VersionPrefix != "ubuntu-26.04-amd64-" {
 		t.Fatalf("ubuntu catalog row = %#v", got)
 	}
-	if got := byPayload[testNixOSVMPayload]; got.Kind != "builtin" || got.Name != "NixOS 26.05" || got.DefaultUser != "nixos" || got.VersionPrefix != "nixos-26.05-amd64-" {
+	if got := byPayload[testNixOSVMPayload]; got.Kind != "builtin" || got.Name != "NixOS 26.11" || got.DefaultUser != "nixos" || got.VersionPrefix != "nixos-26.11-amd64-" {
 		t.Fatalf("nixos catalog row = %#v", got)
 	}
 }
@@ -562,10 +562,10 @@ func stubVMImagePruneCatalogFetch(t *testing.T) {
 		},
 		{
 			Payload:        testNixOSVMPayload,
-			Name:           "NixOS 26.05",
+			Name:           "NixOS 26.11",
 			Architecture:   "amd64",
 			ManifestURL:    testNixOSVMImageManifestURL,
-			VersionPrefix:  "nixos-26.05-amd64-",
+			VersionPrefix:  "nixos-26.11-amd64-",
 			DefaultUser:    "nixos",
 			MetadataDriver: "nixos",
 		},
@@ -800,7 +800,7 @@ func seedVMImagePruneComponentArtifacts(t *testing.T, server *Server) (vmImageGu
 	return vmImageGuestKernelCatalogs{
 		GuestBases: vmGuestBaseCatalog{SchemaVersion: 1, GuestBases: guests, Channels: map[string]vmGuestBaseCatalogChannels{
 			"ubuntu-26.04-amd64": {Stable: &vmGuestBaseCatalogIdentity{GuestBaseID: guestStable.GuestBaseID, ManifestSHA256: guestStable.ManifestSHA256}},
-			"nixos-26.05-amd64":  {},
+			"nixos-26.11-amd64":  {},
 		}},
 		Kernels: vmKernelCatalog{SchemaVersion: 1, Kernels: kernels, Channels: map[string]vmKernelCatalogChannels{
 			"amd64": {Stable: &vmKernelCatalogIdentity{KernelID: kernelStable.KernelID, ManifestSHA256: kernelStable.ManifestSHA256}},
@@ -1093,6 +1093,8 @@ func TestVMImagesCmdUpdateEnsuresImageAndPrintsState(t *testing.T) {
 func TestVMImagesUpdateComponentsNoRuntimeMutation(t *testing.T) {
 	server := newTestServer(t)
 	catalog := vmImageTestCatalog()
+	catalog.SchemaVersion = 2
+	catalog.Images[1].ManifestURL = ""
 	catalog.ComponentCatalogs = &vmImageComponentCatalogs{
 		GuestBases: defaultVMGuestBaseCatalogURL, Kernels: defaultVMKernelCatalogURL, Runtimes: defaultVMRuntimeCatalogURL,
 	}
@@ -1180,7 +1182,7 @@ func TestVMImagesUpdateAllowsUnpromotedComponentCatalogs(t *testing.T) {
 	fetchVMImageUpdateComponentCatalogs = func(context.Context, *vmImageComponentCatalogs) (vmImageGuestKernelCatalogs, error) {
 		return vmImageGuestKernelCatalogs{
 			GuestBases: vmGuestBaseCatalog{SchemaVersion: 1, Channels: map[string]vmGuestBaseCatalogChannels{
-				"ubuntu-26.04-amd64": {}, "nixos-26.05-amd64": {},
+				"ubuntu-26.04-amd64": {}, "nixos-26.11-amd64": {},
 			}},
 			Kernels: vmKernelCatalog{SchemaVersion: 1, Channels: map[string]vmKernelCatalogChannels{"amd64": {}}},
 		}, nil
@@ -1225,10 +1227,10 @@ func vmImageUpdateTestComponentCatalogs() vmImageGuestKernelCatalogs {
 	kernelDigest := strings.Repeat("b", 64)
 	guests := vmGuestBaseCatalog{SchemaVersion: 1, GuestBases: []vmGuestBaseCatalogRef{
 		{GuestBaseID: "guest-ubuntu-26.04-amd64-v1", OS: "ubuntu", OSVersion: "26.04", Architecture: "amd64", ManifestSHA256: guestDigest},
-		{GuestBaseID: "guest-nixos-26.05-amd64-v1", OS: "nixos", OSVersion: "26.05", Architecture: "amd64", ManifestSHA256: guestDigest},
+		{GuestBaseID: "guest-nixos-26.11-amd64-v1", OS: "nixos", OSVersion: "26.11", Architecture: "amd64", ManifestSHA256: guestDigest},
 	}, Channels: map[string]vmGuestBaseCatalogChannels{
 		"ubuntu-26.04-amd64": {Stable: &vmGuestBaseCatalogIdentity{GuestBaseID: "guest-ubuntu-26.04-amd64-v1", ManifestSHA256: guestDigest}},
-		"nixos-26.05-amd64":  {Stable: &vmGuestBaseCatalogIdentity{GuestBaseID: "guest-nixos-26.05-amd64-v1", ManifestSHA256: guestDigest}},
+		"nixos-26.11-amd64":  {Stable: &vmGuestBaseCatalogIdentity{GuestBaseID: "guest-nixos-26.11-amd64-v1", ManifestSHA256: guestDigest}},
 	}}
 	kernels := vmKernelCatalog{SchemaVersion: 1, Kernels: []vmKernelCatalogRef{{
 		KernelID: "kernel-linux-7.1.1-yeet-v1", UpstreamVersion: "7.1.1", PackagingRevision: 1, Architecture: "amd64", ManifestSHA256: kernelDigest,
@@ -1700,4 +1702,52 @@ func stubManagedVMImageAsset(t *testing.T, asset vmImageAsset) func() {
 		}
 		return asset, nil
 	})
+}
+
+func TestComponentOnlyImageListStates(t *testing.T) {
+	server := newTestServer(t)
+	e := &ttyExecer{s: server}
+	image := vmImageTestCatalog().Images[1]
+	image.ManifestURL = ""
+	catalogs := vmImageUpdateTestComponentCatalogs()
+	fetch := fetchVMImageUpdateComponentCatalogs
+	t.Cleanup(func() { fetchVMImageUpdateComponentCatalogs = fetch })
+	fetchVMImageUpdateComponentCatalogs = func(context.Context, *vmImageComponentCatalogs) (vmImageGuestKernelCatalogs, error) {
+		return catalogs, nil
+	}
+	inspect := func(want string) vmImageCacheState {
+		t.Helper()
+		state, err := e.inspectCatalogImage(context.Background(), vmImageCache{}, &vmImageComponentCatalogs{}, image)
+		if err != nil || state.State != want {
+			t.Fatalf("inspect returned %+v, %v; want %s", state, err, want)
+		}
+		return state
+	}
+	family, err := vmProvisionGuestFamily(image)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref, ok := catalogs.GuestBases.GuestBaseForChannel(family, "stable")
+	if !ok {
+		t.Fatal("missing guest fixture")
+	}
+	state := inspect(vmImageCacheMissing)
+	if state.LatestVersion != ref.GuestBaseID {
+		t.Fatalf("latest version = %q", state.LatestVersion)
+	}
+	dir := filepath.Join(server.vmGuestBaseCache().Root, ref.Architecture, ref.GuestBaseID, ref.ManifestSHA256)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, vmGuestBaseRootFSFilename), []byte("cache fixture"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if state := inspect(vmImageCacheCurrent); state.CachePath != dir || state.CachedVersion != ref.GuestBaseID {
+		t.Fatal(state)
+	}
+	delete(catalogs.GuestBases.Channels, family)
+	inspect("unavailable")
+	if _, err := e.updateVMImageState(context.Background(), vmImageCache{}, cli.VMImagesFlags{}, image, &catalogs); err == nil || !strings.Contains(err.Error(), "no stable guest base") {
+		t.Fatalf("unpromoted image: %v", err)
+	}
 }

@@ -30,10 +30,10 @@ import (
 const (
 	testUbuntuVMPayload         = "vm://ubuntu/26.04"
 	testUbuntuVMImageVersion    = "ubuntu-26.04-amd64-v99"
-	testNixOSVMPayload          = "vm://nixos/26.05"
-	testNixOSVMImageVersion     = "nixos-26.05-amd64-v99"
+	testNixOSVMPayload          = "vm://nixos/26.11"
+	testNixOSVMImageVersion     = "nixos-26.11-amd64-v99"
 	testDefaultVMImageManifest  = "https://github.com/yeetrun/yeet-vm-images/releases/download/ubuntu-26.04-amd64-latest/manifest.json"
-	testNixOSVMImageManifestURL = "https://github.com/yeetrun/yeet-vm-images/releases/download/nixos-26.05-amd64-latest/manifest.json"
+	testNixOSVMImageManifestURL = "https://github.com/yeetrun/yeet-vm-images/releases/download/nixos-26.11-amd64-latest/manifest.json"
 )
 
 func TestNewUnstartedServerPreservesInstallHome(t *testing.T) {

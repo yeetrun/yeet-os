@@ -15,7 +15,8 @@ import (
 
 func TestFetchVMImageCatalogValidatesAndFindsImages(t *testing.T) {
 	catalog := vmImageCatalog{
-		SchemaVersion: 1,
+		SchemaVersion:     2,
+		ComponentCatalogs: &vmImageComponentCatalogs{GuestBases: defaultVMGuestBaseCatalogURL, Kernels: defaultVMKernelCatalogURL, Runtimes: defaultVMRuntimeCatalogURL},
 		Images: []vmImageCatalogImage{
 			{
 				Payload:        "vm://ubuntu/26.04",
@@ -29,11 +30,10 @@ func TestFetchVMImageCatalogValidatesAndFindsImages(t *testing.T) {
 				Default:        true,
 			},
 			{
-				Payload:        "vm://nixos/26.05",
-				Name:           "NixOS 26.05",
+				Payload:        "vm://nixos/26.11",
+				Name:           "NixOS 26.11",
 				Architecture:   "amd64",
-				ManifestURL:    "https://github.com/yeetrun/yeet-vm-images/releases/download/nixos-26.05-amd64-latest/manifest.json",
-				VersionPrefix:  "nixos-26.05-amd64-",
+				VersionPrefix:  "nixos-26.11-amd64-",
 				DefaultUser:    "nixos",
 				MetadataDriver: "nixos",
 				Capabilities:   []string{"guest_init", "guest_agent", "rsync"},
@@ -95,7 +95,7 @@ func TestVMImageCatalogLegacySchemaWithoutComponentCatalogsStillValidates(t *tes
 func TestVMImageCatalogAdditiveComponentCatalogsRequireTrustedHTTPS(t *testing.T) {
 	catalog := vmImageCatalogValidationTestCatalog()
 	catalog.ComponentCatalogs = &vmImageComponentCatalogs{
-		GuestBases: "https://raw.githubusercontent.com/yeetrun/yeet-vm-images/main/guest-catalog.json",
+		GuestBases: "https://raw.githubusercontent.com/yeetrun/yeet-vm-images/main/v2/guest-catalog.json",
 		Kernels:    "https://raw.githubusercontent.com/yeetrun/yeet-vm-images/main/kernel-catalog.json",
 		Runtimes:   "https://raw.githubusercontent.com/yeetrun/yeet-vm-images/main/runtime-catalog.json",
 	}
@@ -164,7 +164,7 @@ func TestVMImageCatalogRejectsMultipleDefaults(t *testing.T) {
 		SchemaVersion: 1,
 		Images: []vmImageCatalogImage{
 			vmImageCatalogTestImage("vm://ubuntu/26.04", "ubuntu-26.04-amd64-", true),
-			vmImageCatalogTestImage("vm://nixos/26.05", "nixos-26.05-amd64-", true),
+			vmImageCatalogTestImage("vm://nixos/26.11", "nixos-26.11-amd64-", true),
 		},
 	}
 	err := catalog.validate(true)
@@ -185,7 +185,7 @@ func TestValidateTrustedVMImageRepoURL(t *testing.T) {
 		},
 		{
 			name:   "raw catalog",
-			rawURL: "https://raw.githubusercontent.com/yeetrun/yeet-vm-images/main/catalog.json",
+			rawURL: "https://raw.githubusercontent.com/yeetrun/yeet-vm-images/main/v2/catalog.json",
 		},
 		{
 			name:    "wrong scheme",
@@ -234,7 +234,7 @@ func TestVMImageCatalogDefaultRequiresExactlyOneDefault(t *testing.T) {
 		SchemaVersion: 1,
 		Images: []vmImageCatalogImage{
 			vmImageCatalogTestImage("vm://ubuntu/26.04", "ubuntu-26.04-amd64-", false),
-			vmImageCatalogTestImage("vm://nixos/26.05", "nixos-26.05-amd64-", false),
+			vmImageCatalogTestImage("vm://nixos/26.11", "nixos-26.11-amd64-", false),
 		},
 	}
 	err := catalog.validate(true)
@@ -248,7 +248,7 @@ func TestVMImageCatalogDefaultImageNoDefault(t *testing.T) {
 		SchemaVersion: 1,
 		Images: []vmImageCatalogImage{
 			vmImageCatalogTestImage("vm://ubuntu/26.04", "ubuntu-26.04-amd64-", false),
-			vmImageCatalogTestImage("vm://nixos/26.05", "nixos-26.05-amd64-", false),
+			vmImageCatalogTestImage("vm://nixos/26.11", "nixos-26.11-amd64-", false),
 		},
 	}
 	got, ok := catalog.DefaultImage()
@@ -293,7 +293,7 @@ func TestVMImageCatalogValidationBranches(t *testing.T) {
 	}{
 		{
 			name:    "unsupported schema",
-			mutate:  func(c *vmImageCatalog) { c.SchemaVersion = 2 },
+			mutate:  func(c *vmImageCatalog) { c.SchemaVersion = 3 },
 			wantErr: "unsupported VM image catalog schema_version",
 		},
 		{

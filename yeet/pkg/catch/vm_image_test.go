@@ -545,12 +545,12 @@ func TestVMImageCachePreservesImagePolicyMetadata(t *testing.T) {
 
 func TestVMImageManifestPreservesNixOSFields(t *testing.T) {
 	raw := []byte(`{
-		"name":"yeet-nixos-26.05",
-		"version":"nixos-26.05-amd64-v1",
+		"name":"yeet-nixos-26.11",
+		"version":"nixos-26.11-amd64-v1",
 		"architecture":"x86_64",
 		"image_profile":"fast",
 		"distro":"nixos",
-		"distro_version":"26.05",
+		"distro_version":"26.11",
 		"default_user":"nixos",
 		"kernel_policy":"yeet-managed",
 		"guest_init":"/usr/local/lib/yeet-vm/yeet-init",
@@ -574,7 +574,7 @@ func TestVMImageManifestPreservesNixOSFields(t *testing.T) {
 	if err := manifest.validate(); err != nil {
 		t.Fatalf("validate: %v", err)
 	}
-	if manifest.Distro != "nixos" || manifest.DistroVersion != "26.05" || manifest.MetadataDriver != "nixos" {
+	if manifest.Distro != "nixos" || manifest.DistroVersion != "26.11" || manifest.MetadataDriver != "nixos" {
 		t.Fatalf("manifest NixOS metadata = %#v", manifest)
 	}
 	if manifest.DefaultUserOr("ubuntu") != "nixos" {
@@ -1205,16 +1205,16 @@ func TestVMImageCacheInspectCurrent(t *testing.T) {
 
 func TestVMImageCacheInspectIgnoresOtherOfficialFamilies(t *testing.T) {
 	contents := vmImageTestContents()
-	nixosLatest := vmImageTestManifest("nixos-26.05-amd64-v2", contents)
-	nixosLatest.Name = "yeet-nixos-26.05"
+	nixosLatest := vmImageTestManifest("nixos-26.11-amd64-v2", contents)
+	nixosLatest.Name = "yeet-nixos-26.11"
 	server := newVMImageArtifactTestServer(t, nixosLatest, contents)
 	defer server.Close()
 	stubVMImageCatalogFetch(t, vmImageTestCatalog())
 
 	root := t.TempDir()
 	writeCachedVMImageManifest(t, root, vmImageTestManifest("ubuntu-26.04-amd64-v99", contents))
-	nixosCached := vmImageTestManifest("nixos-26.05-amd64-v1", contents)
-	nixosCached.Name = "yeet-nixos-26.05"
+	nixosCached := vmImageTestManifest("nixos-26.11-amd64-v1", contents)
+	nixosCached.Name = "yeet-nixos-26.11"
 	nixosDir := writeCachedVMImageManifest(t, root, nixosCached)
 	writeCachedVMImageArtifacts(t, nixosDir, contents)
 
@@ -1223,7 +1223,7 @@ func TestVMImageCacheInspectIgnoresOtherOfficialFamilies(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Inspect: %v", err)
 	}
-	if got.CachedVersion != "nixos-26.05-amd64-v1" || got.LatestVersion != "nixos-26.05-amd64-v2" {
+	if got.CachedVersion != "nixos-26.11-amd64-v1" || got.LatestVersion != "nixos-26.11-amd64-v2" {
 		t.Fatalf("state = %#v, want NixOS family only", got)
 	}
 }
@@ -1320,8 +1320,8 @@ func TestLatestCachedVMImageManifestFiltersByOfficialFamily(t *testing.T) {
 	root := t.TempDir()
 	contents := vmImageTestContents()
 	writeCachedVMImageManifest(t, root, vmImageTestManifest("ubuntu-26.04-amd64-v99", contents))
-	writeCachedVMImageManifest(t, root, vmImageTestManifest("nixos-26.05-amd64-v1", contents))
-	writeCachedVMImageManifest(t, root, vmImageTestManifest("nixos-26.05-amd64-v3", contents))
+	writeCachedVMImageManifest(t, root, vmImageTestManifest("nixos-26.11-amd64-v1", contents))
+	writeCachedVMImageManifest(t, root, vmImageTestManifest("nixos-26.11-amd64-v3", contents))
 
 	image, ok := vmImageTestCatalog().ImageByPayload(testNixOSVMPayload)
 	if !ok {
@@ -1331,7 +1331,7 @@ func TestLatestCachedVMImageManifestFiltersByOfficialFamily(t *testing.T) {
 	if err != nil {
 		t.Fatalf("latestCachedVMImageManifest: %v", err)
 	}
-	if !ok || got.Version != "nixos-26.05-amd64-v3" {
+	if !ok || got.Version != "nixos-26.11-amd64-v3" {
 		t.Fatalf("manifest = %#v ok=%v, want NixOS v3", got, ok)
 	}
 }
@@ -1792,10 +1792,10 @@ func vmImageTestCatalog() vmImageCatalog {
 			},
 			{
 				Payload:        testNixOSVMPayload,
-				Name:           "NixOS 26.05",
+				Name:           "NixOS 26.11",
 				Architecture:   "amd64",
 				ManifestURL:    testNixOSVMImageManifestURL,
-				VersionPrefix:  "nixos-26.05-amd64-",
+				VersionPrefix:  "nixos-26.11-amd64-",
 				DefaultUser:    "nixos",
 				MetadataDriver: "nixos",
 			},
