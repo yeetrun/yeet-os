@@ -53,7 +53,6 @@ in {
   boot.zfs.extraPools = lib.subtractLists mountedPools volumePools;
   # The host manager needs the recovered systemd wants/ tree at switch-root.
   # Read the keys from the mounted SSD, never from the initrd image.
-  boot.initrd.systemd.enable = lib.mkIf encrypted true;
   boot.initrd.systemd.services.yeet-zfs-unlock = lib.mkIf (earlyRoots != []) {
     description = "Unlock Yeet data disks from the OS disk";
     requires = [ "sysroot.mount" ] ++ importsFor earlyRoots;

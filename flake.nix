@@ -75,6 +75,17 @@
       checks.x86_64-linux.live-user-activation = import ./tests/live-user-activation.nix {
         pkgs = nixpkgs.legacyPackages.x86_64-linux;
       };
+      checks.x86_64-linux.encrypted-layout = (self.lib.installedSite {
+        machine = null;
+        firmware = "uefi";
+        host = { hostname = "storage-test"; interfaces = []; };
+        layout = {
+          hostId = "1234abcd";
+          encryptionRoots = [ "tank/yeet" ];
+          data = { path = "/srv/data"; dataset = "tank/yeet/data"; };
+          services = { path = "/srv/services"; dataset = "tank/yeet/services"; };
+        };
+      }).config.system.build.toplevel;
       nixosModules.default.imports = [ packagesModule ./nix/host.nix ];
       nixosConfigurations = each host // { yeet-uefi = installed null "uefi"; yeet-bios = installed null "bios"; };
       packages = each (system: {

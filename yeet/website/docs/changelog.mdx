@@ -5,6 +5,10 @@ description: Release notes for users deciding whether to install or upgrade.
 
 ## December 3, 2026
 
+### v0.12.18
+
+- Hosts with encrypted ZFS data disks can upgrade to NixOS 26.11. The disks unlock at boot using the keys already on the OS disk.
+
 ### v0.12.17
 
 - Upgrade the host to NixOS 26.11 with `sudo yeet-os upgrade`. Run `yeet-os status` after the upgrade and reboot to start the new kernel. Local Nix modules, Home Manager settings and service data stay in place.
