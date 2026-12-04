@@ -1,6 +1,6 @@
 {
   description = "Yeet client and Catch daemon for Yeet OS";
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
   outputs = { self, nixpkgs }: {
     overlays.default = import ./overlay.nix;
     apps = nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" ] (system:

@@ -1,6 +1,6 @@
 {
   description = "Yeet OS and the Yeet CLI";
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
   inputs.agentNixpkgs = {
     url = "github:NixOS/nixpkgs/nixos-unstable";
     flake = false;

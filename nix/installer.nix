@@ -36,8 +36,8 @@ in {
   services.avahi = lib.mkIf (machine == null) {
     enable = true;
     openFirewall = true;
-    wideArea = false;
-    publish = { enable = true; addresses = true; };
+    settings.wide-area.enable-wide-area = false;
+    settings.publish = { disable-publishing = false; publish-addresses = true; };
   };
   isoImage.contents = lib.optional (machine == null) {
     source = pkgs.writeText "yeet-headless-format" "1\n";

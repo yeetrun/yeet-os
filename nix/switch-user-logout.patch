@@ -1,91 +1,33 @@
 --- a/src/main.rs
 +++ b/src/main.rs
-@@ -2395,37 +2395,57 @@
-                     &user_dbus_path,
-                     Duration::from_millis(5000),
-                 );
--                let gid: u32 = proxy
--                    .get("org.freedesktop.login1.User", "GID")
--                    .with_context(|| format!("Failed to get GID for {name}"))?;
--
--                let runtime_path: String = proxy
--                    .get("org.freedesktop.login1.User", "RuntimePath")
--                    .with_context(|| format!("Failed to get runtime directory for {name}"))?;
--
--                eprintln!("reloading user units for {name}...");
--                let myself = Path::new("/proc/self/exe")
--                    .canonicalize()
--                    .context("Failed to get full path to /proc/self/exe")?;
--
--                log::debug!("Performing user switch for {name}");
--                let status = std::process::Command::new(&myself)
--                    .uid(uid)
--                    .gid(gid)
--                    .env_clear()
--                    .env("XDG_RUNTIME_DIR", runtime_path)
--                    .env("__NIXOS_SWITCH_TO_CONFIGURATION_PARENT_EXE", &myself)
--                    .env("TOPLEVEL", &toplevel)
--                    .env("OLD_TOPLEVEL", &old_toplevel)
--                    .env("NIXOS_ACTION", Into::<&'static str>::into(action))
--                    .spawn()
--                    .with_context(|| format!("Failed to spawn user activation for {name}"))?
--                    .wait()
--                    .with_context(|| format!("Failed to run user activation for {name}"))?;
--                if !status.success() {
--                    eprintln!("warning: user activation for {name} failed");
--                    exit_code = 4;
--                }
-+                let activation = (|| {
-+                    let gid: u32 = proxy
-+                        .get("org.freedesktop.login1.User", "GID")
-+                        .with_context(|| format!("Failed to get GID for {name}"))?;
-+
-+                    let runtime_path: String = proxy
-+                        .get("org.freedesktop.login1.User", "RuntimePath")
-+                        .with_context(|| format!("Failed to get runtime directory for {name}"))?;
-+
-+                    eprintln!("reloading user units for {name}...");
-+                    let myself = Path::new("/proc/self/exe")
-+                        .canonicalize()
-+                        .context("Failed to get full path to /proc/self/exe")?;
-+
-+                    log::debug!("Performing user switch for {name}");
-+                    std::process::Command::new(&myself)
-+                        .uid(uid)
-+                        .gid(gid)
-+                        .env_clear()
-+                        .env("XDG_RUNTIME_DIR", runtime_path)
-+                        .env("__NIXOS_SWITCH_TO_CONFIGURATION_PARENT_EXE", &myself)
-+                        .env("TOPLEVEL", &toplevel)
-+                        .env("OLD_TOPLEVEL", &old_toplevel)
-+                        .env("NIXOS_ACTION", Into::<&'static str>::into(action))
-+                        .spawn()
-+                        .with_context(|| format!("Failed to spawn user activation for {name}"))?
-+                        .wait()
-+                        .with_context(|| format!("Failed to run user activation for {name}"))
-+                })();
-+
-+                if matches!(&activation, Ok(status) if status.success()) {
-+                    continue;
-+                }
-+
-+                // The last session can exit after ListUsers, shutting down the user bus
-+                // while the child still needs it. The next login will activate this generation.
-+                let logged_out = match proxy.get::<String>("org.freedesktop.login1.User", "State") {
-+                    Ok(state) => state == "closing",
-+                    Err(error) => matches!(
-+                        error.name(),
-+                        Some("org.freedesktop.DBus.Error.UnknownObject")
-+                    ),
-+                };
-+                if logged_out {
-+                    eprintln!("User {name} logged out during activation");
-+                    continue;
-+                }
-+
-+                activation?;
-+                eprintln!("warning: user activation for {name} failed");
-+                exit_code = 4;
-             }
+@@ -2385,7 +2385,7 @@
+             exit_code = 4;
          }
-     }
+         Ok(users) => {
+-            for (uid, name, _user_dbus_path) in users {
++            for (uid, name, user_dbus_path) in users {
+                 // Derive GID and runtime path from the filesystem instead of querying
+                 // logind via D-Bus, which races against logind's async GC of user
+                 // objects (list_users snapshot → Properties::get hits UnknownObject).
+@@ -2433,6 +2433,21 @@
+                     .wait()
+                     .with_context(|| format!("Failed to run user activation for {name}"))?;
+                 if !status.success() {
++                    // The last session may close after we stat the runtime directory.
++                    // Only suppress a failed activation if logind confirms the logout.
++                    let user = dbus_conn.with_proxy(
++                        "org.freedesktop.login1",
++                        &user_dbus_path,
++                        Duration::from_millis(5000),
++                    );
++                    let logged_out = match user.get::<String>("org.freedesktop.login1.User", "State") {
++                        Ok(state) => state == "closing",
++                        Err(err) => err.name() == Some("org.freedesktop.DBus.Error.UnknownObject"),
++                    };
++                    if logged_out {
++                        eprintln!("User {name} logged out during activation");
++                        continue;
++                    }
+                     eprintln!("warning: user activation for {name} failed");
+                     exit_code = 4;
+                 }

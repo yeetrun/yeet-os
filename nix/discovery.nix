@@ -30,6 +30,6 @@ in {
   };
   networking.useNetworkd = lib.mkIf (bridges != {}) (lib.mkDefault true);
   networking.hostName = lib.mkDefault host.hostname;
-  services.avahi.allowInterfaces = if lan == [] then [ "lo" ] else lan;
+  services.avahi.settings.server.allow-interfaces = if lan == [] then [ "lo" ] else lan;
   networking.firewall.interfaces = lib.genAttrs lan (_: { allowedUDPPorts = [ 5353 ]; });
 }

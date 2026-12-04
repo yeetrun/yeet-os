@@ -22,11 +22,11 @@
   services.avahi = {
     enable = true;
     nssmdns4 = true;
-    wideArea = false;
+    settings.wide-area.enable-wide-area = false;
     openFirewall = false;
     # Site configuration selects the hardware uplinks after disk discovery.
-    allowInterfaces = lib.mkDefault [ "lo" ];
-    publish = { enable = true; addresses = true; };
+    settings.server.allow-interfaces = lib.mkDefault [ "lo" ];
+    settings.publish = { disable-publishing = false; publish-addresses = true; };
     extraServiceFiles.ssh = ''
       <service-group>
         <name replace-wildcards="yes">%h</name>
