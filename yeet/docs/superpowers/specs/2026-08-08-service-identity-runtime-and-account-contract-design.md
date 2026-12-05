@@ -9,7 +9,7 @@ the absent `/nonexistent` home path.
 
 ## Context
 
-The first live migration attempt used `rssbot` on `yeet-pve1`. Catch stopped
+The first live migration attempt used `rssbot` on `yeet-lab`. Catch stopped
 the service, backed up and removed the stable `run/rssbot` and `run/env`
 artifacts, updated ownership and the systemd unit, and then tried to start the
 service. Identity-only `service set` did not provide a generation staging
@@ -103,7 +103,7 @@ service validation will continue to check password locking, shell file safety,
 and exact group membership. VM runtime validation will continue to check NSS
 uniqueness and dedicated UID/GID relationships.
 
-The existing `yeet-vm` account on `yeet-pve1` will be changed surgically with
+The existing `yeet-vm` account on `yeet-lab` will be changed surgically with
 `usermod --home /nonexistent yeet-vm` only after confirming the old home path is
 absent and recording the current UID, GID, shell, groups, and running process
 state. The command will not move data or alter UID/GID ownership. The resulting
@@ -136,7 +136,7 @@ shells, unsafe group relationships, and existing home directories.
 
 ## Live Rollout and Success Criteria
 
-1. Install the patched Catch build on `yeet-pve1`.
+1. Install the patched Catch build on `yeet-lab`.
 2. Retry `rssbot` first.
 3. Verify its stored identity, systemd `User` and `Group`, live process UID/GID,
    stable runtime files, ownership contract, restart health, and logs.

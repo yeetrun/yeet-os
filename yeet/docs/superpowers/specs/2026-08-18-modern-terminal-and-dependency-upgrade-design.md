@@ -349,7 +349,7 @@ DNS, or concurrency-sensitive modules changed, then ends with `go list -m -u`
 to report remaining direct drift without automatically chasing it.
 
 No live Catch installation is part of these plans. A local interactive prompt
-and TTY smoke test is allowed. Replacing Catch on `yeet-pve1` or `yeet-hetz`
+and TTY smoke test is allowed. Replacing Catch on `yeet-lab` or `yeet-hetz`
 requires separate user authorization and the `yeet-cli` workflow.
 
 ## Documentation and Release Surface

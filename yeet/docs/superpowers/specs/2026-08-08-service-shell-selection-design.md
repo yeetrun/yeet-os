@@ -48,7 +48,7 @@ PTY transport. Catch treats them differently:
 - A Docker Compose service session does not have a persisted host workload
   identity, so it retains Catch's host identity, normally root.
 
-On `yeet-pve1`, `/bin/sh` resolves to `dash`. Dash's default prompt is `$` for
+On `yeet-lab`, `/bin/sh` resolves to `dash`. Dash's default prompt is `$` for
 the native `yeet-svc` identity and `#` for the Compose root identity. The
 different prompt characters therefore describe privilege, not different
 service types or container shells.
@@ -157,7 +157,7 @@ Run the focused `pkg/catch` shell tests while iterating, then the complete
 run the repository's normal pre-commit gate once the implementation and manual
 update are stable.
 
-## Expected Live Result on `yeet-pve1`
+## Expected Live Result on `yeet-lab`
 
 With root configured for `/usr/bin/fish` and `yeet-svc` configured for
 `/usr/sbin/nologin`:

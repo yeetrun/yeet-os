@@ -311,4 +311,4 @@ Report separately:
 - local Catch code and tests committed on `codex/preferred-service-shell`;
 - website manual edit present locally but not committed or pushed;
 - nothing pushed to `origin/main`;
-- Catch on `yeet-pve1` still runs the previously deployed version because live deployment was not authorized.
+- Catch on `yeet-lab` still runs the previously deployed version because live deployment was not authorized.

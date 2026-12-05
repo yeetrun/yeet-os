@@ -8,7 +8,7 @@ let scheduled native services use the same identity, network, storage,
 snapshot, payload, and configuration paths as every other `yeet run`
 deployment.
 
-The motivating service is `owesplit` on `yeet-pve1`. It is a native systemd
+The motivating service is `owesplit` on `yeet-lab`. It is a native systemd
 oneshot with a timer, runs as `yeet-svc:yeet-svc`, and uses ISO networking. Its
 server-side generation is healthy, but its local payload is missing and the
 split client command model caused `yeet run` to misclassify the missing binary
@@ -132,7 +132,7 @@ The project entry uses `schedule` as the sole local marker for scheduled mode:
 ```toml
 [[services]]
 name = "owesplit"
-host = "yeet-pve1"
+host = "yeet-lab"
 payload = "owesplit/owesplit"
 run_as = "yeet-svc"
 service_root = "flash/yeet/services/owesplit"
@@ -245,14 +245,14 @@ native-compatible network modes, including ISO.
 After tests pass:
 
 1. Copy the active binary generation from
-   `/flash/yeet/services/owesplit/bin/owesplit-20260103153229` on `root@pve1`
+   `/flash/yeet/services/owesplit/bin/owesplit-20260103153229` on `root@lab-host.example`
    to `~/yeet-services/owesplit/owesplit`.
 2. Verify its SHA-256 is
    `bf3625a463858bde7e4b367fbf6eaa43d63d35f8bafbbbec950606d70c7a39ee`.
 3. Rewrite the `owesplit` project entry to remove `type = "cron"`, restore
    `run_as = "yeet-svc"`, retain the schedule, and canonically store
    `--net=iso -- -live`.
-4. Install the updated Catch build on `yeet-pve1` and use the matching client
+4. Install the updated Catch build on `yeet-lab` and use the matching client
    to deploy the restored payload through `yeet run --cron`.
 5. Verify the committed unit and timer, executable checksum, `User` and
    `Group`, data-directory access, timer schedule, namespace attachment, ISO

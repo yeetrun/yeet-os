@@ -6,7 +6,7 @@
 before `docker.service`. Docker must not restore Yeet containers until Catch has
 created `/run/docker/plugins/yeet.sock` and can answer network-driver requests.
 
-The `pve1` reboot exposed a circular startup dependency. `runServer` called
+The `lab-host.example` reboot exposed a circular startup dependency. `runServer` called
 `catch.NewServer` before starting the Docker plugin. `catch.NewServer`
 synchronously reconciles isolated networks and, when container ISO records
 exist, waits up to 30 seconds for Docker. Docker was simultaneously waiting for
@@ -23,7 +23,7 @@ containers. Catch's fail-closed behavior then quarantined isolated workloads.
   fail-closed behavior.
 - Prove the ordering contract with a focused regression test that exercises the
   real Unix socket and Docker plugin HTTP endpoint.
-- Validate the exact candidate revision through a controlled `pve1` cold boot.
+- Validate the exact candidate revision through a controlled `lab-host.example` cold boot.
 
 ## Non-Goals
 
@@ -88,7 +88,7 @@ cannot affect the result.
 ## Live Validation
 
 Build and install Catch from the exact single-commit candidate in a temporary
-clean clone, then perform one controlled reboot of `root@pve1`. After SSH
+clean clone, then perform one controlled reboot of `root@lab-host.example`. After SSH
 returns, verify all of the following for the current boot:
 
 - `catch.service` and `docker.service` are active and no systemd units failed;
@@ -105,6 +105,6 @@ landing.
 ## Completion
 
 The fix is complete when the focused test proves the ordering contract, the
-repository gates pass for the exact candidate, `pve1` cold-boots without the
+repository gates pass for the exact candidate, `lab-host.example` cold-boots without the
 incident signatures, and the single signed GitButler commit is verified on
 local `main`, `origin/main`, and the remote `main` ref.

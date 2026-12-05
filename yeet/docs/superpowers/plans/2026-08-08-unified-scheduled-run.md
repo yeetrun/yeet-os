@@ -328,7 +328,7 @@ but commit cron-run-unification -m "catch: preserve schedules in native run inst
 Add focused tests proving:
 
 ```go
-draft, err := runDraftFromCLI([]string{payload, `--cron=0 9 15 * *`, "--net=iso", "--", "-live"}, loc, "yeet-pve1")
+draft, err := runDraftFromCLI([]string{payload, `--cron=0 9 15 * *`, "--net=iso", "--", "-live"}, loc, "host-a")
 if err != nil { t.Fatal(err) }
 if draft.PayloadKind != "file" || draft.Cron.Schedule != "0 9 15 * *" || !reflect.DeepEqual(draft.PayloadArgs, []string{"-live"}) { t.Fatalf("draft = %#v", draft) }
 ```
@@ -590,7 +590,7 @@ but commit cron-run-unification -m "docs: document unified scheduled runs" READM
 **Files:**
 - Modify: `/Users/shayne/yeet-services/owesplit/owesplit` by copying the known active generation from the host.
 - Modify: `/Users/shayne/yeet-services/yeet.toml` only in the `owesplit` entry.
-- Inspect: generated service/timer/network artifacts on `root@pve1`.
+- Inspect: generated service/timer/network artifacts on `root@lab-host.example`.
 
 **Interfaces:**
 - Consumes: a locally built matching `yeet`/`catch` pair and the unified run workflow.
@@ -629,7 +629,7 @@ Create only the exact target directory, copy the deployed binary, and verify it 
 
 ```bash
 mkdir -p /Users/shayne/yeet-services/owesplit
-scp root@pve1:/flash/yeet/services/owesplit/bin/owesplit-20260103153229 /Users/shayne/yeet-services/owesplit/owesplit
+scp root@lab-host.example:/flash/yeet/services/owesplit/bin/owesplit-20260103153229 /Users/shayne/yeet-services/owesplit/owesplit
 shasum -a 256 /Users/shayne/yeet-services/owesplit/owesplit
 ```
 
@@ -645,7 +645,7 @@ Use `apply_patch` so the entry has no `type = "cron"` and includes exactly:
 
 ```toml
 name = "owesplit"
-host = "yeet-pve1"
+host = "yeet-lab"
 payload = "owesplit/owesplit"
 run_as = "yeet-svc"
 service_root = "flash/yeet/services/owesplit"
@@ -663,11 +663,11 @@ mise exec -- go build -o bin/yeet ./cmd/yeet
 mise exec -- go build -o bin/catch ./cmd/catch
 ```
 
-Use the repository's `yeet init`/Catch installation workflow from `.codex/skills/yeet-cli` to install this exact Catch build on `yeet-pve1`, then verify the remote executable's build metadata matches the local source revision before deploying `owesplit`.
+Use the repository's `yeet init`/Catch installation workflow from `.codex/skills/yeet-cli` to install this exact Catch build on `yeet-lab`, then verify the remote executable's build metadata matches the local source revision before deploying `owesplit`.
 
 - [ ] **Step 7: Deploy through unified `run` without executing the workload**
 
-From `/Users/shayne/yeet-services`, with `CATCH_HOST=yeet-pve1` and the just-built client first on `PATH`, run:
+From `/Users/shayne/yeet-services`, with `CATCH_HOST=yeet-lab` and the just-built client first on `PATH`, run:
 
 ```bash
 yeet run owesplit owesplit/owesplit --cron="0 9 15 * *" --run-as=yeet-svc --net=iso -- -live

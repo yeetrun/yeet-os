@@ -102,7 +102,7 @@ func TestRunDraftFromCLIParsesScheduledNativeWorkload(t *testing.T) {
 	}
 	loc := &projectConfigLocation{Path: filepath.Join(tmp, projectConfigName), Dir: tmp, Config: &ProjectConfig{Version: projectConfigVersion}}
 
-	draft, err := runDraftFromCLI([]string{payload, `--cron=0 9 15 * *`, "--net=iso", "--", "-live"}, loc, "yeet-pve1")
+	draft, err := runDraftFromCLI([]string{payload, `--cron=0 9 15 * *`, "--net=iso", "--", "-live"}, loc, "host-a")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +119,7 @@ func TestRunDraftFromCLIPreservesScheduledVMKindForNativeOnlyValidation(t *testi
 	preserveRunDraftGlobals(t)
 	serviceOverride = "devbox"
 
-	draft, err := runDraftFromCLI([]string{"vm://ubuntu/26.04", `--cron=0 9 15 * *`}, nil, "yeet-pve1")
+	draft, err := runDraftFromCLI([]string{"vm://ubuntu/26.04", `--cron=0 9 15 * *`}, nil, "host-a")
 	if err != nil {
 		t.Fatal(err)
 	}

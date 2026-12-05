@@ -264,7 +264,7 @@ Run:
 mise exec -- go test ./pkg/yeet -run '^TestReleaseAssetsMatchCurrentCLI$' -count=1
 git diff --check
 git -C website diff --check
-rg -n "private[-]host|/User[s]/|yeet-(hetz|pve1)" README.md website/docs .codex/skills
+rg -n "private[-]host|/User[s]/|yeet-(hetz|minilab)" README.md website/docs .codex/skills
 ```
 
 Expected: the existing release-asset test and diff checks PASS; private scan returns no new private infrastructure text. Do not add a prose source-text test: command syntax and help metadata are unchanged.

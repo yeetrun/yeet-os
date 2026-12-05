@@ -91,7 +91,7 @@
 - Modify through Yeet only: `/Users/shayne/yeet-services/yeet.toml`
 
 **Interfaces:**
-- Consumes: patched `cmd/catch`, installed Yeet v0.10.13 client, Catch alias `yeet-pve1`, machine host `root@pve1`.
+- Consumes: patched `cmd/catch`, installed Yeet v0.10.13 client, Catch alias `yeet-lab`, machine host `root@lab-host.example`.
 - Produces: four healthy native services with persisted `run_as = "yeet-svc"`.
 
 - [ ] **Step 1: Install and identify the patched Catch build**
@@ -99,8 +99,8 @@
   Run:
 
   ```bash
-  CATCH_HOST=yeet-pve1 mise exec -- go run ./cmd/yeet init root@pve1
-  CATCH_HOST=yeet-pve1 mise exec -- go run ./cmd/yeet version
+  CATCH_HOST=yeet-lab mise exec -- go run ./cmd/yeet init root@lab-host.example
+  CATCH_HOST=yeet-lab mise exec -- go run ./cmd/yeet version
   ```
 
   Verify the remote executable build metadata and that Catch is healthy.
@@ -110,7 +110,7 @@
   From `/Users/shayne/yeet-services`, run:
 
   ```bash
-  yeet --host=yeet-pve1 service set rssbot --run-as=yeet-svc
+  yeet --host=yeet-lab service set rssbot --run-as=yeet-svc
   ```
 
   Verify service info, systemd `User`/`Group`, live process UID/GID, stable runtime artifacts, root/bin/env/data/run ownership, recent logs, and `run_as` in `yeet.toml`. Restart once and recheck health.
@@ -176,7 +176,7 @@
 - No repository file mutations.
 
 **Interfaces:**
-- Consumes: `root@pve1`, `getent`, `id`, `ps`, `usermod`, and the patched Catch build.
+- Consumes: `root@lab-host.example`, `getent`, `id`, `ps`, `usermod`, and the patched Catch build.
 - Produces: verified `/nonexistent` passwd homes for both Yeet-owned accounts without UID/GID or workload regressions.
 
 - [ ] **Step 1: Capture the `yeet-vm` mutation preconditions**
@@ -188,14 +188,14 @@
   Run:
 
   ```bash
-  ssh root@pve1 usermod --home /nonexistent yeet-vm
+  ssh root@lab-host.example usermod --home /nonexistent yeet-vm
   ```
 
   Do not use `--move-home` and do not change UID, GID, shell, groups, or ownership.
 
 - [ ] **Step 3: Deploy the account-validation build**
 
-  Reinstall Catch on `yeet-pve1`, verify its build metadata and health, and exercise VM identity readiness through a read-only or idempotent existing path.
+  Reinstall Catch on `yeet-lab`, verify its build metadata and health, and exercise VM identity readiness through a read-only or idempotent existing path.
 
 - [ ] **Step 4: Final cross-check**
 

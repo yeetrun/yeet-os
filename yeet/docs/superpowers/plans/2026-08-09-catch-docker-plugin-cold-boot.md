@@ -4,7 +4,7 @@
 
 **Goal:** Eliminate Catch's cold-boot dependency cycle by serving the Yeet Docker network plugin before synchronous Catch startup reconciliation can wait for Docker.
 
-**Architecture:** Keep the plugin and Catch server in the command process, but move listener creation and serving behind a narrow startup helper that runs before `catch.NewServer`. Test the exact ordering boundary with a real temporary Unix socket and the existing `/Plugin.Activate` handler, then validate the candidate with a controlled `pve1` reboot.
+**Architecture:** Keep the plugin and Catch server in the command process, but move listener creation and serving behind a narrow startup helper that runs before `catch.NewServer`. Test the exact ordering boundary with a real temporary Unix socket and the existing `/Plugin.Activate` handler, then validate the candidate with a controlled `lab-host.example` reboot.
 
 **Tech Stack:** Go 1.25 via `mise`, Unix sockets, Docker remote network-driver HTTP API, systemd, GitButler, SSH.
 
@@ -220,13 +220,13 @@ mise run quality
 
 Expected: the exact candidate passes independently of the shared workspace.
 
-- [ ] **Step 2: Install the exact candidate on `pve1`**
+- [ ] **Step 2: Install the exact candidate on `lab-host.example`**
 
 From the clean clone, run:
 
 ```bash
-CATCH_HOST=yeet-pve1 mise exec -- go run ./cmd/yeet init root@pve1
-CATCH_HOST=yeet-pve1 mise exec -- go run ./cmd/yeet version
+CATCH_HOST=yeet-lab mise exec -- go run ./cmd/yeet init root@lab-host.example
+CATCH_HOST=yeet-lab mise exec -- go run ./cmd/yeet version
 ```
 
 Expected: installation succeeds and the remote Catch revision matches the
@@ -238,7 +238,7 @@ Record Yeet service status, Catch/Docker unit state, failed units, current boot
 ID, quarantine count, and Uptime Kuma's `Pseudo prod` state. Then run:
 
 ```bash
-ssh root@pve1 reboot
+ssh root@lab-host.example reboot
 ```
 
 Poll SSH in short bounded attempts until the boot ID changes and both Catch and
