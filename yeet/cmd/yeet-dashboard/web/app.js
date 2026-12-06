@@ -32,11 +32,13 @@ const bytes = (n) => {
     ["B", "KiB", "MiB", "GiB", "TiB"][i]
   );
 };
-const clock = (at) => new Date(at * 1000).toLocaleTimeString();
+const timeOptions = { hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
+const timeFormat = new Intl.DateTimeFormat(undefined, timeOptions);
+const clock = (at) => timeFormat.format(at * 1000);
 const kinds = {
   "docker-compose": "Docker Compose",
   systemd: "Native service",
-  cron: "Scheduled job",
+  cron: "Cron job",
   binary: "Native binary",
   python: "Python",
   typescript: "TypeScript",
@@ -107,12 +109,15 @@ function tech(type) {
   svg.append(title, use);
   return svg;
 }
+const historyRanges = ["3m", "1h", "24h"];
 const app = {
   services: [],
-  range: "3m",
+  range: historyRanges[0],
   traffic: "rate",
+  trafficUnits: "bytes",
   history: null,
   sample: { values: {} },
+  sampleSelection: null,
   selected: null,
   sort: "cpu",
   asc: false,
@@ -126,6 +131,20 @@ let layer = 10,
   ready = false;
 const orderedWindows = () =>
   [...windows.values()].sort((a, b) => +a.el.style.zIndex - +b.el.style.zIndex);
+function timelineView({ range, selected, anchor, source, trafficUnits }) {
+  return { range, selected, anchor, source, trafficUnits };
+}
+function restoreTimeline(timeline, saved) {
+  if (historyRanges.includes(saved.range)) timeline.range = saved.range;
+  if (
+    Number.isInteger(saved.selected) &&
+    saved.selected > Date.now() / 1000 - 86400
+  ) {
+    timeline.selected = saved.selected;
+    timeline.anchor = Number.isInteger(saved.anchor) ? saved.anchor : null;
+    timeline.source = saved.source;
+  }
+}
 function saveView() {
   if (!viewKey || !ready) return;
   const data = {
@@ -144,11 +163,10 @@ function saveView() {
         : null,
       filter: w.search?.value,
       expanded: w.expanded && [...w.expanded],
+      timeline: w.timeline && timelineView(w.timeline),
     })),
     chatDock: dockSnapshot(),
-    range: app.range,
-    selected: app.selected,
-    anchor: app.anchor,
+    ...timelineView(app),
     sort: app.sort,
     asc: app.asc,
     filter: $("#filter").value,
@@ -169,8 +187,7 @@ function restoreView(viewer) {
   try {
     savedView = JSON.parse(sessionStorage.getItem(viewKey)) || {};
   } catch {}
-  if (["3m", "1h", "24h"].includes(savedView.range))
-    app.range = savedView.range;
+  restoreTimeline(app, savedView);
   if (
     ["cpu", "memory", "storage", "name", "uptime", "in", "out"].includes(
       savedView.sort,
@@ -179,21 +196,17 @@ function restoreView(viewer) {
     app.sort = savedView.sort;
   app.asc = savedView.asc === true;
   app.archived = savedView.archived === true;
-  if (
-    Number.isInteger(savedView.selected) &&
-    savedView.selected > Date.now() / 1000 - 86400
-  ) {
-    app.selected = savedView.selected;
-    app.anchor = savedView.anchor;
-  }
   app.traffic = savedView.traffic === "total" ? "total" : "rate";
+  app.trafficUnits = savedView.trafficUnits === "bits" ? "bits" : "bytes";
   facets.clear();
-  for (const f of savedView.facets || (savedView.type ? [savedView.type] : []))
+  const restoredFacets =
+    savedView.facets || (savedView.type ? [savedView.type] : []);
+  for (const f of restoredFacets.flatMap((id) =>
+    id === "other" ? ["stopped", "other-states"] : [id],
+  ))
     if (facetOptions.some((group) => group.options.some(([id]) => id === f)))
       facets.add(f);
   $("#filter").value = savedView.filter || "";
-  for (const b of document.querySelectorAll("[data-range]"))
-    b.classList.toggle("current", b.dataset.range === app.range);
   $("#recent").classList.toggle("current", !app.archived);
   $("#archived").classList.toggle("current", app.archived);
 }
@@ -532,30 +545,31 @@ const facetOptions = [
   {
     label: "Type",
     options: [
-      ["docker-compose", "Compose"],
-      ["systemd", "Native"],
-      ["cron", "Scheduled job"],
+      ["docker-compose", "Docker Compose"],
+      ["systemd", "Systemd"],
+      ["cron", "Cron job"],
       ["vm", "VM"],
     ],
     test: (s, id) =>
       serviceKind(s) === "cron" ? id === "cron" : s.type === id,
   },
   {
-    label: "State",
+    label: "Status",
     options: [
       ["running", "Running"],
       ["scheduled", "Scheduled"],
-      ["other", "Not running"],
+      ["stopped", "Stopped"],
+      ["other-states", "Other states"],
     ],
     test: (s, id) =>
-      id === "other"
-        ? !["running", "scheduled"].includes(state(s))
+      id === "other-states"
+        ? !["running", "scheduled", "stopped"].includes(state(s))
         : state(s) === id,
   },
   {
-    label: "Access",
+    label: "Show",
     options: [
-      ["web", "Web app"],
+      ["web", "Web UI"],
       ["pinned", "Pinned"],
     ],
     test: (s, id) => (id === "web" ? !!s.url : pins().includes(s.name)),
@@ -565,23 +579,30 @@ const filters = popup("Filter services", "Filters", "filter-trigger");
 $("#service-filters").append(filters.root);
 for (const group of facetOptions) {
   const field = dom("fieldset"),
-    legend = dom("legend", "", group.label);
-  field.append(legend);
+    legend = dom("legend", "", group.label),
+    choices = dom("div", "facet-choices");
+  field.append(legend, choices);
   for (const [id, label] of group.options) {
-    const b = button(label, () => {
-      if (facets.has(id)) facets.delete(id);
-      else facets.add(id);
+    const option = dom("label", "facet-option"),
+      input = dom("input");
+    input.type = "checkbox";
+    input.dataset.facet = id;
+    input.onchange = () => {
+      if (input.checked) facets.add(id);
+      else facets.delete(id);
       renderRows();
-    });
-    b.dataset.facet = id;
-    field.append(b);
+    };
+    option.append(input, dom("span", "", label));
+    choices.append(option);
   }
   filters.panel.append(field);
 }
 const clearFacets = button("Clear filters", () => {
   facets.clear();
   renderRows();
+  filters.panel.querySelector("input")?.focus();
 });
+clearFacets.className = "filter-clear";
 filters.panel.append(clearFacets);
 filters.panel.classList.add("filter-panel");
 function matchesFacets(s) {
@@ -591,8 +612,8 @@ function matchesFacets(s) {
   });
 }
 function updateFacets() {
-  for (const b of filters.panel.querySelectorAll("[data-facet]"))
-    b.setAttribute("aria-pressed", String(facets.has(b.dataset.facet)));
+  for (const input of filters.panel.querySelectorAll("[data-facet]"))
+    input.checked = facets.has(input.dataset.facet);
   filters.trigger.textContent = facets.size
     ? "Filters · " + facets.size
     : "Filters";
@@ -651,8 +672,8 @@ function serviceIcon(s) {
   };
   return img;
 }
-function usageAt(s) {
-  const r = app.sample.values[s.name] || {},
+function usageAt(s, sample = app.sample) {
+  const r = sample.values[s.name] || {},
     parts = Object.values(r.details || {});
   const complete = (key) => parts.length && parts.every((p) => p[key] != null);
   const sum = (key) =>
@@ -662,7 +683,7 @@ function usageAt(s) {
     : null;
   return {
     ...r,
-    uptime: start != null ? Math.max(0, app.sample.at - start) : null,
+    uptime: start != null ? Math.max(0, sample.at - start) : null,
     in: sum("in"),
     out: sum("out"),
     inBytes: sum("inBytes"),
@@ -677,14 +698,61 @@ function uptime(n) {
     return Math.floor(n / 3600) + "h " + Math.floor((n % 3600) / 60) + "m";
   return Math.floor(n / 86400) + "d " + Math.floor((n % 86400) / 3600) + "h";
 }
-const rate = (n) => (n == null ? dash : bytes(n) + "/s");
+function formatTraffic(n, perSecond, units = app.trafficUnits) {
+  if (n == null) return dash;
+  let value = bytes(n);
+  if (units === "bits") {
+    const bits = n * 8;
+    const i = Math.min(4, Math.floor(Math.log10(Math.max(bits, 1)) / 3));
+    value =
+      +(bits / 1000 ** i).toFixed(i > 0 ? 1 : 0) +
+      " " +
+      ["bit", "kbit", "Mbit", "Gbit", "Tbit"][i];
+  }
+  return value + (perSecond ? "/s" : "");
+}
+const rate = (n) => formatTraffic(n, true);
+const trafficReadings = new WeakMap();
+function paintTrafficReading(reading) {
+  const { value, perSecond, scope } = trafficReadings.get(reading);
+  const [amount, unit] = formatTraffic(
+    value,
+    perSecond,
+    scope.trafficUnits,
+  ).split(" ");
+  reading.firstElementChild.textContent = amount;
+  const toggle = reading.lastElementChild;
+  toggle.hidden = !unit;
+  toggle.textContent = unit || "";
+  const next = scope.trafficUnits === "bits" ? "bytes" : "bits";
+  toggle.title = "Show network traffic in " + next;
+  toggle.setAttribute(
+    "aria-label",
+    unit ? unit + " · " + toggle.title : toggle.title,
+  );
+}
+function updateTrafficReading(reading, value, perSecond, scope = app) {
+  trafficReadings.set(reading, { value, perSecond, scope });
+  paintTrafficReading(reading);
+}
+function trafficReading(value, perSecond, scope = app) {
+  const reading = dom("span", "traffic-reading");
+  const toggle = button("", () => {
+    scope.trafficUnits = scope.trafficUnits === "bits" ? "bytes" : "bits";
+    for (const element of document.querySelectorAll(".traffic-reading"))
+      if (trafficReadings.get(element)?.scope === scope)
+        paintTrafficReading(element);
+    saveView();
+  });
+  toggle.className = "traffic-unit";
+  reading.append(dom("span"), toggle);
+  updateTrafficReading(reading, value, perSecond, scope);
+  return reading;
+}
 function trafficKey(key) {
   return app.traffic === "total" && (key === "in" || key === "out")
     ? key + "Bytes"
     : key;
-}
-function trafficText(r, key) {
-  return app.traffic === "total" ? bytes(r[trafficKey(key)]) : rate(r[key]);
 }
 function serviceRow(s) {
   const row = dom("tr"),
@@ -749,12 +817,17 @@ function updateServiceRow(row, s) {
     uptime(r.uptime),
     pct(r.cpu),
     bytes(r.memory),
-    trafficText(r, "in"),
-    trafficText(r, "out"),
+    r[trafficKey("in")],
+    r[trafficKey("out")],
     bytes(s.storage),
   ].forEach((value, i) => {
     const cell = row.cells[i + 2];
-    if (cell.textContent !== value) cell.textContent = value;
+    if (i === 3 || i === 4) {
+      const perSecond = app.traffic === "rate";
+      const reading = cell.firstElementChild;
+      if (reading) updateTrafficReading(reading, value, perSecond);
+      else cell.append(trafficReading(value, perSecond));
+    } else if (cell.textContent !== value) cell.textContent = value;
   });
 }
 // Prefer a contiguous spelling, then allow skipped characters in order.
@@ -1208,8 +1281,9 @@ document.addEventListener("pointerdown", (e) => {
   if (e.target.tagName !== "CANVAS") chartTip.hidden = true;
 });
 
-function chart(canvas, h, key, selected, select) {
+function chart(canvas, h, key, timeline, select, pinTime) {
   if (!h) return;
+  const { selected } = timeline;
   chartData.set(canvas, { h, key });
   const rect = canvas.getBoundingClientRect(),
     ratio = devicePixelRatio || 1;
@@ -1300,38 +1374,54 @@ function chart(canvas, h, key, selected, select) {
       ? p
       : null;
   }
-  let axis = canvas.nextElementSibling;
-  if (!axis?.classList.contains("chart-axis")) {
-    axis = dom("div", "chart-axis");
-    canvas.after(axis);
+  let stamp = canvas.nextElementSibling;
+  if (!stamp?.classList.contains("chart-time")) {
+    stamp = dom("time", "chart-time");
+    canvas.after(stamp);
   }
-  axis.replaceChildren(
-    dom("span", "", clock(h.start)),
-    dom("span", "", clock(h.end)),
-  );
-  canvas.onpointermove = (e) => {
-    const p = hit(e);
-    if (host) chartTooltip(canvas, p, key, parts, field, p ? x(p.at) : 0);
-    else
-      canvas.title = p
-        ? clock(p.at) +
-          " · " +
-          (key === "cpu"
-            ? pct(p.cpu)
-            : key === "memory" || key.endsWith("Bytes")
-              ? bytes(p[key])
-              : rate(p[key]))
-        : "No sample";
+  stamp.hidden = !pinTime;
+  if (pinTime) {
+    stamp.textContent = clock(selected);
+    const half = stamp.offsetWidth / 2;
+    stamp.style.left =
+      canvas.offsetLeft +
+      Math.max(half, Math.min(W - half, x(selected))) +
+      "px";
+  }
+  canvas.onpointermove = (event) => {
+    const p = selected == null && hit(event);
+    if (!p) {
+      chartTip.hidden = true;
+      return;
+    }
+    if (host) chartTooltip(canvas, p, key, parts, field, x(p.at));
+    else {
+      const format =
+        key === "cpu"
+          ? pct
+          : key === "memory"
+            ? bytes
+            : (value) =>
+                formatTraffic(
+                  value,
+                  !key.endsWith("Bytes"),
+                  timeline.trafficUnits,
+                );
+      showChartTip(canvas, x(p.at), [
+        dom("strong", "", clock(p.at)),
+        dom("span", "", format(p[key])),
+      ]);
+    }
   };
   canvas.onpointerleave = () => (chartTip.hidden = true);
   canvas.onblur = () => (chartTip.hidden = true);
   canvas.onclick = (e) => {
     const p = hit(e);
-    if (host && p) chartTooltip(canvas, p, key, parts, field, x(p.at));
+    chartTip.hidden = true;
     if (p) select(p, key).catch(report);
   };
   chartKeys(canvas, points, selected, (p) => {
-    if (host) chartTooltip(canvas, p, key, parts, field, x(p.at));
+    chartTip.hidden = true;
     select(p, key).catch(report);
   });
 }
@@ -1902,14 +1992,14 @@ function metricWindow(key, event) {
         const title = dom("strong", "volume-name", name);
         if (name === d.interface)
           title.append(dom("small", "route-label", "Default route"));
-        row.append(
-          title,
-          dom(
-            "span",
-            "volume-size",
-            "↓ " + rate(rates[0]) + "   ↑ " + rate(rates[1]),
-          ),
+        const reading = dom("span", "volume-size");
+        reading.append(
+          "↓ ",
+          trafficReading(rates[0], true),
+          "  ↑ ",
+          trafficReading(rates[1], true),
         );
+        row.append(title, reading);
         const pin = metricPin(
           "interfaces",
           name,
@@ -2056,7 +2146,10 @@ function renderNetwork(d) {
   const net = $("#network"),
     pins = networkPins(d),
     dual = pins.length === 2;
-  const focus = document.activeElement?.dataset.trace;
+  const focused = document.activeElement;
+  const focus = focused?.dataset.trace;
+  const unitFocus = net.contains(focused) && focused.matches(".traffic-unit");
+  const unitRow = unitFocus && focused.closest(".rate-line")?.dataset.legend;
   net.classList.toggle("compare-links", dual);
   const blocks = [],
     rows = [],
@@ -2068,9 +2161,11 @@ function renderNetwork(d) {
       const label = i ? "↑ Up" : "↓ Down";
       const row = dom("span", "rate-line");
       row.dataset.legend = name + " · " + label;
+      const reading = dom("strong");
+      reading.append(trafficReading(linkRates(d, name)[i], true));
       row.append(
         dom("span", "reading-label", dual ? label[0] : label),
-        dom("strong", "", rate(linkRates(d, name)[i])),
+        reading,
       );
       group.append(row);
       rows.push(row);
@@ -2089,13 +2184,20 @@ function renderNetwork(d) {
     !Object.hasOwn(d, "receive") &&
     d.network != null &&
     pins.includes(d.interface)
-  )
-    net.replaceChildren(dom("b", "", rate(d.network) + " combined"));
+  ) {
+    const combined = dom("b");
+    combined.append(trafficReading(d.network, true), " combined");
+    net.replaceChildren(combined);
+  }
   $("#interface").textContent = dual ? "" : pins[0] || "";
   if (focus)
     [...net.querySelectorAll("canvas")]
       .find((c) => c.dataset.trace === focus)
       ?.focus({ preventScroll: true });
+  if (unitFocus) {
+    const row = rows.find((item) => item.dataset.legend === unitRow);
+    (row || net).querySelector(".traffic-unit")?.focus({ preventScroll: true });
+  }
 }
 function renderHostBreakdown(d) {
   const busy = cpuParts
@@ -2145,38 +2247,15 @@ function renderHost() {
       ? "Service CPU unavailable for this sample"
       : "";
   notice.hidden = !notice.textContent;
-  const latest = $("#latest");
-  latest.hidden = !app.selected;
-  $("#peak").hidden = Boolean(app.selected);
-  if (app.selected)
-    latest.title =
-      "Viewing " + clock(app.selected) + " · Return to live readings";
-  const h = app.history,
-    first = h?.points[0];
-  const seconds = h ? Math.min(h.end - h.start, h.points.length * 15) : 0;
-  const duration =
-    seconds < 60
-      ? seconds + "s"
-      : seconds < 3600
-        ? Math.floor(seconds / 60) + "m"
-        : +(seconds / 3600).toFixed(1) + "h";
-  for (const b of $("#ranges").children) {
-    b.title =
-      b.dataset.range === app.range
-        ? (first
-            ? duration + " of " + app.range + " collected"
-            : "Collecting history") +
-          (app.sample.at ? " · Sample at " + clock(app.sample.at) : "")
-        : "Show last " + b.textContent;
-  }
-  chart($("#cpu-chart"), h, "cpu", app.selected, selectPoint);
-  chart($("#mem-chart"), h, "memory", app.selected, selectPoint);
+  renderHostTimeline();
+  renderHostCharts();
   renderRows();
 }
 let dashboardSerial = 0;
 async function refresh(inventory) {
   const seq = ++dashboardSerial;
-  const sample = api("sample", { at: app.selected });
+  const at = app.selected;
+  const sample = api("sample", { at });
   const range = app.range,
     end = app.anchor;
   const loadHistory = async (sample) => {
@@ -2209,6 +2288,7 @@ async function refresh(inventory) {
   app.canSSH = inv.canSSH;
   app.history = h;
   app.sample = s;
+  app.sampleSelection = at;
   $("#hostname").textContent = inv.hostname;
   document.title = inv.hostname + " · Yeet OS";
   renderHost();
@@ -2219,21 +2299,110 @@ async function refresh(inventory) {
       w.refresh().catch(report);
 }
 async function selectPoint(p, key) {
-  app.anchor ??= app.history?.end;
-  app.selected = p.at;
-  app.sort = key.replace(/Bytes$/, "");
+  selectTimelinePoint(app, p);
+  app.source = app.sort = key.replace(/Bytes$/, "");
   app.asc = false;
   await refresh();
 }
-for (const b of document.querySelectorAll("[data-range]"))
-  b.onclick = () => {
-    app.range = b.dataset.range;
-    app.selected = null;
-    app.anchor = null;
-    for (const x of b.parentElement.children)
-      x.classList.toggle("current", x === b);
-    refresh().catch(report);
+function selectTimelinePoint(timeline, point) {
+  timeline.anchor ??= timeline.history?.end;
+  timeline.selected = point.at;
+}
+function timelineControls(root, timeline, refresh, select) {
+  let peak;
+  const ranges = dom("div", "switch");
+  ranges.setAttribute("role", "group");
+  ranges.setAttribute("aria-label", "History range");
+  const control = (label, run, title) => {
+    const node = button("", run, title);
+    node.append(dom("span", "", label));
+    return node;
   };
+  const reset = () => {
+    timeline.selected = null;
+    timeline.anchor = null;
+    timeline.source = null;
+    peakButton.disabled = true;
+    return refresh();
+  };
+  const buttons = historyRanges.map((range) =>
+    control(range, () => {
+      timeline.range = range;
+      return reset();
+    }),
+  );
+  ranges.append(...buttons);
+  const peakButton = control(
+    "Peak CPU",
+    () => peak && select(peak, "cpu"),
+    "Inspect the sample with the highest CPU usage",
+  );
+  const latest = control("Back to live", reset, "Return to latest readings");
+  latest.classList.add("timeline-latest");
+  const clearIcon = dom("span", "", "×");
+  clearIcon.setAttribute("aria-hidden", "true");
+  latest.prepend(clearIcon);
+  root.append(ranges, peakButton, latest);
+  function render() {
+    const { range, history, selected } = timeline;
+    peak = history?.points.reduce(
+      (best, p) => (p.cpu != null && (!best || p.cpu > best.cpu) ? p : best),
+      null,
+    );
+    latest.hidden = selected == null;
+    peakButton.hidden = selected != null;
+    peakButton.disabled = !peak;
+    if (selected != null)
+      latest.title =
+        "Viewing " + clock(selected) + " · Return to live readings";
+    const seconds = history
+      ? Math.min(history.end - history.start, history.points.length * 15)
+      : 0;
+    const duration =
+      seconds < 60
+        ? seconds + "s"
+        : seconds < 3600
+          ? Math.floor(seconds / 60) + "m"
+          : +(seconds / 3600).toFixed(1) + "h";
+    buttons.forEach((b, i) => {
+      const active = historyRanges[i] === range;
+      b.classList.toggle("current", active);
+      b.setAttribute("aria-pressed", String(active));
+      b.title = active
+        ? seconds
+          ? duration + " of " + range + " collected"
+          : "Collecting history"
+        : "Show last " + historyRanges[i];
+    });
+  }
+  render();
+  return render;
+}
+const renderHostTimeline = timelineControls(
+  $("#host-timeline"),
+  app,
+  refresh,
+  selectPoint,
+);
+function renderHostCharts() {
+  const source = app.selected ? app.source || "cpu" : null;
+  chart(
+    $("#cpu-chart"),
+    app.history,
+    "cpu",
+    app,
+    selectPoint,
+    source === "cpu",
+  );
+  chart(
+    $("#mem-chart"),
+    app.history,
+    "memory",
+    app,
+    selectPoint,
+    source === "memory",
+  );
+}
 for (const b of document.querySelectorAll("[data-sort]"))
   b.onclick = () => setSort(b.dataset.sort);
 const trafficMenu = $("#traffic-mode");
@@ -2321,18 +2490,6 @@ document.addEventListener("keydown", (e) => {
   renderRows();
 });
 
-$("#latest").onclick = () => {
-  app.selected = null;
-  app.anchor = null;
-  refresh().catch(report);
-};
-$("#peak").onclick = () => {
-  const peak = app.history?.points.reduce(
-    (best, p) => (p.cpu != null && (!best || p.cpu > best.cpu) ? p : best),
-    null,
-  );
-  if (peak) selectPoint(peak, "cpu").catch(report);
-};
 function imageCheck(name) {
   const box = dom("div", "image-check");
   const result = dom("div", "image-result");
@@ -2359,7 +2516,7 @@ function imageCheck(name) {
           item.title = row.image || "";
           result.append(item);
         }
-        result.title = "Checked at " + new Date().toLocaleTimeString();
+        result.title = "Checked at " + timeFormat.format(Date.now());
       } catch (e) {
         result.textContent = e.message;
       } finally {
@@ -2436,11 +2593,12 @@ function serviceFacts(s, r, check) {
     ...(net.runtimeIps || []),
   ]) {
     if (!n.ip || ips.has(n.ip)) continue;
+    const component =
+      s.type === "vm" && n.component === "vm" ? null : n.component;
     ips.set(
       n.ip,
-      [n.mode || n.label, n.component, n.interface]
-        .filter(Boolean)
-        .join(" · ") || "Address",
+      [n.mode || n.label, component, n.interface].filter(Boolean).join(" · ") ||
+        "Address",
     );
   }
   if (ips.size || net.ports?.length || net.modes?.length)
@@ -2467,14 +2625,13 @@ function serviceFacts(s, r, check) {
 }
 const runDate = new Intl.DateTimeFormat(undefined, {
   dateStyle: "medium",
-  timeStyle: "long",
+  timeStyle: "short",
+  hourCycle: "h23",
 });
 const recentRunDate = new Intl.DateTimeFormat(undefined, {
   month: "short",
   day: "numeric",
-  hour: "numeric",
-  minute: "2-digit",
-  second: "2-digit",
+  ...timeOptions,
 });
 function cronOutcome(state) {
   return (
@@ -2664,10 +2821,10 @@ function cronRuns(name) {
     },
   };
 }
-function schedulePanel(s, run) {
+function schedulePanel(s, run, selected) {
   const panel = dom("div", "service-facts schedule-facts");
   const heading = dom("div", "cron-heading");
-  heading.append(dom("h3", "", app.selected ? "Current schedule" : "Schedule"));
+  heading.append(dom("h3", "", selected ? "Current schedule" : "Schedule"));
   if (run) heading.append(run.trigger);
   panel.append(heading);
   const job = s.schedule || {};
@@ -2718,8 +2875,82 @@ async function serviceWindow(s, event) {
   };
   let savedScroll = savedWindow(w.key)?.scroll;
   const tabs = dom("div", "tabs"),
+    actions = dom("div", "service-actions"),
+    bar = dom("div", "service-window-bar"),
     pane = dom("div");
-  w.body.append(tabs, pane);
+  bar.append(tabs, actions);
+  w.body.append(bar, pane);
+  const currentService = () =>
+    app.services.find((item) => item.name === s.name) || s;
+  const link = appLink(s);
+  link.textContent = "Open ↗";
+  const pin = button("Pin", () => {
+    const list = pins();
+    localStorage.setItem(
+      "yeet-pins",
+      JSON.stringify(
+        list.includes(s.name)
+          ? list.filter((name) => name !== s.name)
+          : [...list, s.name],
+      ),
+    );
+    renderPins();
+    renderActions();
+  });
+  const restart = button("Restart…", async () => {
+    const target =
+      s.name + (serviceKind(currentService()) === "cron" ? ".timer" : "");
+    if (
+      !confirm("Restart " + target + " on " + $("#hostname").textContent + "?")
+    )
+      return;
+    restart.disabled = true;
+    try {
+      await api("restart", { name: s.name }, {});
+      report(target + " restarted");
+      await refresh();
+    } finally {
+      restart.disabled = false;
+    }
+  });
+  actions.append(link, pin, restart);
+  function renderActions() {
+    const current = currentService();
+    link.hidden = pin.hidden = !current.url;
+    if (current.url) {
+      link.href = current.url;
+      link.title = "Open " + current.url;
+    }
+    pin.textContent = pins().includes(s.name) ? "Unpin" : "Pin";
+    restart.hidden = s.historical || !app.canManage;
+    restart.textContent =
+      serviceKind(current) === "cron" ? "Restart timer…" : "Restart…";
+  }
+  const savedTimeline = savedWindow(w.key)?.timeline;
+  const timeline = {
+    range: app.range,
+    selected: null,
+    anchor: null,
+    trafficUnits: savedTimeline?.trafficUnits || app.trafficUnits,
+  };
+  restoreTimeline(timeline, savedTimeline || app);
+  w.timeline = timeline;
+  const toolbar = dom("div", "toolbar timeline-controls service-timeline");
+  const refreshTimeline = async () => {
+    await draw();
+    saveView();
+  };
+  const selectSample = (point, key) => {
+    selectTimelinePoint(timeline, point);
+    timeline.source = key.replace(/Bytes$/, "");
+    return refreshTimeline();
+  };
+  const renderTimeline = timelineControls(
+    toolbar,
+    timeline,
+    refreshTimeline,
+    selectSample,
+  );
   let version = 0;
   const options = [
     "Overview",
@@ -2744,6 +2975,7 @@ async function serviceWindow(s, event) {
   async function draw(interactive = false) {
     const serial = ++version,
       tab = w.tab;
+    renderActions();
     for (const b of tabs.children)
       b.classList.toggle("current", b.textContent === tab);
     w.body.classList.toggle("service-output", tab !== "Overview");
@@ -2778,28 +3010,46 @@ async function serviceWindow(s, event) {
       }
       return;
     }
-    const h = await api("history", {
-      end: app.anchor,
-      range: app.range,
-      name: s.name,
-    });
+    const { anchor, range, selected } = timeline;
+    const cached =
+      selected == null
+        ? app.sampleSelection == null && app.sample
+        : [timeline.sample, app.sample].find(
+            (sample) => sample?.at === selected,
+          );
+    const [h, sample] = await Promise.all([
+      api("history", { end: anchor, range, name: s.name }),
+      cached || api("sample", { at: selected }),
+    ]);
     if (serial !== version || !w.el.isConnected) return;
-    const current = app.services.find((item) => item.name === s.name) || s,
-      r = usageAt(s);
+    timeline.history = h;
+    timeline.sample = sample;
+    const current = currentService(),
+      r = usageAt(s, sample);
     const charts = dom("div", "service-charts");
     const cs = [];
     for (const [key, label, value] of [
       ["cpu", "CPU", pct(r.cpu)],
       ["memory", "Memory", bytes(r.memory)],
-      [trafficKey("in"), "Ingress", trafficText(r, "in")],
-      [trafficKey("out"), "Egress", trafficText(r, "out")],
+      [
+        trafficKey("in"),
+        "Ingress",
+        trafficReading(r[trafficKey("in")], app.traffic === "rate", timeline),
+      ],
+      [
+        trafficKey("out"),
+        "Egress",
+        trafficReading(r[trafficKey("out")], app.traffic === "rate", timeline),
+      ],
     ]) {
       if (!h.points?.some((p) => Number.isFinite(p[key]))) continue;
       const card = dom("article"),
         c = dom("canvas");
       c.tabIndex = 0;
       c.setAttribute("aria-label", s.name + " " + label + " timeline");
-      card.append(dom("label", "", label), dom("b", "", value), c);
+      const reading = dom("b");
+      reading.append(value);
+      card.append(dom("label", "", label), reading, c);
       cs.push([c, key]);
       charts.append(card);
     }
@@ -2819,77 +3069,39 @@ async function serviceWindow(s, event) {
       );
       parts.append(row);
     }
-    const facts = serviceFacts(current, r, app.selected ? null : check);
-    const actions = dom("div", "buttons");
-    if (current.url) {
-      actions.append(
-        appLink(current),
-        button(pins().includes(s.name) ? "Unpin" : "Pin", async () => {
-          const list = pins();
-          localStorage.setItem(
-            "yeet-pins",
-            JSON.stringify(
-              list.includes(s.name)
-                ? list.filter((n) => n !== s.name)
-                : [...list, s.name],
-            ),
-          );
-          renderPins();
-          await draw();
-        }),
-      );
-    }
+    const facts = serviceFacts(current, r, selected ? null : check);
     const scheduled = serviceKind(current) === "cron";
-    if (scheduled && !s.historical && !app.selected && app.canManage) {
+    if (scheduled && !s.historical && !selected && app.canManage) {
       run ??= cronRuns(s.name);
       void run.refresh();
     } else {
       run?.close();
       run = null;
     }
-    const target = s.name + (scheduled ? ".timer" : "");
-    if (!s.historical && app.canManage)
-      actions.append(
-        button(scheduled ? "Restart timer…" : "Restart…", async () => {
-          if (
-            !confirm(
-              "Restart " + target + " on " + $("#hostname").textContent + "?",
-            )
-          )
-            return;
-          const b = actions.lastChild;
-          b.disabled = true;
-          try {
-            await api("restart", { name: s.name }, {});
-            report(target + " restarted");
-            await refresh();
-          } finally {
-            b.disabled = false;
-          }
-        }),
-      );
     replaceWindowContent(
       pane,
-      ...(scheduled ? [schedulePanel(current, run)] : []),
-      ...(cs.length
-        ? [
-            dom(
-              "small",
-              "muted",
-              app.range + " · " + (app.sample.at ? clock(app.sample.at) : dash),
-            ),
-            charts,
-          ]
-        : []),
+      ...(scheduled ? [schedulePanel(current, run, selected)] : []),
+      toolbar,
+      cs.length
+        ? charts
+        : dom("div", "empty", "No resource samples in this range."),
       parts,
       facts,
-      actions,
     );
-    for (const [c, key] of cs) chart(c, h, key, app.selected, selectPoint);
+    renderTimeline();
+    const pinnedChart =
+      selected != null &&
+      (cs.find(
+        ([, key]) => key.replace(/Bytes$/, "") === (timeline.source || "cpu"),
+      ) ||
+        cs[0]);
+    for (const [c, key] of cs)
+      chart(c, h, key, timeline, selectSample, c === pinnedChart?.[0]);
   }
-  w.refresh = () => {
+  w.refresh = async () => {
     w.updateIcon();
-    return w.tab === "Overview" ? draw() : Promise.resolve();
+    if (w.tab === "Overview") await draw();
+    else renderActions();
   };
   await draw();
 }
@@ -2942,7 +3154,7 @@ async function eventsWindow(event) {
         dom(
           "div",
           "part",
-          new Date(e.time).toLocaleTimeString() +
+          timeFormat.format(new Date(e.time)) +
             " · " +
             e.serviceName +
             " · " +
@@ -4275,8 +4487,7 @@ new ResizeObserver(([entry]) => {
   );
 }).observe($(".host"));
 new ResizeObserver(() => {
-  chart($("#cpu-chart"), app.history, "cpu", app.selected, selectPoint);
-  chart($("#mem-chart"), app.history, "memory", app.selected, selectPoint);
+  renderHostCharts();
 }).observe($(".metrics"));
 setInterval(() => {
   if (!document.hidden && ready) {

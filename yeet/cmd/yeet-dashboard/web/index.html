@@ -20,7 +20,8 @@
       <span class="brand"
         ><img src="/dashboard/mark.svg" width="29" height="29" alt="" />yeet
         <small>OS</small></span
-      ><strong id="hostname">Host</strong>
+      >
+      <h1 id="hostname">Host</h1>
       <nav id="minimized" aria-label="Minimized windows"></nav>
     </header>
     <main>
@@ -31,7 +32,7 @@
       >
         <aside class="chat-sidebar">
           <div class="sidebar-heading">
-            <h2>
+            <h2 class="section-title">
               <svg
                 class="codex-icon"
                 viewBox="174 174 368 368"
@@ -137,7 +138,7 @@
       </section>
       <section class="host">
         <div class="section-head">
-          <h2>
+          <h2 class="section-title">
             <button
               type="button"
               id="hardware-open"
@@ -147,21 +148,7 @@
               <span>Host</span> <small id="hardware"></small>
             </button>
           </h2>
-          <div class="toolbar">
-            <div id="ranges" class="switch" aria-label="History range">
-              <button class="current" data-range="3m"><span>3m</span></button
-              ><button data-range="1h"><span>1h</span></button
-              ><button data-range="24h"><span>24h</span></button>
-            </div>
-            <button
-              id="peak"
-              title="Inspect the sample with the highest CPU usage"
-            >
-              <span>Peak CPU</span></button
-            ><button id="latest" hidden title="Return to latest readings">
-              <span>Back to live</span>
-            </button>
-          </div>
+          <div class="toolbar timeline-controls" id="host-timeline"></div>
         </div>
         <div class="metrics">
           <article>
@@ -228,12 +215,12 @@
       </section>
       <section id="services">
         <div class="section-head services-head">
-          <h1>
+          <h2 class="section-title">
             Services
             <span class="count-slot"
               ><small id="count" role="status">—</small></span
             >
-          </h1>
+          </h2>
           <label class="service-finder">
             <svg
               viewBox="0 0 20 20"
@@ -385,19 +372,20 @@
         </symbol>
         <symbol id="vm" viewBox="0 0 24 24">
           <rect
-            x="2"
-            y="3"
-            width="20"
-            height="14"
-            rx="2"
+            x="2.5"
+            y="4"
+            width="19"
+            height="12.5"
+            rx="1.5"
             fill="none"
             stroke="currentColor"
             stroke-width="2"
           />
           <path
-            d="M7 21h10m-5-4v4m-5-10 3 3 6-6"
+            d="M12 17v4m-5 0h10"
             stroke="currentColor"
             stroke-width="2"
+            stroke-linecap="round"
             fill="none"
           />
         </symbol>

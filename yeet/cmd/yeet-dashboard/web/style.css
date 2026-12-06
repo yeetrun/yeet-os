@@ -38,14 +38,15 @@ header {
   gap: 16px;
   padding: 0 20px;
 }
-header strong {
-  font: 600 14px var(--mono);
+#hostname {
+  color: var(--soft);
+  font: 600 13px/1.2 var(--mono);
 }
 .brand {
   display: flex;
   align-items: center;
   gap: 7px;
-  font-size: 19px;
+  font-size: 18px;
   font-weight: 750;
   letter-spacing: -1px;
   border-right: 1px solid var(--line);
@@ -86,22 +87,22 @@ main > section:last-child {
 .host .section-head {
   margin-bottom: 14px;
 }
-.host .toolbar,
-.host h2 {
+.timeline-controls,
+.host .section-title {
   align-items: stretch;
 }
-.host .toolbar {
+.timeline-controls {
   min-height: 29px;
 }
 #hardware-open,
-.host .toolbar button {
+.timeline-controls button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
 }
 /* Center the visible letterforms across the heading, monospace readout and controls. */
 #hardware-open > *,
-.host .toolbar button > span {
+.timeline-controls button > span {
   text-box: trim-both cap alphabetic;
 }
 #hardware-open {
@@ -123,7 +124,7 @@ main > section:last-child {
   color: var(--green);
   background: transparent;
 }
-.host h2 {
+.host .section-title {
   align-self: stretch;
   min-width: 0;
 }
@@ -146,31 +147,32 @@ h3,
 p {
   margin: 0;
 }
-h1 {
-  font-size: 24px;
-  letter-spacing: -0.9px;
-}
-h2 {
-  font-size: 19px;
-  letter-spacing: -0.65px;
+.section-title {
   display: flex;
-  gap: 9px;
   align-items: center;
+  gap: 8px;
+  font-size: 18px;
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.35px;
 }
-h1 small,
-h2 small,
 article small,
 .muted {
   color: var(--soft);
   font: 11px var(--mono);
   letter-spacing: 0;
 }
-h1 small {
+#hardware,
+.count-slot {
+  color: var(--soft);
+  font: 12px/1.2 var(--mono);
+  letter-spacing: 0;
+}
+#count {
   border: 1px solid var(--line);
   border-radius: 4px;
-  vertical-align: middle;
   padding: 2px 6px;
-  margin-left: 4px;
+  font: inherit;
 }
 button,
 input,
@@ -286,9 +288,6 @@ a {
   gap: 6px;
   min-height: 26px;
   margin: 0 4px 10px;
-}
-.chat-sidebar h2 {
-  font-size: 16px;
 }
 .chat-sidebar .tabs {
   gap: 4px;
@@ -536,10 +535,13 @@ a {
   box-shadow: 0 1px var(--green);
   color: var(--ink);
 }
-#peak,
-#latest,
+.timeline-controls > button,
+.service-actions > button,
 .buttons button {
   border-color: var(--line);
+}
+.timeline-latest {
+  gap: 5px;
 }
 .chat-entry {
   width: 100%;
@@ -840,6 +842,30 @@ td button.service {
   height: calc(100% - 39px);
   max-height: none;
 }
+.service-window-bar,
+.service-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+.service-window-bar {
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.win .service-window-bar .tabs {
+  flex-wrap: wrap;
+  margin: 0;
+}
+.service-actions {
+  justify-content: flex-end;
+  margin-left: auto;
+}
+.service-timeline {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
 .service-window .winbody:not(.service-output) > :last-child {
   overflow: auto;
   min-width: 0;
@@ -867,6 +893,29 @@ td button.service {
 }
 .service-charts article {
   padding: 8px;
+}
+:is(.metrics, .service-charts) article {
+  position: relative;
+}
+:is(.metrics, .service-charts) canvas[aria-label*="timeline"] {
+  height: 66px;
+}
+.traffic-reading {
+  white-space: nowrap;
+}
+.traffic-unit {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  margin-left: 0.3em;
+}
+.traffic-unit:is(:hover, :focus-visible) {
+  background: transparent;
+  color: var(--green);
+  text-decoration: underline;
 }
 .part,
 .kv {
@@ -963,16 +1012,8 @@ html {
 .count-slot {
   display: inline-block;
   min-width: calc(var(--count-chars, 7) * 1ch + 14px);
-  font: 11px var(--mono);
-  letter-spacing: 0;
-  vertical-align: middle;
-  margin-left: 4px;
 }
-.count-slot small {
-  margin-left: 0;
-  vertical-align: baseline;
-}
-.services-head h1 {
+.services-head .section-title {
   white-space: nowrap;
 }
 .services-head .toolbar {
@@ -1070,7 +1111,7 @@ button[hidden],
     grid-column: span 3;
     border-bottom: 1px solid var(--line);
   }
-  h2 small {
+  #hardware {
     display: none;
   }
   th,
@@ -1086,7 +1127,7 @@ button[hidden],
   .toolbar select {
     max-width: 95px;
   }
-  .host .toolbar button {
+  .timeline-controls button {
     padding: 4px;
   }
   .winbody {
@@ -1122,10 +1163,10 @@ button[hidden],
   .toolbar input {
     width: 90px;
   }
-  .host .toolbar {
+  .timeline-controls {
     font-size: 10px;
   }
-  .host .toolbar button {
+  .timeline-controls button {
     font-size: 10px;
   }
 }
@@ -1149,12 +1190,21 @@ button[hidden],
 .message a {
   color: var(--green);
 }
-.chart-axis {
-  display: flex;
-  justify-content: space-between;
-  color: var(--soft);
-  font: 10px var(--mono);
-  margin-top: 3px;
+.chart-time {
+  position: absolute;
+  bottom: 6px;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 4px 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--ink);
+  font: 11px var(--mono);
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 .control-popup {
@@ -1833,21 +1883,62 @@ header:has(#minimized button) {
 }
 .filter-panel fieldset {
   border: 0;
-  margin: 4px 0 8px;
+  min-inline-size: 0;
+  margin: 0;
   padding: 0;
 }
-.filter-panel legend {
-  font-size: 11px;
-  color: var(--soft);
-  margin: 2px 0 4px;
+.filter-panel fieldset + fieldset {
+  margin-top: 12px;
 }
-.filter-panel button[aria-pressed="true"] {
+.filter-panel legend {
+  color: var(--soft);
+  font: 600 11px/1.2 var(--mono);
+  margin-bottom: 6px;
+  padding: 0;
+}
+.facet-choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+.facet-option {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 5px 7px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.facet-option:is(:hover, :focus-within, :has(:checked)) {
   background: var(--raised);
+}
+.facet-option:has(:checked) {
   color: var(--green);
-  border-color: var(--line);
+  border-color: #3f6952;
+}
+.facet-option input {
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  padding: 0;
+  flex: none;
+  accent-color: var(--green);
+}
+.facet-option input:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
 }
 .filter-panel {
-  padding: 8px 10px;
+  width: min(310px, calc(100vw - 8px));
+  padding: 12px;
+  background: var(--panel);
+}
+.filter-clear {
+  margin-top: 10px;
+  color: var(--soft);
+  border-color: var(--line);
 }
 .filter-trigger {
   border-color: var(--line);

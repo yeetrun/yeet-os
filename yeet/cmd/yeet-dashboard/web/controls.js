@@ -76,6 +76,26 @@ function targetAt(x, y) {
 }
 const bound = (v, min, max) => Math.max(min, Math.min(v, max));
 
+function hitsSelectableText(target, x, y) {
+  const caret = document.caretPositionFromPoint?.(x, y);
+  const node =
+    caret?.offsetNode || document.caretRangeFromPoint?.(x, y)?.startContainer;
+  if (
+    node?.nodeType !== Node.TEXT_NODE ||
+    !node.textContent.trim() ||
+    !target.contains(node) ||
+    getComputedStyle(node.parentElement).userSelect === "none"
+  )
+    return false;
+  // Caret hit-testing can return the nearest text even over an empty area.
+  const text = document.createRange();
+  text.selectNodeContents(node);
+  return [...text.getClientRects()].some(
+    (rect) =>
+      x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom,
+  );
+}
+
 export function windowGeometry(el, head, saved, changed) {
   let tile = "",
     floating = null,
@@ -194,7 +214,20 @@ export function windowGeometry(el, head, saved, changed) {
   }
   function start(e, edge) {
     if (!e.isPrimary || e.button !== 0 || gesture) return;
-    if (!edge && e.target.closest("button,.control-popup")) return;
+    if (!edge) {
+      if (
+        e.target.closest(
+          "button,a,input,select,textarea,label,summary,canvas,[contenteditable],[tabindex]:not(.win),.control-popup,.ssh-pane",
+        )
+      )
+        return;
+      if (
+        !head.contains(e.target) &&
+        (e.pointerType === "touch" ||
+          hitsSelectableText(e.target, e.clientX, e.clientY))
+      )
+        return;
+    }
     const target = e.currentTarget,
       rect = el.getBoundingClientRect();
     const downX = e.clientX,
@@ -258,7 +291,8 @@ export function windowGeometry(el, head, saved, changed) {
     window.addEventListener("pointercancel", finish);
     target.addEventListener("lostpointercapture", finish);
   }
-  head.onpointerdown = (e) => start(e, "");
+  const startMove = (e) => start(e, "");
+  el.addEventListener("pointerdown", startMove);
   for (const edge of ["n", "s", "e", "w", "ne", "nw", "se", "sw"]) {
     const handle = document.createElement("span");
     handle.className = "resize-edge edge-" + edge;
@@ -298,6 +332,7 @@ export function windowGeometry(el, head, saved, changed) {
     destroy() {
       gesture?.();
       observer.disconnect();
+      el.removeEventListener("pointerdown", startMove);
       guide.remove();
     },
   };

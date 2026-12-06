@@ -17,6 +17,8 @@ If `AGENTS.local.md` exists, read it and merge its instructions with this file.
 - Start with `docs/agent/codebase-map.md` when choosing where to read or edit.
 - Subdirectories may contain their own `AGENTS.md`; read and follow the local
   file before editing there.
+- For a dashboard development build on a Yeet OS host, use
+  [the dashboard agent instructions](cmd/yeet-dashboard/AGENTS.md).
 - Use `.codex/skills` for task workflows such as releases, docs, RPC, Docker,
   and quality gates.
 - Keep this root file focused on repo-wide policy. Put subsystem-specific rules

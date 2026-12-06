@@ -398,9 +398,11 @@ Open the HTTPS root of your Catch node's full MagicDNS name. Yeet OS serves the
 dashboard on TCP 443. Allow your workstation to reach that port in the tailnet
 policy. Catch checks the same application grants used by the CLI.
 
-Select a point on the CPU or memory chart to sort services by usage at that instant. **Peak CPU** selects the busiest sample in the current range. While inspecting a sample, select **Back to live** to resume following the host. Each service opens
-in a movable window with its component breakdown, history, addresses, logs and
-restart action. On a live Compose service’s Overview, **Check for updates** beside the image names compares the running containers with their upstream images. The result lists available updates and any containers the registry check could not resolve. Pin a service from
+Select a point on the host CPU or memory chart to sort services by usage at that instant. **Peak CPU** selects the busiest CPU sample in the current range. Hover over a chart to see the sample time, or select the point to pin it. Select **Back to live** beside the range controls to clear the selection. Each service opens
+in a movable window with its component breakdown, history, addresses and logs.
+The service overview has its own **3m**, **1h**, **24h**, and **Peak CPU** controls. Its chart range and selected sample are independent of the host dashboard.
+Drag the title bar or a blank area to move the window. Service actions are on
+the right side of the tab bar. On a live Compose service’s Overview, **Check for updates** beside the image names compares the running containers with their upstream images. The result lists available updates and any containers the registry check could not resolve. Pin a service from
 its window when its tailnet peer has a working HTTPS endpoint. Hover or focus a service row to reveal **↗** beside its name and open that endpoint in a new tab. Touchscreens show the link directly. Hover or focus a network badge to see its IP addresses. Select a badge with one address to copy it, or choose an address from a badge with several. The addresses stay visible after copying. Hover another badge to switch.
 
 Scheduled jobs show their timer state, calendar, next run and last trigger in Overview. A recorded execution result appears when systemd has one. Select **Run now…** and confirm the job name to start one execution alongside its regular schedule. **Recent runs** shows the last five scheduled or manual executions retained in the host journal. Select a timestamp to expand that execution’s output (up to 120 journal entries). Output refreshes while the run is active. Starting a run, listing recent runs, and opening their output require `manage`. Calendar expressions use host time. Run timestamps use the browser’s time zone. Resource charts appear for metrics with samples in the selected range.
@@ -408,11 +410,14 @@ Scheduled jobs show their timer state, calendar, next run and last trigger in Ov
 The host checks the Dashboard Icons catalog daily and caches artwork locally when first displayed.
 A service name or an unambiguous container image name can identify the app. Services without a match use their runtime icon.
 
-Service rows label exceptional states. **Filters** combines service type, running state, web access and pins with the search field.
+Service rows label exceptional states. **Filters** groups choices by type,
+status, and whether the service has a web UI or is pinned.
 Hover or focus either traffic header to reveal its settings gear. The gear switches units for both columns. **Rate** shows ingress and egress per second. **Total** shows bytes accumulated
 by the current interfaces or unit accounting at the selected sample. Both
 columns and the service traffic charts follow this switch. Replacing an
 interface or restarting its accounting can reset the total.
+Click a network reading's unit to switch between bytes and bits. Each service
+window has its own unit setting.
 **Activity** beside the service filters shows up to 100 changes observed since
 the dashboard started, newest first. Status entries identify the affected component and its observed state transition. Container exits include an exit code when Docker supplies one.
 
