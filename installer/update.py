@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 from pathlib import Path
 
@@ -35,6 +36,49 @@ def run(*args):
 def version(profile):
     file = profile / "etc/yeet-os/version"
     return file.read_text().strip() if file.is_file() else "legacy"
+
+
+def expired_generations(profile, active_systems, cutoff):
+    selected = profile.readlink().name
+    generations = {}
+    for link in profile.parent.glob("system-*-link"):
+        match = re.fullmatch(r"system-(\d+)-link", link.name)
+        if match:
+            generations[int(match[1])] = link
+    current = next(n for n, link in generations.items() if link.name == selected)
+    release = version(profile)
+    older = sorted((n for n in generations if n < current), reverse=True)
+    keep = {current, *older[:1]}
+    for n in older:
+        if version(generations[n]) != release:
+            keep.add(n)
+            break
+    expired = []
+    for n, link in sorted(generations.items()):
+        if n in keep or link.lstat().st_mtime >= cutoff:
+            continue
+        system = link.resolve(strict=True)
+        if system in active_systems or any(
+            child.resolve(strict=True) in active_systems
+            for child in (system / "specialisation").glob("*")
+        ):
+            continue
+        expired.append(str(n))
+    return expired
+
+
+def collect_garbage():
+    active = {path.resolve(strict=True) for path in (BOOTED, RUNNING)}
+    expired = expired_generations(PROFILE, active, time.time() - 30 * 86400)
+    # Retry a boot menu refresh if deletion or the bootloader was interrupted.
+    refresh = Path("/var/lib/nixos/yeet-gc-refresh-boot")
+    if expired:
+        refresh.touch()
+        subprocess.run(["nix-env", "-p", PROFILE, "--delete-generations", *expired], check=True)
+    if refresh.exists():
+        subprocess.run([PROFILE / "bin/switch-to-configuration", "boot"], check=True)
+        refresh.unlink()
+    subprocess.run(["nix-store", "--gc"], check=True)
 
 
 def asset(part, system):
@@ -269,7 +313,7 @@ def main():
         epilog="Run 'yeet-os skill show' to read the bundled host administration guide.",
     )
     parser.add_argument(
-        "command", choices=["status", "check", "upgrade", "rebuild", "rollback"]
+        "command", choices=["status", "check", "upgrade", "rebuild", "rollback", "gc"]
     )
     parser.add_argument(
         "--manifest",
@@ -303,7 +347,9 @@ def main():
             )
         with open("/run/yeet-os-update.lock", "a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            if args.command == "rollback":
+            if args.command == "gc":
+                collect_garbage()
+            elif args.command == "rollback":
                 select_generation("boot", "--rollback")
                 print(
                     f"Selected {version(PROFILE)} for the next boot. Reboot when ready."

@@ -75,6 +75,10 @@ From a Linux checkout, run `nix build ./yeet#catch`. The output includes `result
 
 ## Update an installed host
 
+Yeet OS cleans the Nix store weekly. It retains system generations from the last 30 days, the booted, running and next-boot systems, the generation before the selected one, and the most recent preceding generation from a different Yeet OS release. Home Manager profiles keep their own generation history.
+
+Run `systemctl list-timers yeet-os-gc.timer` to see the next cleanup, or `sudo yeet-os gc` to run it now. Automatic and manual cleanup share the updater lock. To manage the schedule yourself, set `systemd.timers.yeet-os-gc.enable = false;` in your local Nix configuration.
+
 Yeet OS installs the `yeet-os` host administration skill and the `yeet` workload
 skill in `~/.agents/skills` for `root` and `yeet`. The two entries point to
 regular `SKILL.md` files managed by the OS. They load the guides from the

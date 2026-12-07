@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import runpy
 import sys
 import tempfile
@@ -14,6 +15,31 @@ from system_build import FACTS, build_system
 
 
 class UpdateTests(unittest.TestCase):
+    def test_gc_preserves_live_staged_and_rollback_generations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            systems = {}
+            for n, release in enumerate(["a", "a", "b", "b", "b", "c", "c", "c", "c"], 1):
+                system = root / f"closure-{n}"
+                version_dir = system / "etc/yeet-os"
+                version_dir.mkdir(parents=True)
+                (version_dir / "version").write_text(release)
+                link = root / f"system-{n}-link"
+                link.symlink_to(system)
+                age = 200 if n == 9 else 1
+                os.utime(link, (age, age), follow_symlinks=False)
+                systems[n] = system
+            profile = root / "system"
+            profile.symlink_to("system-8-link")
+            special = systems[2] / "specialisation/rescue"
+            special.parent.mkdir()
+            special.symlink_to(root / "rescue")
+            (root / "rescue").mkdir()
+            active = {special.resolve(), systems[3].resolve()}
+            # Keep the selected 8, preceding 7, latest distinct release 5,
+            # two live systems and recent generation 9 (after a rollback).
+            self.assertEqual(update.expired_generations(profile, active, 100), ["1", "4", "6"])
+
     def test_skill_show_prints_the_bundled_guide_outside_a_yeet_os_checkout(self):
         script = Path(update.__file__).resolve()
         command = [sys.executable, "-B", script, "skill"]

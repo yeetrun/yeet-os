@@ -37,6 +37,25 @@ let
 in {
   imports = [ ./switch-user-logout.nix ];
 
+  systemd.timers.yeet-os-gc = {
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnCalendar = "weekly";
+      Persistent = true;
+      RandomizedDelaySec = "6h";
+    };
+  };
+  systemd.services.yeet-os-gc = {
+    description = "Clean up old Yeet OS generations and unused Nix store paths";
+    path = [ config.nix.package ];
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStart = "${pkgs.callPackage ./update-tool.nix {}}/bin/yeet-os gc";
+      Nice = 19;
+      IOSchedulingClass = "idle";
+    };
+  };
+
   users.users.yeet = {
     isNormalUser = true;
     description = "Yeet administrator";
