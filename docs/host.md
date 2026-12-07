@@ -130,6 +130,32 @@ Edit `/etc/nixos/local/default.nix` as root. This is a regular NixOS module and 
 
 Use the device and filesystem type from your machine. Run `sudo yeet-os rebuild` to apply your edits using the selected release. Use `--boot-only` to defer them. The next `yeet-os upgrade` includes the same local module. Ordinary NixOS option priorities apply. Some disk or network options that already have a value from the installer may need `lib.mkForce` to replace it. Keep secrets outside the module directory because Nix copies its contents into the readable Nix store.
 
+### Add flake inputs to one machine
+
+To use a flake input in the system configuration, create `/etc/nixos/local/flake.nix` and export `nixosModules.default`. For example, import Rex's NixOS module here and configure `services.rex` in `default.nix`:
+
+```nix
+{
+  inputs.rex.url = "https://pkgs.superlogical.com/rex/nix/stable.tar.gz";
+  outputs = { rex, ... }: {
+    nixosModules.default = {
+      imports = [ rex.nixosModules.default ];
+    };
+  };
+}
+```
+
+Create the site lock and activate the configuration:
+
+```sh
+sudo nix flake lock path:/etc/nixos/local
+sudo yeet-os rebuild
+```
+
+To update only Rex, run `sudo nix flake update rex --flake path:/etc/nixos/local`, then `sudo yeet-os rebuild`. A stale or missing lock for declared inputs stops the build so you can review the changes before applying them.
+
+Yeet OS loads the flake module alongside `local/default.nix` and uses its own release pin for the base system. Both `yeet-os rebuild` and `yeet-os upgrade` read the site lock without changing it. Keep relative path inputs inside `/etc/nixos/local`, which Yeet OS copies to the build directory. Back up the site flake and lock with the rest of that directory.
+
 ### Customize your login
 
 Sign in as `yeet` and edit `~/.config/home-manager/home.nix`. Run Home Manager as that user. Add packages to `home.packages`, or set a variable such as `home.sessionVariables.EDITOR = "nano";`. Run `home-manager switch` and sign in again. The Home Manager CLI and its nixpkgs come from the active OS release. Your file and personal profile stay in place across OS upgrades. Back up both your home directory and `/etc/nixos/local` if you plan to replace the OS disk.

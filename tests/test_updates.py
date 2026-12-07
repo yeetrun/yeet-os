@@ -2,11 +2,12 @@ import hashlib
 import json
 import os
 import runpy
+import shutil
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-from subprocess import CompletedProcess, run
+from subprocess import CalledProcessError, CompletedProcess, run
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "installer"))
@@ -212,3 +213,60 @@ class UpdateTests(unittest.TestCase):
             self.assertEqual(
                 build_system(inspect, "/os", "/pkgs", site, local=local), "system"
             )
+
+    @unittest.skipUnless(shutil.which("nix"), "requires the Nix CLI")
+    def test_site_flake_uses_its_lock_and_loads_alongside_the_local_module(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            local, source, nixpkgs = (root / name for name in ("local", "os", "pkgs"))
+            dep = local / "dep"
+            dep.mkdir(parents=True)
+            source.mkdir()
+            nixpkgs.mkdir()
+            (dep / "flake.nix").write_text('{ outputs = { self }: { value = "locked"; }; }')
+            (nixpkgs / "flake.nix").write_text("{ outputs = { self }: {}; }")
+            (source / "flake.nix").write_text("""{
+              inputs.nixpkgs.url = "path:./pkgs";
+              outputs = { self, nixpkgs }: {
+                nixosConfigurations.x86_64-linux.extendModules = { modules }: {
+                  config.system.build.toplevel = map (
+                    module: (if builtins.isPath module then import module else module).value
+                  ) modules;
+                };
+              };
+            }""")
+            (local / "default.nix").write_text('{ value = "local"; }')
+            site_flake = local / "flake.nix"
+            site_flake.write_text("""{
+              inputs.dep.url = "path:./dep";
+              outputs = { self, dep }: { nixosModules.default.value = dep.value; };
+            }""")
+
+            def offline(*argv):
+                command = list(argv)
+                command.insert(1, "--offline")
+                # Evaluate module values instead of building a full NixOS system.
+                if "build" in command:
+                    command[command.index("build")] = "eval"
+                    command.remove("--no-link")
+                    command.remove("--print-out-paths")
+                    command.append("--json")
+                return run(command, text=True, capture_output=True, check=True).stdout
+
+            nix = ("nix", "--extra-experimental-features", "nix-command flakes")
+            offline(*nix, "flake", "lock", f"path:{local}")
+            lock = local / "flake.lock"
+            original_lock = lock.read_bytes()
+            self.assertEqual(
+                json.loads(build_system(offline, source, nixpkgs, None, local=local)),
+                ["local", "locked"],
+            )
+            self.assertEqual(lock.read_bytes(), original_lock)
+
+            (local / "other").mkdir()
+            shutil.copyfile(dep / "flake.nix", local / "other/flake.nix")
+            site_flake.write_text(site_flake.read_text().replace("path:./dep", "path:./other"))
+            with self.assertRaises(CalledProcessError) as failed:
+                build_system(offline, source, nixpkgs, None, local=local)
+            self.assertIn("--no-update-lock-file", failed.exception.stderr)
+            self.assertEqual(lock.read_bytes(), original_lock)

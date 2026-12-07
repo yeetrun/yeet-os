@@ -6,9 +6,10 @@ import tempfile
 from pathlib import Path
 
 FACTS = ("host.json", "machine.json", "layout.json", "firmware.json")
+NIX = ("nix", "--extra-experimental-features", "nix-command flakes")
 SITE_FLAKE = """{
   inputs.os.url = "path:./os";
-  outputs = { os, ... }: let
+%s  outputs = { os, ... }@inputs: let
     read = file: builtins.fromJSON (builtins.readFile file);
     base = if builtins.pathExists ./firmware.json then os.lib.installedSite {
       host = read ./host.json;
@@ -18,7 +19,12 @@ SITE_FLAKE = """{
     } else os.nixosConfigurations.${read ./platform.json};
   in {
     nixosConfigurations.yeet-os = base.extendModules {
-      modules = if builtins.pathExists ./local/default.nix then [ ./local ] else [];
+      modules =
+        (if builtins.pathExists ./local/default.nix then [ ./local ] else [])
+        ++ (if inputs ? site then [
+          (inputs.site.nixosModules.default or
+            (throw "/etc/nixos/local/flake.nix must export nixosModules.default"))
+        ] else []);
     };
   };
 }
@@ -34,12 +40,19 @@ def build_system(
         if site is not None:
             for name in FACTS:
                 shutil.copyfile(site / name, stage / name)
+        site_input = ""
         if local is not None and local.exists():
-            if not (local / "default.nix").is_file():
-                raise ValueError(f"Expected a NixOS module in {local / 'default.nix'}")
-            shutil.copytree(local, stage / "local", symlinks=True)
+            if not any((local / name).is_file() for name in ("default.nix", "flake.nix")):
+                raise ValueError(f"Expected default.nix or flake.nix in {local}")
+            staged_local = stage / "local"
+            shutil.copytree(local, staged_local, symlinks=True)
+            if (staged_local / "flake.nix").is_file():
+                # The outer flake needs a transient lock for the OS release.
+                # Check the user's lock separately so it can't be updated implicitly.
+                run(*NIX, "flake", "metadata", "--no-update-lock-file", f"path:{staged_local}")
+                site_input = '  inputs.site.url = "path:./local";\n'
         (stage / "platform.json").write_text(json.dumps(system))
-        (stage / "flake.nix").write_text(SITE_FLAKE)
+        (stage / "flake.nix").write_text(SITE_FLAKE % site_input)
         target = f"path:{stage}#nixosConfigurations.yeet-os"
         overrides = [
             "--override-input",
@@ -50,9 +63,7 @@ def build_system(
             f"path:{nixpkgs}",
         ]
         return run(
-            "nix",
-            "--extra-experimental-features",
-            "nix-command flakes",
+            *NIX,
             "build",
             target + ".config.system.build.toplevel",
             *overrides,

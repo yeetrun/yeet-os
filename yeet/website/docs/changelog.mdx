@@ -5,6 +5,10 @@ description: Release notes for users deciding whether to install or upgrade.
 
 ## December 6, 2026
 
+### v0.12.21
+
+- Add system-wide flake inputs in `/etc/nixos/local/flake.nix` alongside `default.nix`. Rebuilds and upgrades use the site's `flake.lock`, so you can update a local dependency independently of Yeet OS.
+
 ### v0.12.20
 
 - Yeet OS frees unused Nix store space each week. It keeps 30 days of system generations, the active and next-boot systems, and a rollback to the previous release. Run `sudo yeet-os gc` to collect unused space now.

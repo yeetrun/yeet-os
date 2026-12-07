@@ -55,6 +55,11 @@ container runtime or workload sandbox.
   `firmware.json` under `/etc/nixos` as relevant and cross-check against the
   live system. Keep routine overrides in the local module. The running
   generation's Yeet OS modules are under `/run/current-system/yeet-os-source`.
+- For a host-wide flake dependency, add `/etc/nixos/local/flake.nix` beside
+  `default.nix` and export `nixosModules.default`. Run
+  `sudo nix flake lock path:/etc/nixos/local` and keep the resulting lock with
+  the local configuration. To update one input, run
+  `sudo nix flake update NAME --flake path:/etc/nixos/local` before rebuilding.
 - Apply changes with `sudo yeet-os rebuild` using the selected release's
   pinned nixpkgs. Use `sudo yeet-os rebuild --boot-only` to stage a generation
   for a maintenance window. Verify the intended settings and affected units
