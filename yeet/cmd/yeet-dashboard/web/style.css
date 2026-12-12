@@ -105,6 +105,91 @@ main > section:last-child {
 .timeline-controls button > span {
   text-box: trim-both cap alphabetic;
 }
+#chart-host,
+#service-host {
+  align-self: center;
+  min-width: 0;
+}
+.host-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(38vw, 16em);
+  border-color: var(--line);
+}
+.host-trigger span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.host-trigger::after {
+  content: "";
+  flex: none;
+  width: 5px;
+  height: 5px;
+  margin: 0 2px 3px 0;
+  border: solid var(--soft);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+#chart-host .host-trigger {
+  padding: 3px 4px 3px 0;
+  font: inherit;
+  letter-spacing: inherit;
+  border: 0;
+  background: transparent;
+}
+#chart-host .host-trigger span {
+  text-box: trim-both cap alphabetic;
+}
+.host-trigger:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  color: var(--green);
+}
+.host-trigger:is(:hover, :focus-visible, [aria-expanded="true"])::after {
+  border-color: currentColor;
+}
+.host-choices {
+  min-width: 176px;
+  font: 12px var(--mono);
+}
+.host-choices button {
+  width: 100%;
+  display: grid;
+  align-items: center;
+  grid-template-columns: 12px 1fr auto;
+  gap: 8px;
+  text-align: left;
+  padding: 7px;
+  overflow-wrap: anywhere;
+}
+.host-choices button::before {
+  content: "";
+}
+.host-choices button[aria-pressed="true"]::before {
+  content: "✓";
+  color: var(--green);
+}
+.host-choices button small {
+  font: 11px var(--mono);
+  color: var(--soft);
+}
+#hardware-open svg {
+  display: none;
+}
+#host-notice {
+  color: #e3aa80;
+  font-size: 12px;
+  margin: 0 0 10px;
+}
+.service-host {
+  color: var(--soft);
+  font: 400 11px var(--mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 13ch;
+  flex: none;
+}
 #hardware-open {
   gap: 8px;
   min-width: 0;
@@ -1111,8 +1196,20 @@ button[hidden],
     grid-column: span 3;
     border-bottom: 1px solid var(--line);
   }
-  #hardware {
+  #hardware,
+  #chart-host:not([hidden]) + #hardware-open::after {
     display: none;
+  }
+  #chart-host:not([hidden]) + #hardware-open svg {
+    display: block;
+  }
+  #chart-host:not([hidden]) + #hardware-open {
+    color: var(--soft);
+    padding: 4px;
+  }
+  #chart-host:not([hidden]) + #hardware-open:is(:hover, :focus-visible) {
+    color: var(--green);
+    background: var(--raised);
   }
   th,
   td {
@@ -2454,13 +2551,15 @@ td button.service {
   .table-wrap th:first-child button {
     text-align: left;
   }
-  .service:has(.service-state:not([hidden])) {
+  .service:has(.service-state:not([hidden]), .service-host:not([hidden])) {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
     text-align: left;
     row-gap: 1px;
   }
+  .service-host,
   .service-state {
+    max-width: 100%;
     grid-column: 2;
     font-size: 10px;
   }

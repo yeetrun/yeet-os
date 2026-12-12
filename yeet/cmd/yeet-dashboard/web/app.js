@@ -44,8 +44,14 @@ const kinds = {
   typescript: "TypeScript",
   vm: "Virtual machine",
 };
-async function api(route, query = {}, body) {
-  const url = new URL("/dashboard/" + route, location.origin);
+async function api(route, query = {}, body, origin = "") {
+  if (
+    origin &&
+    (body !== undefined ||
+      !["inventory", "sample", "history", "events"].includes(route))
+  )
+    throw new Error("Remote dashboards are read-only.");
+  const url = new URL("/dashboard/" + route, origin || location.origin);
   for (const [key, value] of Object.entries(query))
     for (const item of Array.isArray(value) ? value : [value])
       if (item != null) url.searchParams.append(key, item);
@@ -60,6 +66,12 @@ async function api(route, query = {}, body) {
           },
           body: JSON.stringify(body),
         };
+  if (origin)
+    Object.assign(options, {
+      credentials: "omit",
+      redirect: "error",
+      signal: AbortSignal.timeout(5000),
+    });
   const response = await fetch(url, options);
   if (!response.ok) {
     const error = new Error(
@@ -70,6 +82,7 @@ async function api(route, query = {}, body) {
   }
   const result = await response.json();
   if (route === "inventory") {
+    result.readOnly = response.headers.get("X-Yeet-Read-Only") === "1";
     result.canSSH = response.headers.get("X-Yeet-Can-SSH") === "1";
     result.viewer = response.headers.get("X-Yeet-Viewer");
     result.canManage = response.headers.get("X-Yeet-Can-Manage") === "1";
@@ -111,13 +124,15 @@ function tech(type) {
 }
 const historyRanges = ["3m", "1h", "24h"];
 const app = {
+  host: "",
+  hostFilter: "*",
+  nodes: new Map(),
   services: [],
   range: historyRanges[0],
   traffic: "rate",
   trafficUnits: "bytes",
   history: null,
   sample: { values: {} },
-  sampleSelection: null,
   selected: null,
   sort: "cpu",
   asc: false,
@@ -146,8 +161,27 @@ function restoreTimeline(timeline, saved) {
   }
 }
 function saveView() {
-  if (!viewKey || !ready) return;
+  if (!viewKey) return;
+  const selection = {
+    host: app.host,
+    hostFilter: app.hostFilter,
+    ...timelineView(app),
+  };
+  // The host controls are usable while chat and saved windows are still loading.
+  // Preserve their saved state if the user switches hosts and reloads early.
+  if (!ready) {
+    if (app.nodes.size) {
+      try {
+        sessionStorage.setItem(
+          viewKey,
+          JSON.stringify({ ...savedView, ...selection }),
+        );
+      } catch {}
+    }
+    return;
+  }
   const data = {
+    ...selection,
     windows: orderedWindows().map((w) => ({
       key: w.key,
       ...w.geometry.snapshot(),
@@ -166,7 +200,6 @@ function saveView() {
       timeline: w.timeline && timelineView(w.timeline),
     })),
     chatDock: dockSnapshot(),
-    ...timelineView(app),
     pair: $("#services").dataset.pair,
     sort: app.sort,
     asc: app.asc,
@@ -189,6 +222,8 @@ function restoreView(viewer) {
     savedView = JSON.parse(sessionStorage.getItem(viewKey)) || {};
   } catch {}
   restoreTimeline(app, savedView);
+  app.host = savedView.host || "";
+  app.hostFilter = savedView.hostFilter ?? "*";
   if (
     ["cpu", "memory", "storage", "name", "uptime", "in", "out"].includes(
       savedView.sort,
@@ -423,8 +458,13 @@ function openWindow(key, title, icon, event) {
 }
 window.addEventListener("resize", () => windows.forEach((w) => w.clamp()));
 
+// Keep existing single-host window and pin keys intact.
+const serviceKey = (s) =>
+  s.host ? s.name + "@" + new URL(s.host).hostname : s.name;
+const serviceTitle = (s) => (app.multi ? s.name + " · " + s.hostLabel : s.name);
+const serviceSample = (s) => app.nodes.get(s.host)?.sample || { values: {} };
 function appLink(s) {
-  const a = dom("a", "pill", s.name + " ↗");
+  const a = dom("a", "pill", serviceTitle(s) + " ↗");
   a.href = s.url;
   a.target = "_blank";
   a.rel = "noopener noreferrer";
@@ -576,7 +616,7 @@ const facetOptions = [
       ["web", "Web UI"],
       ["pinned", "Pinned"],
     ],
-    test: (s, id) => (id === "web" ? !!s.url : pins().includes(s.name)),
+    test: (s, id) => (id === "web" ? !!s.url : pins().includes(serviceKey(s))),
   },
 ];
 const filters = popup("Filter services", "Filters", "filter-trigger");
@@ -648,7 +688,7 @@ async function refreshIconCatalog() {
 function iconKey(s) {
   if (s.name === "catch" && s.type === "systemd") return "@yeet";
   if (appIcons.has(s.name)) return appIcons.get(s.name);
-  const images = Object.values(app.sample.values[s.name]?.details || {})
+  const images = Object.values(serviceSample(s).values[s.name]?.details || {})
     .map((p) => p.image)
     .filter(Boolean);
   if (!images.length) images.push(...(s.info.images || []).map((i) => i.repo));
@@ -677,7 +717,7 @@ function serviceIcon(s) {
   };
   return img;
 }
-function usageAt(s, sample = app.sample) {
+function usageAt(s, sample = serviceSample(s)) {
   const r = sample.values[s.name] || {},
     parts = Object.values(r.details || {});
   const complete = (key) => parts.length && parts.every((p) => p[key] != null);
@@ -762,12 +802,13 @@ function trafficKey(key) {
 function serviceRow(s) {
   const row = dom("tr"),
     inspect = (event) => serviceWindow(row.service, event);
-  row.dataset.service = s.name;
+  row.dataset.service = serviceKey(s);
   const name = button("", inspect, "Inspect " + s.name);
   name.className = "service";
   name.append(
     serviceIcon(s),
     dom("span", "service-name", s.name),
+    dom("span", "service-host"),
     dom("span", "service-state"),
   );
   for (let i = 0; i < 8; i++) row.append(dom("td"));
@@ -802,6 +843,10 @@ function updateServiceRow(row, s) {
   row.icon = icon;
   row.service = s;
   const status = s.historical ? "historical" : state(s);
+  const tag = name.querySelector(".service-host");
+  tag.title = app.nodes.get(s.host)?.dns || s.hostLabel;
+  tag.hidden = !app.multi || app.selected != null || app.hostFilter !== "*";
+  if (tag.textContent !== s.hostLabel) tag.textContent = s.hostLabel;
   const indicator = name.lastChild;
   if (indicator.dataset.state !== status) {
     const label = status[0].toUpperCase() + status.slice(1);
@@ -809,8 +854,8 @@ function updateServiceRow(row, s) {
     indicator.hidden = status === "running" || status === "scheduled";
     indicator.textContent = indicator.hidden ? "" : label;
     indicator.setAttribute("aria-hidden", "true");
-    name.title = "Inspect " + s.name + " · " + label;
-    name.setAttribute("aria-label", s.name + " · " + label);
+    name.title = "Inspect " + serviceTitle(s) + " · " + label;
+    name.setAttribute("aria-label", serviceTitle(s) + " · " + label);
   }
   const net = JSON.stringify(s.info.network);
   if (!row.cells[1].firstChild || net !== row.networkSignature) {
@@ -961,12 +1006,22 @@ function renderRows() {
     b.classList.toggle("current", chosen);
     b.setAttribute("aria-pressed", String(chosen));
   }
-  const names = new Set(app.services.map((s) => s.name));
-  const services = [...app.services];
+  const scope = serviceScope();
+  const services = app.services.filter(
+    (s) => scope === "*" || s.host === scope,
+  );
+  const names = new Set(services.map((s) => s.name));
   if (app.selected)
     for (const name of Object.keys(app.sample.values))
       if (name && !names.has(name))
-        services.push({ name, type: "", info: {}, historical: true });
+        services.push({
+          host: app.host,
+          hostLabel: app.nodes.get(app.host).label,
+          name,
+          type: "",
+          info: {},
+          historical: true,
+        });
   const metric = (s) =>
     app.sort === "name"
       ? s.name
@@ -979,14 +1034,14 @@ function renderRows() {
       if (!matchesFacets(s)) return false;
       const runs = serviceMatch(s.name, q);
       if (!runs) return false;
-      matches.set(s.name, runs);
+      matches.set(serviceKey(s), runs);
       return true;
     })
     .sort((a, b) => {
       if (q) {
         const delta =
-          matchRank(a.name, q, matches.get(a.name)) -
-          matchRank(b.name, q, matches.get(b.name));
+          matchRank(a.name, q, matches.get(serviceKey(a))) -
+          matchRank(b.name, q, matches.get(serviceKey(b)));
         if (delta) return delta;
       }
       const x = metric(a),
@@ -1012,7 +1067,8 @@ function renderRows() {
     app.selected,
   ]);
   const keepTarget = signature === searchSignature && matches.has(searchTarget);
-  const target = q && (keepTarget ? searchTarget : sorted[0]?.name);
+  const target =
+    q && (keepTarget ? searchTarget : sorted.length && serviceKey(sorted[0]));
   searchSignature = signature;
   const tbody = $("#rows");
   const existing = new Map(
@@ -1021,16 +1077,16 @@ function renderRows() {
   let next = tbody.firstElementChild,
     targetRow;
   for (const s of sorted) {
-    const row = existing.get(s.name) || serviceRow(s);
-    if (s.name === target) targetRow = row;
+    const row = existing.get(serviceKey(s)) || serviceRow(s);
+    if (serviceKey(s) === target) targetRow = row;
     updateServiceRow(row, s);
-    highlightMatch(row, s.name, q, matches.get(s.name));
+    highlightMatch(row, s.name, q, matches.get(serviceKey(s)));
     if (row !== next) {
       if (row.parentNode && tbody.moveBefore) tbody.moveBefore(row, next);
       else tbody.insertBefore(row, next);
     }
     next = row.nextElementSibling;
-    existing.delete(s.name);
+    existing.delete(serviceKey(s));
   }
   for (const row of existing.values()) row.remove();
   markTarget(targetRow);
@@ -1082,7 +1138,7 @@ function pins() {
 }
 function renderPins() {
   const list = pins()
-    .map((name) => app.services.find((s) => s.name === name && s.url))
+    .map((name) => app.services.find((s) => serviceKey(s) === name && s.url))
     .filter(Boolean);
   $("#pins").replaceChildren(
     ...(list.length
@@ -1192,9 +1248,16 @@ function screenContext() {
   const shown = [...$("#rows").querySelectorAll("tr")]
     .map((r) => r.dataset.service)
     .filter(Boolean);
-  const inventory = new Map(app.services.map((s) => [s.name, s]));
+  const inventory = new Map(app.services.map((s) => [serviceKey(s), s]));
   return {
     host: $("#hostname").textContent,
+    metricsHost: app.nodes.get(app.host)?.label,
+    hosts: app.multi
+      ? Array.from(app.nodes, ([origin, node]) => ({
+          label: node.label,
+          target: origin ? node.name : "localhost",
+        }))
+      : undefined,
     time: new Date().toISOString(),
     range: app.range,
     sample: app.sample.at,
@@ -1215,9 +1278,10 @@ function screenContext() {
     ascending: app.asc,
     services: shown.map((name) => {
       const svc = inventory.get(name),
-        r = app.sample.values[name];
+        r = svc ? serviceSample(svc).values[svc.name] : app.sample.values[name];
       return {
-        name,
+        name: svc?.name || name,
+        host: svc?.hostLabel || app.nodes.get(app.host)?.label,
         state: svc ? state(svc) : "historical",
         type: svc?.type,
         dataType: svc?.info.dataType,
@@ -1561,9 +1625,11 @@ function chartKeys(canvas, points, selected, choose) {
 }
 const volumeKey = (v) => v.kind + ":" + v.name;
 const storagePins = () => metricPins("volumes", ["mount:/"]);
-function metricPins(key, defaults) {
+const metricKey = (key, host = app.host) =>
+  viewKey + ":" + (host ? host + ":" : "") + key;
+function metricPins(key, defaults, host) {
   try {
-    const v = JSON.parse(localStorage.getItem(viewKey + ":" + key));
+    const v = JSON.parse(localStorage.getItem(metricKey(key, host)));
     if (Array.isArray(v))
       return [...new Set(v.filter((k) => typeof k === "string"))].slice(0, 3);
   } catch {}
@@ -1583,7 +1649,7 @@ function metricPin(key, id, pins, name, kind, redraw, limit = 3) {
         report("Unpin a " + kind + " to choose another.");
         return;
       }
-      localStorage.setItem(viewKey + ":" + key, JSON.stringify(next));
+      localStorage.setItem(metricKey(key), JSON.stringify(next));
       redraw();
     },
     title,
@@ -1793,12 +1859,12 @@ function sensorName(s) {
     return s.device.split(" · ")[0] + " " + s.label;
   return s.label;
 }
-function tempPins(sensors) {
+function tempPins(sensors, host) {
   const preferred =
     sensors.find(
       (s) => s.label.startsWith("Package id") || s.label === "Tctl",
     ) || sensors[0];
-  return metricPins("temperatures", preferred ? [preferred.id] : []);
+  return metricPins("temperatures", preferred ? [preferred.id] : [], host);
 }
 // A row keeps its reading and its own trace together. Related traces share a scale.
 function trendSeries(key, valueAt) {
@@ -2086,12 +2152,12 @@ function metricWindow(key, event) {
       if (!names.length)
         content.append(dom("div", "empty", "No interfaces recorded."));
       if (
-        localStorage.getItem(viewKey + ":interfaces") != null &&
+        localStorage.getItem(metricKey("interfaces")) != null &&
         d.interface
       ) {
         content.append(
           button("Use default route", () => {
-            localStorage.removeItem(viewKey + ":interfaces");
+            localStorage.removeItem(metricKey("interfaces"));
             renderNetwork(d);
             draw();
             refresh().catch(report);
@@ -2244,9 +2310,9 @@ for (const [id, key] of [
 ]) {
   $("#" + id + "-open").onclick = (event) => metricWindow(key, event);
 }
-function networkPins(d) {
+function networkPins(d, host) {
   const primary = d.interface || Object.keys(d.interfaces || {})[0];
-  return metricPins("interfaces", primary ? [primary] : []).slice(0, 2);
+  return metricPins("interfaces", primary ? [primary] : [], host).slice(0, 2);
 }
 function linkRates(sample, name) {
   return (
@@ -2349,7 +2415,7 @@ function renderHost() {
   const notice = $("#sample-notice");
   const missingCPU =
     app.sample.at &&
-    app.services.length &&
+    app.nodes.get(app.host)?.inv.services?.length &&
     !Object.entries(app.sample.values).some(
       ([name, r]) => name && r.cpu != null,
     );
@@ -2364,30 +2430,229 @@ function renderHost() {
   renderRows();
 }
 let dashboardSerial = 0;
-async function refresh(inventory) {
-  const seq = ++dashboardSerial;
-  const at = app.selected;
-  const sample = api("sample", { at });
-  const range = app.range,
-    end = app.anchor;
-  const loadHistory = async (sample) => {
-    const sensorIDs = tempPins(sample.values[""]?.details?.sensors || []);
-    const interfaces = networkPins(sample.values[""]?.details || {});
-    const history = await api("history", {
-      range,
-      end,
-      sensor: sensorIDs,
-      interface: interfaces,
-    });
-    return { ...history, sensorIDs };
+function hostPicker(selector, label, select) {
+  const container = $(selector);
+  const { root, trigger, panel } = popup(label, "", "host-trigger");
+  const text = dom("span");
+  trigger.append(text);
+  panel.classList.add("host-choices");
+  container.append(root);
+  panel.addEventListener("keydown", (event) => {
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const options = [...panel.children];
+    const i = options.indexOf(document.activeElement);
+    const next = {
+      Home: 0,
+      End: options.length - 1,
+      ArrowDown: i + 1,
+      ArrowUp: i - 1,
+    }[event.key];
+    options[(next + options.length) % options.length].focus();
+  });
+  let previous;
+  return {
+    trigger,
+    update(choices, value) {
+      container.hidden = !app.multi;
+      if (!app.multi) return;
+      const signature = JSON.stringify([choices, value]);
+      if (signature === previous) return;
+      previous = signature;
+      panel.replaceChildren(
+        ...choices.map(([id, name, count]) => {
+          const active = id === value;
+          if (active) {
+            text.textContent = name;
+            trigger.setAttribute("aria-label", label + ", " + name);
+          }
+          const item = button("", () => {
+            panel.hidePopover();
+            trigger.focus({ preventScroll: true });
+            if (!active) select(id);
+          });
+          if (id !== "*") item.title = app.nodes.get(id).dns;
+          item.append(dom("span", "", name), dom("small", "", String(count)));
+          item.setAttribute("aria-pressed", String(active));
+          item.setAttribute(
+            "aria-label",
+            name + ", " + count + (count === 1 ? " service" : " services"),
+          );
+          return item;
+        }),
+      );
+    },
   };
-  const [inv, h, s] = await Promise.all([
-    inventory || api("inventory"),
-    sample.then(loadHistory),
-    sample,
+}
+const chartHost = hostPicker(
+  "#chart-host",
+  "Host for graphs and stats",
+  (host) => chooseHost(host, app.hostFilter === "*" ? "*" : host),
+);
+const serviceHost = hostPicker(
+  "#service-host",
+  "Filter services by host",
+  (filter) => chooseHost(filter === "*" ? app.host : filter, filter),
+);
+function serviceScope() {
+  return app.selected == null ? app.hostFilter : app.host;
+}
+function hostControls() {
+  const choices = Array.from(app.nodes, ([origin, node]) => [
+    origin,
+    node.label,
+    node.inv.services?.length || 0,
   ]);
+  chartHost.update(choices, app.host);
+  $("#hardware-open span").hidden = app.multi;
+  serviceHost.update(
+    [["*", "All hosts", app.services.length], ...choices],
+    serviceScope(),
+  );
+}
+async function chooseHost(host, filter) {
+  if (host === app.host && app.selected == null) {
+    app.hostFilter = filter;
+    hostControls();
+    renderRows();
+    windows.get("events")?.refresh().catch(report);
+    saveView();
+    return;
+  }
+  chartHost.trigger.disabled = serviceHost.trigger.disabled = true;
+  try {
+    await refresh(null, host, filter);
+  } finally {
+    chartHost.trigger.disabled = serviceHost.trigger.disabled = false;
+  }
+}
+
+// Derive labels before fetching so a disconnected host can't rename another.
+// Keep the configured name and full origin for targeting and saved state.
+function dashboardSources(local) {
+  const peers = (local.hosts || []).filter((p) => p.origin !== location.origin);
+  const sources = [
+    { name: local.hostname, origin: "" },
+    ...peers.map(({ name, origin }) => ({ name, origin })),
+  ];
+  const counts = new Map();
+  for (const source of sources) {
+    source.dns =
+      source.origin === ""
+        ? location.hostname
+        : source.origin
+          ? new URL(source.origin).hostname
+          : "";
+    source.label = source.dns.endsWith(".ts.net")
+      ? source.dns.split(".")[0]
+      : source.name;
+    counts.set(source.label, (counts.get(source.label) || 0) + 1);
+  }
+  for (const source of sources) {
+    const short = source.label;
+    const label = short.replace(/^yeet-(?=.)/i, "");
+    if (counts.get(short) > 1) source.label = source.dns || source.name;
+    else if (!counts.has(label)) source.label = label;
+  }
+  return sources;
+}
+
+async function fetchNode({ origin, name, label, dns }, at, inventory) {
+  const [inv, sample] = await Promise.all([
+    inventory || api("inventory", {}, undefined, origin),
+    api("sample", { at }, undefined, origin),
+  ]);
+  if (!inv.at || !sample.values) throw new Error("Dashboard is starting");
+  return { name, label, dns, inv, sample, at };
+}
+async function hostHistory(origin, sample, range, end) {
+  const details = sample.values[""]?.details || {};
+  const sensorIDs = tempPins(details.sensors || [], origin);
+  const interfaces = networkPins(details, origin);
+  const history = await api(
+    "history",
+    { range, end, sensor: sensorIDs, interface: interfaces },
+    undefined,
+    origin,
+  );
+  return { ...history, sensorIDs };
+}
+async function refresh(inventory, requestedHost, filter = app.hostFilter) {
+  const seq = ++dashboardSerial;
+  const local = inventory || (await api("inventory"));
   if (seq !== dashboardSerial) return;
-  app.services = inv.services || [];
+  // Trust only this dashboard's configured peers, never a saved URL or a peer's own peers.
+  const sources = dashboardSources(local);
+  let host = requestedHost ?? app.host;
+  if (!sources.some((p) => p.origin === host)) host = "";
+  let reset = requestedHost != null || host !== app.host;
+  const at = reset ? null : app.selected;
+  const range = app.range,
+    end = reset ? null : app.anchor;
+  const unavailable = [];
+  const results = await Promise.all(
+    sources.map(async (source) => {
+      const { origin, label } = source;
+      try {
+        if (origin === undefined) throw new Error("No tailnet address");
+        const node = await fetchNode(
+          source,
+          origin === host ? at : null,
+          origin ? null : local,
+        );
+        if (origin === host)
+          node.history = await hostHistory(origin, node.sample, range, end);
+        return [origin, node];
+      } catch (e) {
+        if (origin === "") throw e;
+        unavailable.push(
+          label + (e.status === 403 ? " (read access required)" : ""),
+        );
+        return null;
+      }
+    }),
+  );
+  if (seq !== dashboardSerial) return;
+  const nodes = new Map(results.filter(Boolean));
+  if (!nodes.has(host)) {
+    host = "";
+    reset = true;
+    const node = nodes.get(host);
+    node.history = await hostHistory(host, node.sample, range, null);
+    if (seq !== dashboardSerial) return;
+  }
+  const { inv, sample: s, history: h } = nodes.get(host);
+  if (reset) app.selected = app.anchor = app.source = null;
+  for (const w of windows.values()) {
+    if (
+      (w.host && !nodes.has(w.host)) ||
+      (host !== app.host &&
+        (w.key === "hardware" ||
+          w.key === "storage" ||
+          w.key.startsWith("host/")))
+    )
+      w.close();
+  }
+  app.nodes = nodes;
+  app.multi = sources.length > 1;
+  app.host = host;
+  app.hostFilter = filter !== "*" && nodes.has(filter) ? filter : "*";
+  const notice = $("#host-notice");
+  notice.hidden = !unavailable.length;
+  notice.textContent = unavailable.length
+    ? "Unavailable: " +
+      unavailable.join(", ") +
+      ". Showing connected hosts only."
+    : "";
+  app.services = Array.from(nodes, ([origin, node]) =>
+    (node.inv.services || []).map((service) => ({
+      ...service,
+      host: origin,
+      hostLabel: node.label,
+      url: service.url?.startsWith("https://") ? service.url : "",
+    })),
+  ).flat();
+  hostControls();
   app.storage = inv.storage || {};
   app.inventoryAt = inv.at;
   app.hardware = inv.hardware;
@@ -2396,14 +2661,16 @@ async function refresh(inventory) {
     (inv.hardware?.usableRAM || s.values[""]?.details?.capacity || 0)
       ? inv.installedRAM
       : 0;
-  app.canManage = inv.canManage;
-  app.canSSH = inv.canSSH;
+  app.canManage = local.canManage;
+  app.canSSH = local.canSSH;
+  app.readOnly = local.readOnly;
   app.history = h;
   app.sample = s;
-  app.sampleSelection = at;
-  $("#hostname").textContent = inv.hostname;
-  document.title = inv.hostname + " · Yeet OS";
+  $("#hostname").textContent = nodes.get("").label;
+  $("#hostname").title = nodes.get("").dns;
+  document.title = nodes.get("").label + " · Yeet OS";
   renderHost();
+  if (reset) saveView();
   void refreshIconCatalog();
   renderPins();
   for (const w of windows.values())
@@ -2670,10 +2937,13 @@ function disclosure(open, key, label) {
   };
   return details;
 }
-function componentTable(names, details, check, open) {
+function componentTable(type, names, details, check, open) {
   const section = dom("section", "components");
   const heading = dom("div", "components-heading");
-  heading.append(dom("h3", "", "Components"));
+  const containers =
+    type === "docker-compose" ||
+    (!type && Object.values(details || {}).some((part) => part.image));
+  heading.append(dom("h3", "", containers ? "Containers" : "Components"));
   if (check) heading.append(check);
   const table = dom("table");
   const header = table.createTHead().insertRow();
@@ -3057,7 +3327,14 @@ function schedulePanel(s, run, selected, restart, open) {
   return panel;
 }
 async function serviceWindow(s, event) {
-  const w = openWindow("service/" + s.name, s.name, serviceIcon(s), event);
+  const observer = Boolean(s.host || app.readOnly);
+  const w = openWindow(
+    "service/" + serviceKey(s),
+    serviceTitle(s),
+    serviceIcon(s),
+    event,
+  );
+  w.host = s.host;
   if (w.initialized) return;
   w.initialized = true;
   let lastIcon = iconKey(s);
@@ -3073,7 +3350,9 @@ async function serviceWindow(s, event) {
     }
   };
   const check =
-    !s.historical && s.type === "docker-compose" ? imageCheck(s.name) : null;
+    !observer && !s.historical && s.type === "docker-compose"
+      ? imageCheck(s.name)
+      : null;
   const expanded = savedWindow(w.key)?.expanded;
   const open = new Set(Array.isArray(expanded) ? expanded : []);
   w.expanded = open;
@@ -3090,7 +3369,7 @@ async function serviceWindow(s, event) {
   bar.append(tabs, actions);
   w.body.append(bar, pane);
   const currentService = () =>
-    app.services.find((item) => item.name === s.name) || s;
+    app.services.find((item) => serviceKey(item) === serviceKey(s)) || s;
   const link = appLink(s);
   link.textContent = "Open ↗";
   const pin = button("Pin", () => {
@@ -3098,9 +3377,9 @@ async function serviceWindow(s, event) {
     localStorage.setItem(
       "yeet-pins",
       JSON.stringify(
-        list.includes(s.name)
-          ? list.filter((name) => name !== s.name)
-          : [...list, s.name],
+        list.includes(serviceKey(s))
+          ? list.filter((name) => name !== serviceKey(s))
+          : [...list, serviceKey(s)],
       ),
     );
     renderPins();
@@ -3130,10 +3409,10 @@ async function serviceWindow(s, event) {
       link.href = current.url;
       link.title = "Open " + current.url;
     }
-    pin.textContent = pins().includes(s.name) ? "Unpin" : "Pin";
+    pin.textContent = pins().includes(serviceKey(s)) ? "Unpin" : "Pin";
     if (serviceKind(current) !== "cron" && restart.parentElement !== actions)
       actions.append(restart);
-    restart.hidden = s.historical || !app.canManage;
+    restart.hidden = observer || s.historical || !app.canManage;
     restart.textContent =
       serviceKind(current) === "cron" ? "Restart timer…" : "Restart…";
   }
@@ -3144,7 +3423,7 @@ async function serviceWindow(s, event) {
     anchor: null,
     trafficUnits: savedTimeline?.trafficUnits || app.trafficUnits,
   };
-  restoreTimeline(timeline, savedTimeline || app);
+  restoreTimeline(timeline, savedTimeline || (s.host === app.host ? app : {}));
   w.timeline = timeline;
   const toolbar = dom("div", "toolbar timeline-controls service-timeline");
   const atLabel = dom("small", "service-snapshot");
@@ -3167,7 +3446,7 @@ async function serviceWindow(s, event) {
   let version = 0;
   const options = [
     "Overview",
-    ...(!s.historical
+    ...(!observer && !s.historical
       ? [
           "Logs",
           ...(app.canSSH && (s.type !== "vm" || app.canManage) ? ["SSH"] : []),
@@ -3224,15 +3503,16 @@ async function serviceWindow(s, event) {
       return;
     }
     const { anchor, range, selected } = timeline;
+    const node = app.nodes.get(s.host);
     const cached =
       selected == null
-        ? app.sampleSelection == null && app.sample
-        : [timeline.sample, app.sample].find(
+        ? node?.at == null && node?.sample
+        : [timeline.sample, node?.sample].find(
             (sample) => sample?.at === selected,
           );
     const [h, sample] = await Promise.all([
-      api("history", { end: anchor, range, name: s.name }),
-      cached || api("sample", { at: selected }),
+      api("history", { end: anchor, range, name: s.name }, undefined, s.host),
+      cached || api("sample", { at: selected }, undefined, s.host),
     ]);
     if (serial !== version || !w.el.isConnected) return;
     timeline.history = h;
@@ -3276,11 +3556,11 @@ async function serviceWindow(s, event) {
       ? document.activeElement
       : null;
     const parts = multi
-      ? componentTable(names, r.details, updates, open)
+      ? componentTable(current.type, names, r.details, updates, open)
       : null;
     const facts = serviceFacts(current, r, updates, multi);
     const scheduled = serviceKind(current) === "cron";
-    if (scheduled && !s.historical && !selected && app.canManage) {
+    if (!observer && scheduled && !s.historical && !selected && app.canManage) {
       run ??= cronRuns(s.name);
       void run.refresh();
     } else {
@@ -3373,7 +3653,20 @@ async function eventsWindow(event) {
     ServiceConfigStaged: "Configuration staged",
   };
   w.refresh = async () => {
-    const items = await api("events");
+    const scope = serviceScope();
+    const nodes = app.nodes;
+    const feeds = await Promise.all(
+      [...nodes]
+        .filter(([origin]) => scope === "*" || scope === origin)
+        .map(async ([origin, node]) => {
+          const events = await api("events", {}, undefined, origin);
+          return (events || []).map((e) => ({ ...e, host: node.label }));
+        }),
+    );
+    if (nodes !== app.nodes || scope !== serviceScope()) return;
+    const items = feeds
+      .flat()
+      .sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
     const rows = (items || [])
       .slice()
       .reverse()
@@ -3383,6 +3676,7 @@ async function eventsWindow(event) {
           "part",
           timeFormat.format(new Date(e.time)) +
             " · " +
+            (app.multi ? e.host + " · " : "") +
             e.serviceName +
             " · " +
             activityDescription(e, labels),
@@ -4689,6 +4983,8 @@ async function boot() {
   if (!app.selected && !app.sample.at)
     setTimeout(() => refresh().catch(report), 2000);
   try {
+    if (inv.readOnly)
+      throw Object.assign(new Error("Read-only dashboard"), { status: 403 });
     await Promise.all([listChats(), defaultPicker.refresh(), accountStatus()]);
     defaultModel.load().catch(report);
     $("#prompt").value = savedView.prompt || "";
@@ -4713,10 +5009,13 @@ async function boot() {
     if (v?.key?.startsWith("service/")) {
       const name = v.key.slice(8);
       const svc =
-        app.services.find((s) => s.name === name) ||
+        app.services.find((s) => serviceKey(s) === name) ||
         (app.selected &&
-          app.sample.values[name] && {
-            name,
+          serviceKey({ host: app.host, name: name.split("@")[0] }) === name &&
+          app.sample.values[name.split("@")[0]] && {
+            host: app.host,
+            hostLabel: app.nodes.get(app.host).label,
+            name: name.split("@")[0],
             type: "",
             info: {},
             historical: true,
@@ -4739,7 +5038,7 @@ new ResizeObserver(() => {
   renderHostCharts();
 }).observe($(".metrics"));
 setInterval(() => {
-  if (!document.hidden && ready) {
+  if (!document.hidden && ready && !chartHost.trigger.disabled) {
     refresh().catch(report);
     if (chatAvailable) {
       listChats().catch(report);

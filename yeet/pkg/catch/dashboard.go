@@ -11,8 +11,10 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"os"
-	"tailscale.com/client/tailscale/apitype"
+	"strings"
 	"time"
+
+	"tailscale.com/client/tailscale/apitype"
 )
 
 // HTTPSMux serves the registry and dashboard on the Catch tailnet TLS listener.
@@ -30,13 +32,17 @@ func (s *Server) registerDashboard(mux *http.ServeMux) {
 	if socket == "" {
 		return
 	}
+	readOnly := os.Getenv("YEET_DASHBOARD_READ_ONLY") == "1"
+	origins := strings.Fields(os.Getenv("YEET_DASHBOARD_ORIGINS"))
 	dialer := net.Dialer{Timeout: 3 * time.Second}
 	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return dialer.DialContext(ctx, "unix", socket)
 	}, IdleConnTimeout: time.Minute}
 	register := func(pattern string, chat bool, perms ...yeetPermission) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
-			if !validDashboardRequest(r) {
+			// The browser connects to this Catch directly. An allowed origin never
+			// substitutes for the calling device's own Tailscale read grant.
+			if !allowDashboardOrigin(w, r, origins) || !validDashboardRequest(r) {
 				http.Error(w, "Same-origin dashboard request required", http.StatusForbidden)
 				return
 			}
@@ -50,7 +56,7 @@ func (s *Server) registerDashboard(mux *http.ServeMux) {
 				return
 			}
 			if r.URL.Path == "/dashboard/inventory" {
-				s.inventoryHeaders(w, r)
+				s.inventoryHeaders(w, r, readOnly)
 			}
 			proxy := httputil.ReverseProxy{Transport: transport, Rewrite: func(p *httputil.ProxyRequest) {
 				p.Out.URL.Scheme = "http"
@@ -65,20 +71,51 @@ func (s *Server) registerDashboard(mux *http.ServeMux) {
 			proxy.ServeHTTP(w, r)
 		})
 	}
+	for _, path := range []string{"/{$}", "/dashboard/style.css", "/dashboard/app.js", "/dashboard/controls.js", "/dashboard/shell.js", "/dashboard/yeet-connect-macos.tar.gz", "/dashboard/ghostty-web.js", "/dashboard/ghostty-vt.wasm", "/dashboard/mark.svg", "/dashboard/icons/{name}", "/dashboard/inventory", "/dashboard/history", "/dashboard/sample", "/dashboard/service", "/dashboard/events"} {
+		register("GET "+path, false, permissionRead)
+	}
+	if readOnly {
+		return
+	}
+	register("GET /dashboard/logs", false, permissionRead)
+	register("GET /dashboard/images", false, permissionRead)
 	mux.HandleFunc("GET /dashboard/cron/{name}", s.dashboardCron)
 	mux.HandleFunc("POST /dashboard/cron/{name}", s.dashboardCron)
 	mux.HandleFunc("GET /dashboard/cron/{name}/{run}", s.dashboardCron)
 	mux.HandleFunc("GET /dashboard/ssh/{name}", s.dashboardTerminal)
 	mux.HandleFunc("GET /dashboard/connect/{name}", s.vmClientTerminal)
-	for _, path := range []string{"/{$}", "/dashboard/style.css", "/dashboard/app.js", "/dashboard/controls.js", "/dashboard/shell.js", "/dashboard/yeet-connect-macos.tar.gz", "/dashboard/ghostty-web.js", "/dashboard/ghostty-vt.wasm", "/dashboard/mark.svg", "/dashboard/icons/{name}", "/dashboard/inventory", "/dashboard/history", "/dashboard/sample", "/dashboard/service", "/dashboard/logs", "/dashboard/images", "/dashboard/events"} {
-		register("GET "+path, false, permissionRead)
-	}
 	register("POST /dashboard/restart", false, permissionManage)
 	register("GET /dashboard/chat/stream", true, permissionManage, permissionSSH)
 	register("POST /dashboard/chat", true, permissionManage, permissionSSH)
 }
 
-func (s *Server) inventoryHeaders(w http.ResponseWriter, r *http.Request) {
+// Only the observation feeds can be read from another explicitly paired
+// dashboard. Other routes retain their existing same-origin checks.
+func allowDashboardOrigin(w http.ResponseWriter, r *http.Request, origins []string) bool {
+	switch r.URL.Path {
+	case "/dashboard/inventory", "/dashboard/history", "/dashboard/sample", "/dashboard/events":
+	default:
+		return true
+	}
+	w.Header().Add("Vary", "Origin")
+	origin := r.Header.Get("Origin")
+	if origin == "" || origin == "https://"+r.Host {
+		return true
+	}
+	for _, allowed := range origins {
+		if r.Method == http.MethodGet && strings.HasPrefix(allowed, "https://") && origin == allowed {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) inventoryHeaders(w http.ResponseWriter, r *http.Request, readOnly bool) {
+	if readOnly {
+		w.Header().Set("X-Yeet-Read-Only", "1")
+		return
+	}
 	if s.authorizeCaller(r.Context(), r.RemoteAddr, permissionSSH) == nil {
 		w.Header().Set("X-Yeet-Can-SSH", "1")
 	}

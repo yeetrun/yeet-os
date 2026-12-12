@@ -398,6 +398,38 @@ Open the HTTPS root of your Catch node's full MagicDNS name. Yeet OS serves the
 dashboard on TCP 443. Allow your workstation to reach that port in the tailnet
 policy. Catch checks the same application grants used by the CLI.
 
+### View several hosts
+
+The dashboard discovers peers from the workspace’s `yeet.toml`, including hosts
+specified on individual services. Host labels use the short MagicDNS name and
+omit a leading `yeet-` when the result is unambiguous. Hover over a host in
+the menu to see its full address. Use **All hosts** to see the combined list.
+Choosing one host above the table also changes the graphs. With **All hosts**
+selected, the selector beside the hardware summary changes only the graphs.
+Selecting a point in time limits the table to the host that recorded it.
+**Back to live** restores the previous filter.
+
+Each peer needs a dashboard and must explicitly allow the originating
+dashboard’s HTTPS origin. For example, on a Yeet OS peer, add this to the local
+NixOS configuration and rebuild:
+
+```nix
+systemd.services.catch.environment.YEET_DASHBOARD_ORIGINS =
+  "https://yeet-home.example.ts.net";
+```
+
+Use the full dashboard origin without a trailing slash. Separate multiple origins
+with spaces. The workstation connects directly to each peer on TCP 443 and needs
+the same `read` grant as a direct visit. Pairing only enables browser reads of
+inventory, samples, history and activity. Open the peer’s own dashboard for
+logs or management actions. Chat runs on the dashboard you opened.
+
+Reload the page after adding a host so its address is included in the page’s
+connection policy. An unavailable host is reported above the table and excluded
+from the counts.
+
+### Find and inspect services
+
 Press `/` to focus **Find a service**. Exact names come first, followed by prefixes, substrings and fuzzy matches. Use the arrow keys to highlight a result, Enter to open it and Escape to clear the search.
 
 Select a point on a host chart to sort services by usage at that instant. **Peak CPU** selects the busiest CPU sample in the current range. **Down** sorts by ingress and **Up** by egress across all service interfaces. The snapshot time and sort stay above the table as you scroll. Storage and service status remain live. Select **Back to live** above the table or beside the range controls to clear the selection.
@@ -406,7 +438,7 @@ Each service opens
 in a movable window with its component breakdown, history, addresses and logs.
 The service overview has its own **3m**, **1h**, **24h**, and **Peak CPU** controls. Its chart range and selected sample are independent of the host dashboard.
 Drag the title bar or a blank area to move the window. Service actions are on
-the right side of the tab bar. For a Compose service with multiple containers, expand a component name in **Overview** to see its image. In the live view, **Check for updates** compares the running containers with their upstream images. The result lists available updates and any containers the registry check could not resolve. Pin a service from
+the right side of the tab bar. For a Compose service with multiple containers, expand a container name in **Overview** to see its image. In the live view, **Check for updates** compares the running containers with their upstream images. The result lists available updates and any containers the registry check could not resolve. Pin a service from
 its window when its tailnet peer has a working HTTPS endpoint. Hover or focus a service row to reveal **↗** beside its name and open that endpoint in a new tab. Touchscreens show the link directly. Hover or focus a network badge to see its IP addresses. Select a badge with one address to copy it, or choose an address from a badge with several. The addresses stay visible after copying. Hover another badge to switch.
 
 For scheduled jobs, **Overview** shows the next run and last trigger in your browser’s time zone. Expand **Timer details** to inspect the timer state and host calendar or restart the timer. A recorded execution result appears when systemd has one. Select **Run now…** and confirm the job name to start one execution alongside its regular schedule. **Recent runs** shows the last five scheduled or manual executions retained in the host journal. Select a timestamp to expand that execution’s output (up to 120 journal entries). Output refreshes while the run is active. Starting a run, listing recent runs, and opening their output require `manage`. When there are no samples, expand **Resource history** to choose another range.

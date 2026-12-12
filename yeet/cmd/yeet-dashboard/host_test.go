@@ -255,3 +255,35 @@ func TestHostHardware(t *testing.T) {
 		t.Fatalf("unexpected hardware: %+v", h)
 	}
 }
+
+func TestWorkspaceDashboardPeers(t *testing.T) {
+	peers := workspacePeers([]string{"localhost", "node", "node.example.test.", "100.64.0.2", "offline", "https://outside.example", "invalid"}, map[string]tailnetPeer{
+		"a": {DNSName: "node.example.test.", TailscaleIPs: []string{"100.64.0.2"}},
+		"b": {DNSName: "unlisted.example.test."},
+		"c": {DNSName: "invalid.example; script-src *"},
+	})
+	if len(peers) != 4 || peers[0].Name != "node" || peers[1].Name != "offline" || peers[1].Origin != "" {
+		t.Fatalf("hosts: %+v", peers)
+	}
+	d := dashboard{hosts: peers}
+	if got := d.peerSources(); got != " https://node.example.test/dashboard/" {
+		t.Fatalf("sources: %q", got)
+	}
+}
+
+func FuzzDashboardPeerSources(f *testing.F) {
+	f.Add("node", "node.example.test.")
+	f.Add("node", "node.example; script-src *")
+	f.Fuzz(func(t *testing.T, host, dns string) {
+		peers := workspacePeers([]string{host}, map[string]tailnetPeer{"id": {DNSName: dns}})
+		d := dashboard{hosts: peers}
+		sources := d.peerSources()
+		if sources == "" {
+			return
+		}
+		want := " https://" + strings.TrimSuffix(strings.ToLower(dns), ".") + "/dashboard/"
+		if sources != want || strings.ContainsAny(sources[1:], "; *?#@") || len(strings.Fields(sources)) != 1 {
+			t.Fatalf("unexpected connection policy %q", sources)
+		}
+	})
+}

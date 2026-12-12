@@ -47,6 +47,7 @@ type dashboard struct {
 	rpc           *catchrpc.Client
 	mu            sync.RWMutex
 	services      []service
+	hosts         []dashboardPeer
 	storage       storageInventory
 	inventoryTime int64
 	events        []catchrpc.Event
@@ -145,6 +146,18 @@ func (d *dashboard) refreshSoon() {
 	default:
 	}
 }
+func (d *dashboard) peerSources() string {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	var sources strings.Builder
+	for _, peer := range d.hosts {
+		if peer.Origin != "" {
+			sources.WriteString(" " + peer.Origin + "/dashboard/")
+		}
+	}
+	return sources.String()
+}
+
 func (d *dashboard) handler() http.Handler {
 	mux := http.NewServeMux()
 	for _, file := range []string{"ghostty-web.js", "ghostty-vt.wasm"} {
@@ -152,7 +165,7 @@ func (d *dashboard) handler() http.Handler {
 	}
 	for route, file := range map[string]string{"/{$}": "index.html", "/dashboard/style.css": "style.css", "/dashboard/app.js": "app.js", "/dashboard/controls.js": "controls.js", "/dashboard/shell.js": "shell.js", "/dashboard/mark.svg": "mark.svg"} {
 		mux.HandleFunc("GET "+route, func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+			w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self'"+d.peerSources()+"; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
 			w.Header().Set("Referrer-Policy", "no-referrer")
 			w.Header().Set("X-Content-Type-Options", "nosniff")
 			w.Header().Set("Cache-Control", "no-cache")
@@ -169,7 +182,7 @@ func (d *dashboard) handler() http.Handler {
 	mux.HandleFunc("GET /dashboard/inventory", respond(func(r *http.Request) (any, error) {
 		d.mu.RLock()
 		defer d.mu.RUnlock()
-		return map[string]any{"hostname": d.hostname, "installedRAM": d.installedRAM, "hardware": d.hardware, "at": d.inventoryTime, "services": d.services, "storage": d.storage}, nil
+		return map[string]any{"hosts": d.hosts, "hostname": d.hostname, "installedRAM": d.installedRAM, "hardware": d.hardware, "at": d.inventoryTime, "services": d.services, "storage": d.storage}, nil
 	}))
 	mux.HandleFunc("GET /dashboard/events", respond(func(r *http.Request) (any, error) {
 		d.mu.RLock()
@@ -235,6 +248,11 @@ func run(parent context.Context, rpc *catchrpc.Client) error {
 	}
 	host, _ := os.Hostname()
 	d := dashboard{db: db, rpc: rpc, refresh: make(chan struct{}, 1), hostname: host, installedRAM: installedMemory(ctx), hardware: readHostHardware("/")}
+	// The first document needs the peer origins in its CSP even if the
+	// inventory worker is still collecting slow service details.
+	discovery, stop := context.WithTimeout(ctx, 3*time.Second)
+	_, d.hosts = peerNames(discovery)
+	stop()
 	d.icons.dir = filepath.Join(state, "icons")
 	if err := os.MkdirAll(d.icons.dir, 0700); err != nil {
 		return err

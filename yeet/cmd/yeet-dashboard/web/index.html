@@ -156,6 +156,7 @@
       <section class="host">
         <div class="section-head">
           <h2 class="section-title">
+            <span id="chart-host" hidden></span>
             <button
               type="button"
               id="hardware-open"
@@ -163,6 +164,22 @@
               aria-haspopup="dialog"
             >
               <span>Host</span> <small id="hardware"></small>
+              <svg
+                aria-hidden="true"
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+              >
+                <rect x="5" y="5" width="14" height="14" rx="2" />
+                <rect x="9" y="9" width="6" height="6" rx="1" />
+                <path
+                  d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3"
+                />
+              </svg>
             </button>
           </h2>
           <div class="toolbar timeline-controls" id="host-timeline"></div>
@@ -265,10 +282,12 @@
             <span class="sr-only" role="status" id="search-target"></span>
           </label>
           <div class="toolbar">
+            <span id="service-host" hidden></span>
             <span id="service-filters"></span>
             <button id="events" title="Recent service changes">Activity</button>
           </div>
         </div>
+        <div id="host-notice" role="status" hidden></div>
         <div class="metric-chooser">
           <div class="switch" role="group" aria-label="Service columns">
             <button data-pair="resources">CPU &amp; RAM</button>

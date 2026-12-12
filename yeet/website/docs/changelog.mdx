@@ -5,6 +5,12 @@ description: Release notes for users deciding whether to install or upgrade.
 
 ## December 12, 2026
 
+### v0.12.23
+
+- See services from multiple Yeet hosts in one dashboard. Filter by host or switch the graphs independently. Select a point on a chart to see which services were busy on that host.
+- To connect a peer, upgrade both dashboards and set `YEET_DASHBOARD_ORIGINS` on the peer’s Catch service to the main dashboard’s HTTPS origin. Your browser needs the same `read` grant on each host as a direct visit. Remote views are read-only.
+- Host labels drop the leading `yeet-` when unambiguous. Hover over a host in the menu to see its full address.
+
 ### v0.12.22
 
 - Find services on the dashboard with exact matches first. Use the arrow keys and Enter to open a result. On small screens, switch metrics while keeping service names in view and expand chat when needed.
