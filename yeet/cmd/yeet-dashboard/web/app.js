@@ -808,7 +808,6 @@ function serviceRow(s) {
   name.append(
     serviceIcon(s),
     dom("span", "service-name", s.name),
-    dom("span", "service-host"),
     dom("span", "service-state"),
   );
   for (let i = 0; i < 8; i++) row.append(dom("td"));
@@ -843,10 +842,6 @@ function updateServiceRow(row, s) {
   row.icon = icon;
   row.service = s;
   const status = s.historical ? "historical" : state(s);
-  const tag = name.querySelector(".service-host");
-  tag.title = app.nodes.get(s.host)?.dns || s.hostLabel;
-  tag.hidden = !app.multi || app.selected != null || app.hostFilter !== "*";
-  if (tag.textContent !== s.hostLabel) tag.textContent = s.hostLabel;
   const indicator = name.lastChild;
   if (indicator.dataset.state !== status) {
     const label = status[0].toUpperCase() + status.slice(1);
