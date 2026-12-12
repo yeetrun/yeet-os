@@ -167,6 +167,7 @@ function saveView() {
     })),
     chatDock: dockSnapshot(),
     ...timelineView(app),
+    pair: $("#services").dataset.pair,
     sort: app.sort,
     asc: app.asc,
     filter: $("#filter").value,
@@ -195,6 +196,9 @@ function restoreView(viewer) {
   )
     app.sort = savedView.sort;
   app.asc = savedView.asc === true;
+  if (["resources", "traffic", "capacity"].includes(savedView.pair))
+    showPair(savedView.pair);
+  else showMetricsFor(app.sort);
   app.archived = savedView.archived === true;
   app.traffic = savedView.traffic === "total" ? "total" : "rate";
   app.trafficUnits = savedView.trafficUnits === "bits" ? "bits" : "bytes";
@@ -622,6 +626,7 @@ function updateFacets() {
 function setSort(key) {
   app.asc = app.sort === key ? !app.asc : key === "name";
   app.sort = key;
+  if (key !== "name") showMetricsFor(key);
   renderRows();
 }
 let appIcons = new Map();
@@ -862,9 +867,95 @@ function highlightMatch(row, name, query, runs) {
   }
   label.append(name.slice(offset));
 }
+function matchRank(name, query, runs) {
+  if (name.length === query.length) return 0;
+  if (runs.length > 1) return 3;
+  return runs[0][0] === 0 ? 1 : 2;
+}
+function showPair(pair) {
+  $("#services").dataset.pair = pair;
+  for (const b of document.querySelectorAll("button[data-pair]")) {
+    const active = pair === b.dataset.pair;
+    b.classList.toggle("current", active);
+    b.setAttribute("aria-pressed", String(active));
+  }
+}
+function showMetricsFor(key) {
+  showPair(
+    ["in", "out"].includes(key)
+      ? "traffic"
+      : ["uptime", "storage"].includes(key)
+        ? "capacity"
+        : "resources",
+  );
+}
+for (const b of document.querySelectorAll("button[data-pair]"))
+  b.onclick = () => showPair(b.dataset.pair);
+showMetricsFor(app.sort);
+
+const sampleDate = new Intl.DateTimeFormat(undefined, {
+  ...timeOptions,
+  month: "short",
+  day: "numeric",
+  second: "2-digit",
+});
+const snapshot = $("#snapshot");
+
+function renderSnapshot(filtered) {
+  snapshot.hidden = !app.selected;
+  if (snapshot.hidden) return;
+  const metric = {
+    cpu: "CPU",
+    memory: "Memory",
+    in: "Ingress",
+    out: "Egress",
+    name: "Name",
+    storage: "Storage",
+    uptime: "Uptime",
+  }[app.sort];
+  const network = [app.source, app.sort].some((key) =>
+    ["in", "out"].includes(key),
+  );
+  const scope = network
+    ? filtered
+      ? "Matching services"
+      : "All services"
+    : "Storage & status are live";
+  const context = snapshot.querySelector("span");
+  context.title = network
+    ? "Traffic includes all service interfaces. Storage and status are live."
+    : "";
+  const stamp =
+    "Snapshot · " + sampleDate.format((app.sample.at || app.selected) * 1000);
+  const label = snapshot.querySelector("strong");
+  if (label.textContent !== stamp) label.textContent = stamp;
+  const detail = metric + (app.asc ? " ↑" : " ↓") + " · " + scope;
+  if (context.textContent !== detail) context.textContent = detail;
+}
+new ResizeObserver(([entry]) => {
+  snapshot.parentElement.style.setProperty(
+    "--snapshot-height",
+    entry.borderBoxSize[0].blockSize + "px",
+  );
+}).observe(snapshot);
+
+let searchTarget, searchSignature;
+function markTarget(row) {
+  const name = row?.dataset.service;
+  if (searchTarget !== name) {
+    $("#search-target").textContent = name ? "Enter opens " + name : "";
+    searchTarget = name;
+  }
+  const active = $("#rows .search-target");
+  if (active !== row) {
+    active?.classList.remove("search-target");
+    row?.classList.add("search-target");
+  }
+}
 function renderRows() {
   const q = $("#filter").value.trim().toLowerCase();
   updateFacets();
+  renderSnapshot(q || facets.size);
   for (const b of document.querySelectorAll("[data-traffic]")) {
     const chosen = b.dataset.traffic === app.traffic;
     b.classList.toggle("current", chosen);
@@ -892,6 +983,12 @@ function renderRows() {
       return true;
     })
     .sort((a, b) => {
+      if (q) {
+        const delta =
+          matchRank(a.name, q, matches.get(a.name)) -
+          matchRank(b.name, q, matches.get(b.name));
+        if (delta) return delta;
+      }
       const x = metric(a),
         y = metric(b);
       if (x == null || y == null)
@@ -905,13 +1002,27 @@ function renderRows() {
           (app.asc ? 1 : -1) || a.name.localeCompare(b.name)
       );
     });
+  // A live metric refresh can reorder ties while the operator is about to press Enter.
+  const signature = JSON.stringify([
+    q,
+    ...facets,
+    app.sort,
+    app.asc,
+    app.traffic,
+    app.selected,
+  ]);
+  const keepTarget = signature === searchSignature && matches.has(searchTarget);
+  const target = q && (keepTarget ? searchTarget : sorted[0]?.name);
+  searchSignature = signature;
   const tbody = $("#rows");
   const existing = new Map(
     [...tbody.rows].map((row) => [row.dataset.service, row]),
   );
-  let next = tbody.firstElementChild;
+  let next = tbody.firstElementChild,
+    targetRow;
   for (const s of sorted) {
     const row = existing.get(s.name) || serviceRow(s);
+    if (s.name === target) targetRow = row;
     updateServiceRow(row, s);
     highlightMatch(row, s.name, q, matches.get(s.name));
     if (row !== next) {
@@ -922,6 +1033,7 @@ function renderRows() {
     existing.delete(s.name);
   }
   for (const row of existing.values()) row.remove();
+  markTarget(targetRow);
   if (!sorted.length) {
     const row = tbody.insertRow(),
       cell = row.insertCell();
@@ -2301,6 +2413,7 @@ async function refresh(inventory) {
 async function selectPoint(p, key) {
   selectTimelinePoint(app, p);
   app.source = app.sort = key.replace(/Bytes$/, "");
+  showMetricsFor(app.sort);
   app.asc = false;
   await refresh();
 }
@@ -2325,6 +2438,8 @@ function timelineControls(root, timeline, refresh, select) {
     peakButton.disabled = true;
     return refresh();
   };
+  if (timeline === app)
+    snapshot.querySelector("button").onclick = () => reset().catch(report);
   const buttons = historyRanges.map((range) =>
     control(range, () => {
       timeline.range = range;
@@ -2430,8 +2545,10 @@ trafficMenu.addEventListener("toggle", () => {
 for (const b of document.querySelectorAll("[data-traffic]"))
   b.onclick = () => {
     app.traffic = b.dataset.traffic;
-    trafficMenu.hidePopover();
-    trafficOpener?.focus({ preventScroll: true });
+    if (trafficMenu.matches(":popover-open")) {
+      trafficMenu.hidePopover();
+      trafficOpener?.focus({ preventScroll: true });
+    }
     renderRows();
     for (const w of windows.values())
       if (w.key.startsWith("service/") && !w.el.hidden)
@@ -2447,14 +2564,27 @@ finder.onkeydown = (e) => {
     finder.value = "";
     renderRows();
   }
-  const first = $("#rows .service");
-  if (
-    first &&
-    (e.key === "ArrowDown" || (e.key === "Enter" && finder.value.trim()))
-  ) {
+  const target = $("#rows .search-target");
+  if (!target) {
+    if (e.key === "ArrowDown" && $("#rows .service")) {
+      e.preventDefault();
+      $("#rows .service").focus();
+    }
+    return;
+  }
+  if (e.key === "Enter") {
     e.preventDefault();
-    first.focus();
-    if (e.key === "Enter") first.click();
+    const inspect = target.querySelector(".service");
+    inspect.focus({ preventScroll: true });
+    inspect.click();
+  } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    const next =
+      e.key === "ArrowDown"
+        ? target.nextElementSibling
+        : target.previousElementSibling;
+    markTarget(next || target);
+    (next || target).scrollIntoView({ block: "nearest" });
   }
 };
 document.addEventListener("keydown", (e) => {
@@ -2529,7 +2659,44 @@ function imageCheck(name) {
   box.append(check, result);
   return box;
 }
-function serviceFacts(s, r, check) {
+function disclosure(open, key, label) {
+  const details = dom("details");
+  const summary = dom("summary", "", label);
+  details.append(summary);
+  details.open = open.has(key);
+  details.ontoggle = () => {
+    if (details.open) open.add(key);
+    else open.delete(key);
+  };
+  return details;
+}
+function componentTable(names, details, check, open) {
+  const section = dom("section", "components");
+  const heading = dom("div", "components-heading");
+  heading.append(dom("h3", "", "Components"));
+  if (check) heading.append(check);
+  const table = dom("table");
+  const header = table.createTHead().insertRow();
+  for (const label of ["Name", "CPU", "Memory"])
+    header.append(dom("th", "", label));
+  const body = table.createTBody();
+  for (const name of names) {
+    const part = details?.[name] || {};
+    const row = body.insertRow();
+    const cell = row.insertCell();
+    if (part.image) {
+      const image = disclosure(open, "image/" + name, name);
+      image.firstChild.setAttribute("aria-label", "Image for " + name);
+      image.append(dom("code", "", part.image));
+      cell.append(image);
+    } else cell.textContent = name;
+    row.insertCell().textContent = pct(part.cpu);
+    row.insertCell().textContent = bytes(part.memory);
+  }
+  section.append(heading, table);
+  return section;
+}
+function serviceFacts(s, r, check, multi) {
   const panel = dom("div", "service-facts"),
     info = s.info,
     vm = info.vm,
@@ -2562,7 +2729,7 @@ function serviceFacts(s, r, check) {
     );
     fact("Image", [vm.image, vm.imageVersion].filter(Boolean).join(" · "));
     if (vm.diskBytes) fact("Virtual disk", bytes(vm.diskBytes));
-  } else {
+  } else if (!multi) {
     const images = [
       ...new Set(
         Object.values(r.details || {})
@@ -2624,14 +2791,17 @@ function serviceFacts(s, r, check) {
   return panel;
 }
 const runDate = new Intl.DateTimeFormat(undefined, {
-  dateStyle: "medium",
-  timeStyle: "short",
-  hourCycle: "h23",
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  ...timeOptions,
+  timeZoneName: "short",
 });
 const recentRunDate = new Intl.DateTimeFormat(undefined, {
   month: "short",
   day: "numeric",
   ...timeOptions,
+  timeZoneName: "short",
 });
 function cronOutcome(state) {
   return (
@@ -2709,7 +2879,8 @@ function cronRuns(name) {
         replaceWindowContent(list, ...buttons);
       }
       notice.hidden = !!rows.length;
-      notice.textContent = "No runs in the retained journal.";
+      notice.textContent =
+        "No runs in the journal. No result or output to show.";
       sync();
     } catch (err) {
       if (!closed) {
@@ -2821,25 +2992,59 @@ function cronRuns(name) {
     },
   };
 }
-function schedulePanel(s, run, selected) {
+// Only describe unambiguous calendar forms. systemd supplies the actual next instant.
+function cadence(calendar) {
+  if (calendar?.length !== 1) return "";
+  const expr = calendar[0];
+  if (/^(hourly|daily|weekly|monthly|yearly)$/.test(expr))
+    return expr[0].toUpperCase() + expr.slice(1);
+  const match =
+    /^(?:(Mon|Tue|Wed|Thu|Fri|Sat|Sun) )?\*-\*-(\*|\d{1,2}) (\*|\d{1,2}):\d\d(?::\d\d)?(?: [\w+/:-]+)?$/.exec(
+      expr,
+    );
+  if (!match) return "";
+  const [, weekday, day, hour] = match;
+  if (day !== "*")
+    return !weekday && hour !== "*" ? "Monthly on day " + Number(day) : "";
+  if (weekday) return hour !== "*" ? "Weekly · " + weekday : "";
+  return hour === "*" ? "Hourly" : "Daily";
+}
+function schedulePanel(s, run, selected, restart, open) {
   const panel = dom("div", "service-facts schedule-facts");
+  const job = s.schedule || {};
   const heading = dom("div", "cron-heading");
-  heading.append(dom("h3", "", selected ? "Current schedule" : "Schedule"));
+  const lead = dom("div", "cron-next");
+  lead.append(
+    dom(
+      "small",
+      "",
+      [selected ? "Next run (live)" : "Next run", cadence(job.calendar)]
+        .filter(Boolean)
+        .join(" · "),
+    ),
+    dom(
+      "strong",
+      "",
+      job.next ? runDate.format(job.next * 1000) : "No next run reported",
+    ),
+  );
+  heading.append(lead);
   if (run) heading.append(run.trigger);
   panel.append(heading);
-  const job = s.schedule || {};
-  function fact(label, value) {
+  const settings = disclosure(open, "timer", "Timer details");
+  settings.className = "timer-settings";
+  function fact(label, value, parent = panel) {
     const row = dom("div", "fact");
     row.append(dom("span", "", label), dom("span", "", value));
-    panel.append(row);
+    parent.append(row);
   }
-  fact("Timer", job.timer || "Unavailable");
+  fact("Timer state", job.timer || "Unavailable", settings);
   if (job.calendar?.length)
-    fact("Calendar · host time", job.calendar.join("\n"));
-  if (job.next) fact("Next run", runDate.format(job.next * 1000));
+    fact("Host calendar", job.calendar.join("\n"), settings);
+  if (!selected && !restart.hidden) settings.append(restart);
+  if (job.job === "active" || job.job === "activating") fact("Job", "Running");
   if (job.triggered)
     fact("Last triggered", runDate.format(job.triggered * 1000));
-  if (job.job === "active" || job.job === "activating") fact("Job", "Running");
   if (job.result)
     fact(
       "Last result",
@@ -2847,6 +3052,7 @@ function schedulePanel(s, run, selected) {
         .filter(Boolean)
         .join(" · "),
     );
+  panel.append(settings);
   if (run) panel.append(run.panel);
   return panel;
 }
@@ -2868,6 +3074,9 @@ async function serviceWindow(s, event) {
   };
   const check =
     !s.historical && s.type === "docker-compose" ? imageCheck(s.name) : null;
+  const expanded = savedWindow(w.key)?.expanded;
+  const open = new Set(Array.isArray(expanded) ? expanded : []);
+  w.expanded = open;
   let shell, run;
   w.dispose = () => {
     shell?.close();
@@ -2913,7 +3122,7 @@ async function serviceWindow(s, event) {
       restart.disabled = false;
     }
   });
-  actions.append(link, pin, restart);
+  actions.append(link, pin);
   function renderActions() {
     const current = currentService();
     link.hidden = pin.hidden = !current.url;
@@ -2922,6 +3131,8 @@ async function serviceWindow(s, event) {
       link.title = "Open " + current.url;
     }
     pin.textContent = pins().includes(s.name) ? "Unpin" : "Pin";
+    if (serviceKind(current) !== "cron" && restart.parentElement !== actions)
+      actions.append(restart);
     restart.hidden = s.historical || !app.canManage;
     restart.textContent =
       serviceKind(current) === "cron" ? "Restart timer…" : "Restart…";
@@ -2936,6 +3147,8 @@ async function serviceWindow(s, event) {
   restoreTimeline(timeline, savedTimeline || app);
   w.timeline = timeline;
   const toolbar = dom("div", "toolbar timeline-controls service-timeline");
+  const atLabel = dom("small", "service-snapshot");
+  toolbar.append(atLabel);
   const refreshTimeline = async () => {
     await draw();
     saveView();
@@ -3053,23 +3266,19 @@ async function serviceWindow(s, event) {
       cs.push([c, key]);
       charts.append(card);
     }
-    const parts = dom("div");
     const names = new Set([
       ...Object.keys(r.details || {}),
       ...(current.info.status?.components || []).map((c) => c.name),
     ]);
-    if (names.size > 1) parts.append(dom("h3", "", "Components"));
-    for (const name of names.size > 1 ? names : []) {
-      const part = r.details?.[name] || {},
-        row = dom("div", "part");
-      row.append(
-        dom("span", "", name),
-        dom("span", "", pct(part.cpu)),
-        dom("span", "", bytes(part.memory)),
-      );
-      parts.append(row);
-    }
-    const facts = serviceFacts(current, r, selected ? null : check);
+    const updates = selected ? null : check;
+    const multi = names.size > 1;
+    const focused = pane.contains(document.activeElement)
+      ? document.activeElement
+      : null;
+    const parts = multi
+      ? componentTable(names, r.details, updates, open)
+      : null;
+    const facts = serviceFacts(current, r, updates, multi);
     const scheduled = serviceKind(current) === "cron";
     if (scheduled && !s.historical && !selected && app.canManage) {
       run ??= cronRuns(s.name);
@@ -3078,16 +3287,34 @@ async function serviceWindow(s, event) {
       run?.close();
       run = null;
     }
-    replaceWindowContent(
-      pane,
-      ...(scheduled ? [schedulePanel(current, run, selected)] : []),
-      toolbar,
-      cs.length
-        ? charts
-        : dom("div", "empty", "No resource samples in this range."),
-      parts,
-      facts,
-    );
+    const contents = [];
+    if (scheduled)
+      contents.push(schedulePanel(current, run, selected, restart, open));
+    if (scheduled && !cs.length && !selected) {
+      const empty = disclosure(
+        open,
+        "resources",
+        "Resource history · No samples in " + range,
+      );
+      empty.className = "idle-history";
+      empty.append(toolbar);
+      contents.push(empty);
+    } else {
+      contents.push(
+        toolbar,
+        cs.length
+          ? charts
+          : dom("div", "empty", "No resource samples in this range."),
+      );
+    }
+    if (parts) contents.push(parts);
+    replaceWindowContent(pane, ...contents, facts);
+    // A reused action can leave the pane before replaceWindowContent captures focus.
+    if (focused?.isConnected && focused !== document.activeElement)
+      focused.focus({ preventScroll: true });
+    atLabel.hidden = selected == null;
+    atLabel.textContent =
+      selected == null ? "" : sampleDate.format((sample.at || selected) * 1000);
     renderTimeline();
     const pinnedChart =
       selected != null &&
@@ -3514,6 +3741,7 @@ function dockSnapshot() {
     focus: focusedPane,
     expanded: expandedChat,
     height: chatHeight,
+    draftOpen: $(".assistant").classList.contains("draft-open"),
     explicitDraft,
     threads,
   };
@@ -3581,6 +3809,10 @@ function restoreDock() {
     renderChatList();
   }
   expandedChat = state?.expanded === true;
+  $(".assistant").classList.toggle(
+    "draft-open",
+    state?.draftOpen ?? !!savedView.prompt,
+  );
   const height = Number(readChatPreference("height") ?? state?.height);
   if (Number.isFinite(height) && height > 0) {
     chatHeight = height;
@@ -3634,6 +3866,7 @@ function recentSplitChat() {
 }
 function renderDock() {
   const dock = $(".assistant");
+  dock.classList.toggle("draft-only", paneIDs.length === 1 && !paneIDs[0]);
   dock.classList.toggle("chat-expanded", expandedChat);
   dock.classList.toggle("chat-split", paneIDs.length === 2);
   function place(el, id, w) {
@@ -3687,6 +3920,21 @@ function draftPane() {
   $("#prompt").focus();
 }
 $("#compose-tab").onclick = draftPane;
+function openDraft() {
+  $(".assistant").classList.add("draft-open");
+  saveView();
+}
+$("#prompt").addEventListener("focus", openDraft);
+$("#compact-recents").onclick = () => {
+  openDraft();
+  $("#recent").click();
+  $("#recent").focus();
+};
+$("#fold-chat").onclick = () => {
+  $(".assistant").classList.remove("draft-open");
+  $("#compact-recents").focus({ preventScroll: true });
+  saveView();
+};
 for (const event of ["pointerdown", "focusin"])
   $("#chat-stage").addEventListener(event, (e) => {
     const el = e.target.closest(".chat-sheet");
@@ -4450,6 +4698,7 @@ async function boot() {
     if (e.status === 403) {
       $(".assistant").hidden = true;
     }
+    $(".assistant").classList.remove("draft-only");
     $("#chats").textContent = e.message;
     $("#prompt").disabled = true;
   }

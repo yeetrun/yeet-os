@@ -1,12 +1,26 @@
-{ lib, buildGo127Module }:
-buildGo127Module (finalAttrs: {
+{ lib, buildGo127Module, buildPackages, fetchurl }:
+let
+  # Remove when the shared NixOS 26.11 pin includes Go 1.27.5.
+  go = buildPackages.go_1_27;
+  buildYeet = if lib.versionAtLeast go.version "1.27.5" then buildGo127Module
+    else buildGo127Module.override {
+      go = go.overrideAttrs {
+        version = "1.27.5";
+        src = fetchurl {
+          url = "https://go.dev/dl/go1.27.5.src.tar.gz";
+          hash = "sha256-cri6xmlmaxpycG8HA7q/iTbzFhg6/UzcR5rbKlmzR3k=";
+        };
+      };
+    };
+in
+buildYeet (finalAttrs: {
   pname = "yeet";
   version = lib.trim (builtins.readFile ./VERSION);
   src = lib.fileset.toSource {
     root = ./.;
     fileset = lib.fileset.unions [ ./cmd ./pkg ./tools/connect-client ./go.mod ./go.sum ./README.md ./website/docs ];
   };
-  vendorHash = "sha256-dU4+yiWu2gqtYEJbh8kkmpDM2xroTRHBmAE1xr+9urM=";
+  vendorHash = "sha256-pScVvKrHVijj3hbx6SxgdaBrRv4snMyVWsW1UNlNVx8=";
   subPackages = [ "cmd/catch" "cmd/yeet" "cmd/yeet-enroll" "cmd/yeet-dashboard" ];
   # Ship a matching workstation helper with the dashboard. The Mac builds the
   # small AppKit launcher locally and uses the operator's installed Yeet CLI.

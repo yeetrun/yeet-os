@@ -398,21 +398,25 @@ Open the HTTPS root of your Catch node's full MagicDNS name. Yeet OS serves the
 dashboard on TCP 443. Allow your workstation to reach that port in the tailnet
 policy. Catch checks the same application grants used by the CLI.
 
-Select a point on the host CPU or memory chart to sort services by usage at that instant. **Peak CPU** selects the busiest CPU sample in the current range. Hover over a chart to see the sample time, or select the point to pin it. Select **Back to live** beside the range controls to clear the selection. Each service opens
+Press `/` to focus **Find a service**. Exact names come first, followed by prefixes, substrings and fuzzy matches. Use the arrow keys to highlight a result, Enter to open it and Escape to clear the search.
+
+Select a point on a host chart to sort services by usage at that instant. **Peak CPU** selects the busiest CPU sample in the current range. **Down** sorts by ingress and **Up** by egress across all service interfaces. The snapshot time and sort stay above the table as you scroll. Storage and service status remain live. Select **Back to live** above the table or beside the range controls to clear the selection.
+
+Each service opens
 in a movable window with its component breakdown, history, addresses and logs.
 The service overview has its own **3m**, **1h**, **24h**, and **Peak CPU** controls. Its chart range and selected sample are independent of the host dashboard.
 Drag the title bar or a blank area to move the window. Service actions are on
-the right side of the tab bar. On a live Compose service’s Overview, **Check for updates** beside the image names compares the running containers with their upstream images. The result lists available updates and any containers the registry check could not resolve. Pin a service from
+the right side of the tab bar. For a Compose service with multiple containers, expand a component name in **Overview** to see its image. In the live view, **Check for updates** compares the running containers with their upstream images. The result lists available updates and any containers the registry check could not resolve. Pin a service from
 its window when its tailnet peer has a working HTTPS endpoint. Hover or focus a service row to reveal **↗** beside its name and open that endpoint in a new tab. Touchscreens show the link directly. Hover or focus a network badge to see its IP addresses. Select a badge with one address to copy it, or choose an address from a badge with several. The addresses stay visible after copying. Hover another badge to switch.
 
-Scheduled jobs show their timer state, calendar, next run and last trigger in Overview. A recorded execution result appears when systemd has one. Select **Run now…** and confirm the job name to start one execution alongside its regular schedule. **Recent runs** shows the last five scheduled or manual executions retained in the host journal. Select a timestamp to expand that execution’s output (up to 120 journal entries). Output refreshes while the run is active. Starting a run, listing recent runs, and opening their output require `manage`. Calendar expressions use host time. Run timestamps use the browser’s time zone. Resource charts appear for metrics with samples in the selected range.
+For scheduled jobs, **Overview** shows the next run and last trigger in your browser’s time zone. Expand **Timer details** to inspect the timer state and host calendar or restart the timer. A recorded execution result appears when systemd has one. Select **Run now…** and confirm the job name to start one execution alongside its regular schedule. **Recent runs** shows the last five scheduled or manual executions retained in the host journal. Select a timestamp to expand that execution’s output (up to 120 journal entries). Output refreshes while the run is active. Starting a run, listing recent runs, and opening their output require `manage`. When there are no samples, expand **Resource history** to choose another range.
 
 The host checks the Dashboard Icons catalog daily and caches artwork locally when first displayed.
 A service name or an unambiguous container image name can identify the app. Services without a match use their runtime icon.
 
 Service rows label exceptional states. **Filters** groups choices by type,
 status, and whether the service has a web UI or is pinned.
-Hover or focus either traffic header to reveal its settings gear. The gear switches units for both columns. **Rate** shows ingress and egress per second. **Total** shows bytes accumulated
+On narrow screens, choose **CPU & RAM**, **Traffic** or **Uptime & disk** above the list. Under **Traffic**, the **Rate** and **Total** controls apply to both directions. On wide screens, hover or focus either traffic header to reveal the same controls under its settings gear. **Rate** shows ingress and egress per second. **Total** shows bytes accumulated
 by the current interfaces or unit accounting at the selected sample. Both
 columns and the service traffic charts follow this switch. Replacing an
 interface or restarting its accounting can reset the total.
@@ -432,6 +436,7 @@ show average bytes per second between samples. Sources are container network
 namespaces, guest TAPs and systemd IP accounting where available. A dash
 indicates an unavailable reading. Older samples retain the metrics they recorded.
 
+On narrow screens, tap **Ask Codex…** to expand an empty composer or **Recents** to open the chat list. Collapsing the composer preserves your draft.
 The composer opens independent Codex chats in the operator's service workspace.
 Codex uses the existing host login, instructions and skills. On a fresh host,
 run `codex login` as the `yeet` user. Approve or decline commands in

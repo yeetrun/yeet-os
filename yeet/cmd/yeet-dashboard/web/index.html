@@ -26,7 +26,7 @@
     </header>
     <main>
       <section
-        class="assistant"
+        class="assistant draft-only"
         id="chat-workspace"
         aria-label="Codex workspace"
       >
@@ -35,6 +35,7 @@
             <h2 class="section-title">
               <svg
                 class="codex-icon"
+                id="codex-logo"
                 viewBox="174 174 368 368"
                 aria-hidden="true"
               >
@@ -64,8 +65,17 @@
           </div>
           <div id="chats"></div>
         </aside>
+        <button id="compact-recents" type="button">Recents</button>
         <div class="chat-work">
           <div class="workspace-tools">
+            <button
+              id="fold-chat"
+              class="workspace-tool"
+              aria-label="Collapse new chat"
+              title="Collapse new chat"
+            >
+              <svg viewBox="0 0 24 24"><path d="m5 15 7-7 7 7" /></svg>
+            </button>
             <button
               id="split-chat"
               class="workspace-tool"
@@ -106,6 +116,13 @@
               >
               <div id="draft-transcript" class="conversation" hidden></div>
               <form id="composer">
+                <svg
+                  class="compact-logo"
+                  viewBox="0 0 20 20"
+                  aria-hidden="true"
+                >
+                  <use href="#codex-logo" width="20" height="20" />
+                </svg>
                 <textarea
                   id="prompt"
                   rows="2"
@@ -245,13 +262,29 @@
               spellcheck="false"
             />
             <kbd aria-hidden="true">/</kbd>
+            <span class="sr-only" role="status" id="search-target"></span>
           </label>
           <div class="toolbar">
             <span id="service-filters"></span>
             <button id="events" title="Recent service changes">Activity</button>
           </div>
         </div>
+        <div class="metric-chooser">
+          <div class="switch" role="group" aria-label="Service columns">
+            <button data-pair="resources">CPU &amp; RAM</button>
+            <button data-pair="traffic">Traffic</button>
+            <button data-pair="capacity">Uptime &amp; disk</button>
+          </div>
+          <div class="switch" role="group" aria-label="Traffic display">
+            <button data-traffic="rate">Rate</button>
+            <button data-traffic="total">Total</button>
+          </div>
+        </div>
         <div class="table-wrap">
+          <div id="snapshot" hidden>
+            <div role="status"><strong></strong><span></span></div>
+            <button>Back to live</button>
+          </div>
           <table>
             <thead>
               <tr>
