@@ -21,9 +21,15 @@ behavior supported by these changes. Cite the exact source ID of the strongest e
 for each bullet, preferably a manual paragraph. This citation is for review only.
 Describe current behavior in the present tense. Never infer prior behavior, comparisons,
 performance trends, the absence of required actions, or anything from deleted lines.
-Write 1-3 short bullets in plain English, about 30 words each. A single fix gets exactly
-one bullet. Combine overlapping changes and never repeat a point. Do not describe the
-implementation behind a documented change. Say "the dashboard" for the user interface.
+Write 1-3 short bullets in plain English with one topic per bullet, about 30 words
+each. A single fix gets exactly one bullet. First summarize the manual paragraphs.
+They determine which feature each change belongs to. Next, consider commit titles
+only for additional topics missing from the manual. Split titles into separate
+claims at clause boundaries. Discard each claim already covered by the manual.
+Never carry a subject across clauses. If the affected feature is unclear, omit
+the ambiguous claim. Do not repeat a point or infer details from a title.
+Do not describe the implementation behind a documented change. Say "the dashboard"
+for the user interface. Avoid semicolons and use short, direct sentences.
 Include documented upgrade and configuration steps. If a feature requires an upgrade
 or opt-in, give that instruction directly in the first bullet.
 Preserve exact names of commands or settings in backticks. No bullet markers,
@@ -36,34 +42,53 @@ def command(*args):
     return subprocess.check_output(args, cwd=ROOT, text=True, errors="replace").strip()
 
 
+def public_github(path):
+    # Deliberately anonymous, even when gh is signed in to a private repository.
+    url = f"https://api.github.com/repos/{REPO}/{path}"
+    try:
+        with urllib.request.urlopen(url, timeout=30) as response:
+            if response.url != url:
+                sys.exit("Unexpected GitHub redirect. No release notes generated.")
+            return json.load(response)
+    except (OSError, ValueError) as error:
+        sys.exit(f"Cannot read public release history for {REPO}: {error}")
+
+
 def evidence(base, head):
-    command("git", "merge-base", "--is-ancestor", base, head)
-    diff = ["git", "diff", "--no-ext-diff", "--no-textconv", "--unified=0", base, head, "--"]
+    if not re.fullmatch(r"v\d+\.\d+\.\d+", base) or not re.fullmatch(r"[0-9a-f]{40}", head):
+        sys.exit("Expected a stable release tag and a published commit.")
+    comparison = public_github(f"compare/{base}...{head}")
+    if comparison["status"] == "identical":
+        return {}
+    if comparison["status"] != "ahead":
+        sys.exit(f"Published main does not descend from {base}.")
+
+    # Local Git only filters commit IDs by path. All text for the model must
+    # come from the anonymous GitHub response, including for code-only fixes.
     paths = [".", ":!yeet/website/docs/changelog.mdx", ":!yeet/VERSION", ":!docs/release.md",
              ":!tools/prepare-release", ":!tools/publish-release", ":!.github", ":!yeet/.codex",
              ":!yeet/AGENTS.md", ":!yeet/docs/superpowers", ":!*_test.go", ":!*tests/*"]
-    subjects = command("git", "log", "--format=%s", f"{base}..{head}", "--", *paths)
-    sources = {f"commit-{i}": s for i, s in enumerate(subjects[:12000].splitlines()[:200], 1)}
-    manual = command(*diff, "yeet/website/docs", ":!yeet/website/docs/changelog.mdx")
-    added = "\n".join(line[1:] if line.startswith("+") and not line.startswith("+++") else ""
-                      for line in manual.splitlines())
+    start = comparison["base_commit"]["sha"]
+    eligible = set(command("git", "log", "--format=%H", f"{start}..{head}", "--", *paths).splitlines())
+    sources = {}
+    for item in reversed(comparison["commits"]):
+        if item["sha"] in eligible:
+            title = item["commit"]["message"].partition("\n")[0].strip()
+            if title:
+                sources[f"commit-{len(sources)+1}"] = title[:300]
+            if len(sources) == 100:
+                break
+    manual = []
+    for file in comparison["files"]:
+        name = file["filename"]
+        if (name.startswith("yeet/website/docs/") and name.endswith((".md", ".mdx"))
+                and name != "yeet/website/docs/changelog.mdx"):
+            manual.append("\n".join(line[1:] if line.startswith("+") else ""
+                                    for line in file.get("patch", "").splitlines()))
+    added = "\n\n".join(manual)
     for paragraph in re.split(r"\n{2,}", added.strip()[:30000])[:300]:
         if paragraph:
             sources[f"manual-{len(sources)+1}"] = " ".join(paragraph.split())
-    # Prefer operator-facing changes to implementation details. For undocumented
-    # releases include code excerpts as evidence in addition to commit subjects.
-    if added.strip():
-        return sources
-    patch = command(*diff, *paths, ":!yeet/website/docs", ":!*.lock", ":!*lock.json", ":!*.sum", ":!*.min.*")
-    if not patch:
-        return {}
-    budget = 60000
-    for part in re.split(r"^diff --git ", patch, flags=re.M)[1:301]:
-        if budget <= 0:
-            break
-        excerpt = part[:min(5000, budget)]
-        sources[f"diff-{len(sources)+1}"] = excerpt
-        budget -= len(excerpt)
     return sources
 
 
@@ -140,7 +165,7 @@ def main():
     parser.add_argument("version", nargs="?", help="X.Y.Z (defaults to the next patch)")
     parser.add_argument("--preview", action="store_true", help="print the proposed entry without writing")
     args = parser.parse_args()
-    base = command("gh", "release", "view", "--repo", REPO, "--json", "tagName", "--jq", ".tagName")
+    base = public_github("releases/latest")["tag_name"]
     current = VERSION.read_text().strip()
     original = CHANGELOG.read_text()
     first = re.search(r"^### (\S+)", original, re.M)
@@ -150,14 +175,11 @@ def main():
     version = args.version or f"{major}.{minor}.{patch + 1}"
     if version_tuple(version) <= (major, minor, patch):
         sys.exit(f"Choose a version newer than {base}.")
-    head = command("gh", "api", f"repos/{REPO}/commits/main", "--jq", ".sha")
+    head = public_github("git/ref/heads/main")["object"]["sha"]
     if command("git", "rev-parse", "HEAD") != head:
         sys.exit("Prepare from current published main. Land the feature changes first.")
     print(f"Generating v{version} from {base}..{head[:12]}", file=sys.stderr)
-    start = command("gh", "api", f"repos/{REPO}/commits/{base}", "--jq", ".sha")
-    if start == head:
-        sys.exit(f"No changes since {base}.")
-    changes = evidence(start, head)
+    changes = evidence(base, head)
     if not changes:
         sys.exit(f"No product changes since {base}. No files changed.")
     notes = checked_notes(changes, generate(changes))

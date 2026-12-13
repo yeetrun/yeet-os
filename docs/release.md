@@ -2,9 +2,11 @@
 
 ## Prepare the release
 
-Land the changes on main first. From an up-to-date checkout with tags, run `tools/prepare-release` with GitHub CLI signed in and `OPENAI_API_KEY` set. It bumps `yeet/VERSION` for both the OS and CLI and drafts the website changelog. The default is the next patch. Pass a version such as `1.0.0` for a different bump. Use `--preview` to generate without writing.
+Land the changes on main first. From an up-to-date checkout with full history, run `tools/prepare-release` with `OPENAI_API_KEY` set. It bumps `yeet/VERSION` for both the OS and CLI and drafts the website changelog. The default is the next patch. Pass a version such as `1.0.0` for a different bump. Use `--preview` to generate without writing.
 
-The tool compares the latest published stable GitHub release with public main. It sends commit subjects and manual additions to OpenAI's GPT-5.4 mini, with code excerpts when there are no manual additions. Inputs are size limited and exclude the changelog and uncommitted edits. The website never needs an API key. If the model finds no user-facing changes, preparation stops.
+The tool reads the latest stable release, main revision and comparison anonymously from public GitHub. Local Git checks the revision and filters commit IDs by path. Only public commit titles and additions to Markdown pages in `yeet/website/docs/` (excluding the changelog) go to OpenAI's GPT-5.4 mini as evidence. The generator excludes commit bodies, source patches and local edits. For changes without manual updates, write descriptive commit titles since those are the only evidence available.
+
+If public history is unavailable or the model finds no user-facing changes, preparation stops before writing either file. The website never needs an API key. Publishing still requires a signed-in GitHub CLI.
 
 Review the printed sources and the diff in `yeet/website/docs/changelog.mdx`. Check the claims and any required upgrade steps against the release range, especially for large changes where the excerpts may omit details. Edit the draft in place if needed. Test and land both files on main, then create and push an annotated tag matching the version, prefixed with `v`.
 

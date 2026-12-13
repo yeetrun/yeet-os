@@ -19,9 +19,10 @@ from system_build import FACTS, build_system
 
 
 class UpdateTests(unittest.TestCase):
-    def test_release_evidence_excludes_publishing_and_uncommitted_changes(self):
+    def test_release_model_only_receives_public_titles_and_manual_additions(self):
         script = Path(update.__file__).resolve().parents[1] / "tools/prepare-release"
-        evidence = runpy.run_path(str(script))["evidence"]
+        tool = runpy.run_path(str(script))
+        evidence = tool["evidence"]
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             evidence.__globals__["ROOT"] = root
@@ -30,25 +31,67 @@ class UpdateTests(unittest.TestCase):
             self.enterContext(env)
 
             def git(*args):
-                run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
-                     "-c", "commit.gpgsign=false", *args], cwd=root, check=True, capture_output=True)
+                return run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                            "-c", "commit.gpgsign=false", *args], cwd=root, check=True,
+                           text=True, capture_output=True).stdout.strip()
 
             git("init")
             git("commit", "--allow-empty", "-m", "Previous version")
+            base = git("rev-parse", "HEAD")
             (root / "tools").mkdir()
             (root / "tools/publish-release").write_text("internal")
             git("add", ".")
             git("commit", "-m", "Website sync")
-            self.assertFalse(evidence("HEAD~1", "HEAD"))
+            sync = git("rev-parse", "HEAD")
             (root / "feature.py").write_text("public_change = True\n")
             git("add", ".")
-            git("commit", "-m", "New capability")
+            git("commit", "-m", "Local title")
+            head = git("rev-parse", "HEAD")
             (root / "feature.py").write_text("local change")
-            sources = json.dumps(evidence("HEAD~2", "HEAD"))
-            self.assertIn("public_change", sources)
-            self.assertIn("New capability", sources)
-            self.assertNotIn("Website sync", sources)
-            self.assertNotIn("local change", sources)
+            comparison = {
+                "status": "ahead", "base_commit": {"sha": base},
+                "commits": [
+                    {"sha": sync, "commit": {"message": "Website sync"}},
+                    {"sha": head, "commit": {"message": "Public title\n\nCommit body"}},
+                ],
+                "files": [
+                    {"filename": "feature.py", "patch": "+public_change = True"},
+                    {"filename": "yeet/website/docs/changelog.mdx", "patch": "+Old release"},
+                ],
+            }
+            self.enterContext(patch.dict(os.environ, OPENAI_API_KEY="test-key", GH_TOKEN="private"))
+            expected = {"commit-1": "Public title"}
+
+            def respond(request, timeout):
+                if isinstance(request, str):
+                    self.assertEqual(request, f"https://api.github.com/repos/yeetrun/yeet-os/compare/v1.0.0...{head}")
+                    result = io.BytesIO(json.dumps(comparison).encode())
+                    result.url = request
+                    return result
+                self.assertEqual(request.full_url, "https://api.openai.com/v1/responses")
+                payload = json.loads(request.data)
+                self.assertEqual(json.loads(payload["input"]), expected)
+                self.assertFalse(payload["store"])
+                content = {"type": "output_text", "text": '{"bullets":[]}'}
+                return io.BytesIO(json.dumps({"status": "completed", "output": [
+                    {"type": "message", "content": [content]},
+                ]}).encode())
+
+            with patch("urllib.request.urlopen", side_effect=respond) as calls:
+                tool["generate"](evidence("v1.0.0", head))
+                comparison["files"].append({"filename": "yeet/website/docs/cli/example.mdx",
+                                            "patch": "@@ -1 +1 @@\n-Removed\n+Public manual"})
+                expected["manual-2"] = "Public manual"
+                tool["generate"](evidence("v1.0.0", head))
+                self.assertEqual(calls.call_count, 4)
+
+    def test_release_stops_if_public_github_is_unavailable(self):
+        script = Path(update.__file__).resolve().parents[1] / "tools/prepare-release"
+        tool = runpy.run_path(str(script))
+        with patch("sys.argv", [str(script)]), patch("urllib.request.urlopen", side_effect=OSError("offline")) as get:
+            with self.assertRaisesRegex(SystemExit, "Cannot read public release history"):
+                tool["main"]()
+            get.assert_called_once_with("https://api.github.com/repos/yeetrun/yeet-os/releases/latest", timeout=30)
 
     def test_gc_preserves_live_staged_and_rollback_generations(self):
         with tempfile.TemporaryDirectory() as tmp:
