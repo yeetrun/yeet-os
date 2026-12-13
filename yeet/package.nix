@@ -20,7 +20,7 @@ buildYeet (finalAttrs: {
     root = ./.;
     fileset = lib.fileset.unions [ ./cmd ./pkg ./tools/connect-client ./go.mod ./go.sum ./README.md ./website/docs ];
   };
-  vendorHash = "sha256-T2nV0VXHhOgwYEQGmFo9L99Sg/nyeyDnPcH4ouYjZfk=";
+  vendorHash = "sha256-pwR3ZOo+7R9hA5qXmrJmNPJ6YRTr0K1xwt20v90hLx4=";
   subPackages = [ "cmd/catch" "cmd/yeet" "cmd/yeet-enroll" "cmd/yeet-dashboard" ];
   # Ship a matching workstation helper with the dashboard. The Mac builds the
   # small AppKit launcher locally and uses the operator's installed Yeet CLI.
