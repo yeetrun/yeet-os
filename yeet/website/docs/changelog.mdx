@@ -5,6 +5,10 @@ description: Release notes for users deciding whether to install or upgrade.
 
 ## December 13, 2026
 
+### v0.12.27
+
+- The dashboard can now show ingress and egress for Catch and native services even when the host disables IP accounting by default. Upgrade Yeet OS for Catch, and redeploy existing native services to enable it. On supported kernels, totals start when accounting begins and rates appear after two samples.
+
 ### v0.12.26
 
 - The dashboard now shows ingress and egress rates and totals for Compose services whose containers share a network namespace. It counts each shared namespace once. Upgrade the host running the service to start collecting these readings.
