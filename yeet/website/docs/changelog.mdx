@@ -5,6 +5,12 @@ description: Release notes for users deciding whether to install or upgrade.
 
 ## December 13, 2026
 
+### v0.12.30
+
+- The dashboard keeps your host filter when a background refresh finishes. If one host’s activity feed fails, you can still see events from the others.
+- When a release lookup fails, `yeet upgrade check` labels cached results. `yeet upgrade` reports the error and leaves your CLI in place, even with `--force`.
+- For standalone Linux hosts, `yeet upgrade check` only recommends an update when it finds a newer Catch bundle for your architecture and its matching checksum.
+
 ### v0.12.29
 
 - Existing standalone Linux hosts on AMD64 and ARM64 can now use Catch and the dashboard from the same stable release as Yeet OS. Run `yeet upgrade check` on your workstation, then install the matching bundle as root over direct SSH.
