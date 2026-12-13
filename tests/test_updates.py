@@ -6,6 +6,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
 from subprocess import CalledProcessError, CompletedProcess, run
 from unittest.mock import patch
@@ -16,6 +17,37 @@ from system_build import FACTS, build_system
 
 
 class UpdateTests(unittest.TestCase):
+    def test_release_evidence_excludes_publishing_and_uncommitted_changes(self):
+        script = Path(update.__file__).resolve().parents[1] / "tools/prepare-release"
+        evidence = runpy.run_path(str(script))["evidence"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            evidence.__globals__["ROOT"] = root
+            env = patch.dict(os.environ, {k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
+                             clear=True)
+            self.enterContext(env)
+
+            def git(*args):
+                run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                     "-c", "commit.gpgsign=false", *args], cwd=root, check=True, capture_output=True)
+
+            git("init")
+            git("commit", "--allow-empty", "-m", "Previous version")
+            (root / "tools").mkdir()
+            (root / "tools/publish-release").write_text("internal")
+            git("add", ".")
+            git("commit", "-m", "Website sync")
+            self.assertFalse(evidence("HEAD~1", "HEAD"))
+            (root / "feature.py").write_text("public_change = True\n")
+            git("add", ".")
+            git("commit", "-m", "New capability")
+            (root / "feature.py").write_text("local change")
+            sources = json.dumps(evidence("HEAD~2", "HEAD"))
+            self.assertIn("public_change", sources)
+            self.assertIn("New capability", sources)
+            self.assertNotIn("Website sync", sources)
+            self.assertNotIn("local change", sources)
+
     def test_gc_preserves_live_staged_and_rollback_generations(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -140,6 +172,30 @@ class UpdateTests(unittest.TestCase):
             update.metadata(None, Path("unused"))
         fetch.assert_not_called()
 
+    def test_release_notes_preserve_history_and_only_publish_the_new_entry(self):
+        tools = Path(update.__file__).resolve().parents[1] / "tools"
+        prepare = runpy.run_path(str(tools / "prepare-release"))
+        check = runpy.run_path(str(tools / "publish-release"))["check_changelog"]
+        old = "---\ntitle: Changelog\n---\n\n## May 1, 2026\n\n### v1.2.2\n\n- Previous release.\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "changelog.mdx")
+            for day in (1, 2):
+                entry = "### v1.2.3\n\n- New feature.\n- Run `yeet upgrade`."
+                result = prepare["insert_entry"](old, date(2026, 5, day), entry)
+                self.assertEqual(result.count("\n## May "), day)
+                self.assertTrue(result.endswith("### v1.2.2\n\n- Previous release.\n"))
+                path.write_text(result)
+                self.assertEqual(check(path, "v1.2.3"), "- New feature.\n- Run `yeet upgrade`.")
+
+    def test_generated_notes_reject_missing_evidence_and_active_mdx(self):
+        tools = Path(update.__file__).resolve().parents[1] / "tools"
+        check = runpy.run_path(str(tools / "prepare-release"))["checked_notes"]
+        for bullets in ([], [{"source": "unknown", "text": "A claim."}],
+                        [{"source": "manual-1", "text": "Run {code()}."}],
+                        [{"source": "manual-1", "text": "A fix.\n### v2.0.0"}]):
+            with self.assertRaises(SystemExit):
+                check({"manual-1": "A fix."}, bullets)
+
     def test_publisher_rejects_a_stale_or_out_of_order_changelog(self):
         repo = Path(update.__file__).resolve().parents[1]
         check = runpy.run_path(str(repo / "tools/publish-release"))["check_changelog"]
@@ -150,6 +206,9 @@ class UpdateTests(unittest.TestCase):
             for tag in ("v1.2.4", "v1.2.2"):
                 with self.assertRaisesRegex(SystemExit, "first release"):
                     check(path, tag)
+            path.write_text("## Today\n\n### v1.2.3\n\n### v1.2.2\n\n- Older notes.\n")
+            with self.assertRaisesRegex(SystemExit, "Missing changelog"):
+                check(path, "v1.2.3")
 
     def test_website_sync_only_runs_after_successful_publication(self):
         repo = Path(update.__file__).resolve().parents[1]

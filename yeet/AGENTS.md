@@ -173,8 +173,9 @@ If `AGENTS.local.md` exists, read it and merge its instructions with this file.
   should include the tests run and any user-facing behavior or CLI impacts.
 
 ## Release & Tagging Process
-- Find the latest `vX.Y.Z` tag and bump the patch version.
-- Update `website/docs/changelog.mdx` with a new date section and 1-3
+- After landing the changes, run `tools/prepare-release` from the repository
+  root to bump the version and generate release notes from the last stable release.
+- Review the generated `website/docs/changelog.mdx` entry for the date and 1-3
   user-facing bullets for the release. The latest release entry must stand
   alone for someone installing or upgrading.
 - For a feature release, lead with the capability and its user benefit. Explain

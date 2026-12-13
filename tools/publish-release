@@ -4,6 +4,7 @@
 import argparse
 import hashlib
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -57,9 +58,14 @@ def release_files(directory, version):
 
 
 def check_changelog(path, tag):
-    heading = next((line for line in path.read_text().splitlines() if line.startswith("### ")), "")
-    if heading.strip() != f"### {tag}":
+    changelog = path.read_text()
+    heading = re.search(r"^### (.*)$", changelog, re.M)
+    if not heading or heading[1].strip() != tag:
         sys.exit(f"The first release in {path} must be {tag}")
+    notes = re.split(r"^#{2,3} ", changelog[heading.end():], maxsplit=1, flags=re.M)[0].strip()
+    if not notes.startswith("- ") or not notes[2:].strip():
+        sys.exit(f"Missing changelog bullets for {tag}")
+    return notes
 
 
 def publish(tag):
@@ -74,12 +80,12 @@ def publish(tag):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
-    parser.add_argument("notes", type=Path)
+    parser.add_argument("notes", type=Path, nargs="?", help="override the tagged changelog for GitHub")
     parser.add_argument("--check", action="store_true", help="verify local files only")
     args = parser.parse_args()
     version = (ROOT / "VERSION").read_text().strip()
     tag = "v" + version
-    check_changelog(ROOT / "yeet/website/docs/changelog.mdx", tag)
+    notes = check_changelog(ROOT / "yeet/website/docs/changelog.mdx", tag)
     files = release_files(args.directory, version)
     print(f"Verified {len(files)} release files for {tag}.", flush=True)
     if args.check:
@@ -90,8 +96,9 @@ def main():
     view = [*gh, "view", tag, *repo, *flags]
     result = subprocess.run(view, capture_output=True, text=True)
     if result.returncode:
+        body = ["--notes-file", args.notes] if args.notes else ["--notes", notes]
         subprocess.run([*gh, "create", tag, *repo, "--verify-tag", "--draft",
-                        "--title", f"Yeet {tag}", "--notes-file", args.notes], check=True)
+                        "--title", f"Yeet {tag}", *body], check=True)
     elif not json.loads(result.stdout)["isDraft"]:
         sys.exit(f"{tag} is already public")
     subprocess.run([*gh, "upload", tag, *repo, "--clobber",
