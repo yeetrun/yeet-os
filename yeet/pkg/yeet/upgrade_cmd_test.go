@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -190,6 +191,22 @@ func TestHandleUpgradeCheckUsesProjectHostsByDefault(t *testing.T) {
 	}
 	if strings.Join(gotHosts, ",") != "catch-a,catch-b,current" {
 		t.Fatalf("hosts = %#v", gotHosts)
+	}
+}
+
+func TestUpgradeMissingTargetFails(t *testing.T) {
+	old := fetchGitHubReleaseByTagFn
+	t.Cleanup(func() { fetchGitHubReleaseByTagFn = old })
+	fetchGitHubReleaseByTagFn = func(string) (githubRelease, error) {
+		return githubRelease{}, errors.New("release not found")
+	}
+	var out bytes.Buffer
+	report := buildUpgradeReport(t.Context(), upgradeCheckRequest{
+		Local: buildinfo.Info{Version: "v1.2.2"}, TargetVersion: "v1.2.3",
+	})
+	err := runUpgrade(&out, &out, cli.UpgradeFlags{Yes: true}, report)
+	if err == nil || !strings.Contains(err.Error(), "release not found") || strings.Contains(out.String(), "No upgrades") {
+		t.Fatalf("failed lookup reported as success: err=%v output=%q", err, out.String())
 	}
 }
 

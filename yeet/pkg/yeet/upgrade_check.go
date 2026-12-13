@@ -38,6 +38,7 @@ type upgradeCheckRequest struct {
 
 type upgradeReport struct {
 	Latest        releaseCacheEntry  `json:"latest"`
+	CacheWarning  string             `json:"cacheWarning,omitempty"`
 	Local         upgradeComponent   `json:"local"`
 	Catch         []upgradeComponent `json:"catch,omitempty"`
 	Force         bool               `json:"force,omitempty"`
@@ -90,7 +91,13 @@ func buildUpgradeReport(ctx context.Context, req upgradeCheckRequest) upgradeRep
 		latest.Nightly = true
 	}
 	report := upgradeReport{Latest: latest, Force: req.Force, Nightly: req.Nightly, TargetVersion: strings.TrimSpace(req.TargetVersion)}
-	report.Local = classifyLocalUpgrade(req.Local, latest, latestErr, req.Force)
+	// A failed refresh can still supply a cached comparison for "upgrade check".
+	// Preserve the lookup error so installation never selects a stale target.
+	if latestErr != nil && latest.Tag != "" {
+		report.CacheWarning = fmt.Sprintf("release lookup failed: %v", latestErr)
+		latestErr = nil
+	}
+	report.Local = classifyLocalUpgrade(req.Local, latest, latestErr, req.Force && report.CacheWarning == "")
 	for _, host := range req.Hosts {
 		report.Catch = append(report.Catch, checkCatchUpgrade(ctx, host, latest))
 	}
@@ -108,7 +115,10 @@ func classifyLocalUpgrade(local buildinfo.Info, latest releaseCacheEntry, latest
 	row := upgradeComponent{Name: "yeet", Current: local.Version, Latest: latest.Tag}
 	if latestErr != nil || latest.Tag == "" {
 		row.Status = upgradeStatusUnknown
-		row.Reason = errorString(latestErr)
+		row.Reason = "release information unavailable"
+		if latestErr != nil {
+			row.Reason = latestErr.Error()
+		}
 		return row
 	}
 	if force {
@@ -140,28 +150,46 @@ func checkCatchUpgrade(ctx context.Context, host string, latest releaseCacheEntr
 	row.Current = info.Version
 	row.InstallUser = info.InstallUser
 	row.InstallHost = info.InstallHost
-	row.Status = upgradeStatusHostManaged
-	row.Reason = "on Yeet OS use sudo yeet-os upgrade"
 	base, _, _ := strings.Cut(info.Version, "+")
 	// Standalone releases before the OS transition lacked the explicit field.
-	if info.Standalone || buildinfo.CompareSemver(base, "v0.12.0") < 0 {
-		row.Reason = "standalone Linux, update on the host"
-		if latest.Nightly || latest.Tag == "" || !hasStandaloneBundle(latest, info.GOARCH) {
-			return row
-		}
+	if !info.Standalone && buildinfo.CompareSemver(base, "v0.12.0") >= 0 {
+		row.Status = upgradeStatusHostManaged
+		row.Reason = "on Yeet OS use sudo yeet-os upgrade"
+		return row
+	}
+	return classifyStandaloneUpgrade(row, base, info.GOARCH, latest)
+}
+
+func classifyStandaloneUpgrade(row upgradeComponent, base, arch string, latest releaseCacheEntry) upgradeComponent {
+	row.Status = upgradeStatusHostManaged
+	switch {
+	case latest.Tag == "":
+		row.Status = upgradeStatusUnknown
+		row.Reason = "release information unavailable"
+	case latest.Nightly || (buildinfo.Info{Version: latest.Tag}).ReleaseChannel() != buildinfo.ChannelStable:
+		row.Reason = "standalone Linux requires a stable release"
+	case !hasStandaloneBundle(latest, arch):
+		row.Reason = "no matching standalone Linux bundle and checksum"
+	case (buildinfo.Info{Version: base}).ReleaseChannel() != buildinfo.ChannelStable:
+		row.Status = upgradeStatusUnknown
+		row.Reason = "cannot compare the installed Catch version"
+	default:
 		row.Latest = latest.Tag
 		row.Status = classifyUpgradeVersion(base, latest)
+		if row.Status == upgradeStatusUpdateAvailable {
+			row.Reason = "standalone Linux, update on the host"
+		}
 	}
 	return row
 }
 
 func hasStandaloneBundle(latest releaseCacheEntry, arch string) bool {
-	for _, asset := range latest.Assets {
-		if asset.Name == "catch-linux-"+arch+".tar.gz" {
-			return true
-		}
+	archive, checksum, err := catchReleaseAssetNames("linux", arch)
+	if err != nil {
+		return false
 	}
-	return false
+	_, _, err = resolveReleaseAssetURLs(latest.Assets, archive, checksum)
+	return err == nil
 }
 
 func classifyUpgradeVersion(current string, latest releaseCacheEntry) upgradeStatus {
@@ -212,17 +240,11 @@ func fetchUpgradeLatest(ctx context.Context, channel buildinfo.Channel, now time
 		entry.Nightly = true
 	}
 	if err := ctx.Err(); err != nil {
-		if entry.Tag != "" {
-			return entry, nil
-		}
 		return releaseCacheEntry{}, err
 	}
 	rel, err := fetchGitHubReleaseFn(nightly)
 	if err != nil {
-		if entry.Tag != "" {
-			return entry, nil
-		}
-		return releaseCacheEntry{}, err
+		return entry, err
 	}
 	entry = releaseCacheEntry{Tag: rel.TagName, PublishedAt: rel.PublishedAt, CheckedAt: now, Assets: rel.Assets, Nightly: nightly}
 	if nightly {
@@ -242,11 +264,4 @@ func fetchUpgradeCatchInfo(ctx context.Context, host string) (serverInfo, error)
 		return serverInfo{}, fmt.Errorf("%s: %w", host, err)
 	}
 	return info, nil
-}
-
-func errorString(err error) string {
-	if err == nil {
-		return ""
-	}
-	return err.Error()
 }

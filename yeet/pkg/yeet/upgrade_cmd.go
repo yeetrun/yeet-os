@@ -71,6 +71,12 @@ func renderUpgradeReport(w io.Writer, report upgradeReport) error {
 	if upgradeReportUsesTarget(report) {
 		versionHeader = "TARGET"
 	}
+	if report.CacheWarning != "" {
+		versionHeader = "CACHED"
+		if _, err := fmt.Fprintln(w, "Using cached data because the "+report.CacheWarning); err != nil {
+			return err
+		}
+	}
 	rows := make([][]string, 0, len(report.Catch)+1)
 	rows = append(rows, upgradeTableRow(report.Local))
 	for _, row := range report.Catch {
@@ -108,6 +114,12 @@ func upgradeTableRow(row upgradeComponent) []string {
 }
 
 func runUpgrade(stdout io.Writer, stderr io.Writer, flags cli.UpgradeFlags, report upgradeReport) error {
+	if report.CacheWarning != "" {
+		return fmt.Errorf("cannot upgrade: %s", report.CacheWarning)
+	}
+	if report.Local.Status == upgradeStatusUnknown {
+		return fmt.Errorf("cannot determine yeet upgrade: %s", report.Local.Reason)
+	}
 	proceed, err := confirmUpgradeIfNeeded(os.Stdin, stdout, stderr, flags, report)
 	if err != nil || !proceed {
 		return err

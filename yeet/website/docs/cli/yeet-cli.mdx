@@ -786,7 +786,9 @@ curl -fsSL https://github.com/yeetrun/yeet-os/releases/latest/download/install.s
 
 From then on, run `yeet upgrade` on your workstation. On a Yeet OS host, run `sudo yeet-os upgrade` to update the host, including its CLI and Catch. To move an existing host to Yeet OS, use the [data disk recovery guide](https://github.com/yeetrun/yeet-os/blob/main/docs/install.md#move-an-existing-yeet-host-to-a-new-ssd).
 
-Use `yeet upgrade check` for a version report. For an existing [standalone Linux host](../getting-started/host-setup#standalone-linux), the report checks for a stable Catch bundle matching the host architecture. Running `yeet upgrade` on your workstation only updates the workstation CLI.
+Use `yeet upgrade check` for a version report. If the release lookup fails, the report labels any saved comparison `CACHED` and includes `cacheWarning` in JSON output. Installing an upgrade requires a successful lookup, even with `--force`.
+
+For an existing [standalone Linux host](../getting-started/host-setup#standalone-linux), the report checks that the stable release includes both a Catch bundle for the host architecture and its SHA-256 checksum. Install available Catch updates on the host. Running `yeet upgrade` on your workstation only updates the workstation CLI.
 
 ### `version`
 

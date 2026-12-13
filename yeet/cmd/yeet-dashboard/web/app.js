@@ -2587,7 +2587,7 @@ async function hostHistory(origin, sample, range, end) {
   );
   return { ...history, sensorIDs };
 }
-async function refresh(inventory, requestedHost, filter = app.hostFilter) {
+async function refresh(inventory, requestedHost, filter) {
   const seq = ++dashboardSerial;
   const local = inventory || (await api("inventory"));
   if (seq !== dashboardSerial) return;
@@ -2650,6 +2650,8 @@ async function refresh(inventory, requestedHost, filter = app.hostFilter) {
   app.nodes = nodes;
   app.multi = sources.length > 1;
   app.host = host;
+  // A filter-only selection can change while a background refresh is in flight.
+  filter ??= app.hostFilter;
   app.hostFilter = filter !== "*" && nodes.has(filter) ? filter : "*";
   const notice = $("#host-notice");
   notice.hidden = !unavailable.length;
@@ -3664,20 +3666,28 @@ async function eventsWindow(event) {
   w.refresh = async () => {
     const scope = serviceScope();
     const nodes = app.nodes;
-    const feeds = await Promise.all(
-      [...nodes]
-        .filter(([origin]) => scope === "*" || scope === origin)
-        .map(async ([origin, node]) => {
-          const events = await api("events", {}, undefined, origin);
-          return (events || []).map((e) => ({ ...e, host: node.label }));
-        }),
+    const sources = [...nodes].filter(
+      ([origin]) => scope === "*" || scope === origin,
+    );
+    const feeds = await Promise.allSettled(
+      sources.map(([origin]) => api("events", {}, undefined, origin)),
     );
     if (nodes !== app.nodes || scope !== serviceScope()) return;
+    const unavailable = [];
     const items = feeds
-      .flat()
+      .flatMap((feed, i) => {
+        const host = sources[i][1].label;
+        if (
+          feed.status === "rejected" ||
+          (feed.value != null && !Array.isArray(feed.value))
+        ) {
+          unavailable.push(host);
+          return [];
+        }
+        return (feed.value || []).map((e) => ({ ...e, host }));
+      })
       .sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
-    const rows = (items || [])
-      .slice()
+    const rows = items
       .reverse()
       .map((e) =>
         dom(
@@ -3691,17 +3701,19 @@ async function eventsWindow(event) {
             activityDescription(e, labels),
         ),
       );
-    w.body.replaceChildren(
-      ...(rows.length
-        ? rows
-        : [
-            dom(
-              "div",
-              "empty",
-              "No service changes since the dashboard started.",
-            ),
-          ]),
-    );
+    if (unavailable.length)
+      rows.unshift(
+        dom(
+          "div",
+          "part muted",
+          "Activity unavailable for " + unavailable.join(", "),
+        ),
+      );
+    else if (!rows.length)
+      rows.push(
+        dom("div", "empty", "No service changes since the dashboard started."),
+      );
+    w.body.replaceChildren(...rows);
   };
   await w.refresh().catch(report);
 }

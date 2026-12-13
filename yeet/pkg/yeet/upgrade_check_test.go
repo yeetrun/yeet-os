@@ -12,21 +12,36 @@ import (
 	"time"
 
 	"github.com/yeetrun/yeet/pkg/buildinfo"
+	"github.com/yeetrun/yeet/pkg/cli"
 )
 
 func TestStandaloneUpgradeOnlyAdvertisesMatchingBundle(t *testing.T) {
 	old := fetchUpgradeCatchInfoFn
 	t.Cleanup(func() { fetchUpgradeCatchInfoFn = old })
+	info := serverInfo{Version: "v1.0.0", GOARCH: "arm64", Standalone: true}
 	fetchUpgradeCatchInfoFn = func(context.Context, string) (serverInfo, error) {
-		return serverInfo{Version: "v1.0.0", GOARCH: "arm64", Standalone: true}, nil
+		return info, nil
 	}
-	release := releaseCacheEntry{Tag: "v1.0.1", Assets: []githubAsset{{Name: "catch-linux-amd64.tar.gz"}}}
-	if row := checkCatchUpgrade(context.Background(), "node", release); row.Latest != "" {
-		t.Fatalf("offered the wrong architecture: %+v", row)
+	const archive = "catch-linux-arm64.tar.gz"
+	release := releaseCacheEntry{Tag: "v1.0.1", Assets: []githubAsset{
+		{Name: archive, BrowserDownloadURL: "https://example.org/" + archive},
+		{Name: "catch-linux-amd64.tar.gz.sha256", BrowserDownloadURL: "https://example.org/checksum"},
+	}}
+	check := func() upgradeComponent { return checkCatchUpgrade(context.Background(), "node", release) }
+	if row := check(); row.Latest != "" || row.Status == upgradeStatusUpdateAvailable {
+		t.Errorf("offered a bundle without its checksum: %+v", row)
 	}
-	release.Assets[0].Name = "catch-linux-arm64.tar.gz"
-	if row := checkCatchUpgrade(context.Background(), "node", release); row.Status != upgradeStatusUpdateAvailable || row.Latest != release.Tag {
-		t.Fatalf("missing standalone update: %+v", row)
+	release.Assets[1].Name = archive + ".sha256"
+	if row := check(); row.Status != upgradeStatusUpdateAvailable || row.Latest != release.Tag || row.Reason == "" {
+		t.Errorf("missing standalone update: %+v", row)
+	}
+	info.Version = release.Tag
+	if row := check(); row.Status != upgradeStatusCurrent || row.Reason != "" {
+		t.Errorf("current host should have no update instructions: %+v", row)
+	}
+	info.Version = "unknown"
+	if row := check(); row.Status != upgradeStatusUnknown {
+		t.Errorf("could not compare versions: %+v", row)
 	}
 }
 
@@ -121,6 +136,12 @@ func TestFetchUpgradeLatestFetchesAndStoresRelease(t *testing.T) {
 }
 
 func TestFetchUpgradeLatestFallsBackToStaleCacheOnFetchError(t *testing.T) {
+	oldInstall := upgradeLocalBinaryFn
+	t.Cleanup(func() { upgradeLocalBinaryFn = oldInstall })
+	upgradeLocalBinaryFn = func(buildinfo.Info, releaseCacheEntry, bool) error {
+		t.Fatal("attempted installation from stale cache")
+		return nil
+	}
 	restoreCache := stubUpdateCheckCacheFile(t)
 	defer restoreCache()
 	oldFetch := fetchGitHubReleaseFn
@@ -136,12 +157,18 @@ func TestFetchUpgradeLatestFallsBackToStaleCacheOnFetchError(t *testing.T) {
 		t.Fatalf("write cache: %v", err)
 	}
 
-	got, err := fetchUpgradeLatest(context.Background(), buildinfo.ChannelStable, now)
-	if err != nil {
-		t.Fatalf("fetch latest: %v", err)
+	report := buildUpgradeReport(t.Context(), upgradeCheckRequest{
+		Local: buildinfo.Info{Version: "v0.5.13"}, Now: now, Force: true,
+	})
+	var out strings.Builder
+	if err := renderUpgradeReport(&out, report); err != nil {
+		t.Fatal(err)
 	}
-	if got.Tag != "v0.5.12" {
-		t.Fatalf("latest tag = %q, want stale cache tag", got.Tag)
+	if !strings.Contains(out.String(), "CACHED") || !strings.Contains(out.String(), "v0.5.12") {
+		t.Fatalf("expected a labeled cached comparison: %s", out.String())
+	}
+	if err := runUpgrade(&out, &out, cli.UpgradeFlags{Force: true, Yes: true}, report); err == nil || !strings.Contains(err.Error(), "github unavailable") {
+		t.Fatalf("forced upgrade should report lookup failure: %v", err)
 	}
 }
 
