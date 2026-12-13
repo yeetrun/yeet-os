@@ -423,9 +423,22 @@ systemd.services.catch.environment.YEET_DASHBOARD_ORIGINS =
 
 Use the full dashboard origin without a trailing slash. Separate multiple origins
 with spaces. The workstation connects directly to each peer on TCP 443 and needs
-the same `read` grant as a direct visit. Pairing only enables browser reads of
-inventory, samples, history and activity. Open the peer’s own dashboard for
-logs or management actions. Chat runs on the dashboard you opened.
+the same `read` grant as a direct visit. This pairing shares inventory, samples,
+history and activity only.
+
+For service controls, upgrade both dashboards and use
+`YEET_DASHBOARD_SERVICE_ORIGINS` in place of `YEET_DASHBOARD_ORIGINS` for
+trusted dashboard origins. This includes the monitoring feeds. Only add
+dashboards you trust to act with the visiting device’s permissions. The target
+Catch checks that device's Tailscale grants on each request.
+
+- `read` allows logs and image checks.
+- `ssh` allows a service shell. VM terminals also require `manage` and use
+  Yeet Connect on your Mac for guest authentication.
+- `manage` allows restarts, manual cron runs, run history and run output.
+
+Chat stays on the dashboard you opened. A read-only peer never enables service
+controls, even for a trusted origin.
 
 Reload the page after adding a host so its address is included in the page’s
 connection policy. An unavailable host is reported above the table and excluded

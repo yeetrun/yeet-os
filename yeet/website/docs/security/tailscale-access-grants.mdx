@@ -152,6 +152,15 @@ permission instead.
 Allow TCP 443 to the Catch node for HTTPS dashboard access. Add `tcp:443`
 alongside `tcp:41548` in the workstation grant's `ip` list. Dashboard telemetry,
 logs and upstream image checks require `read`. Restart, manually starting a scheduled job, listing its recent runs, and viewing run-specific output each require `manage`.
+Service terminals require `ssh`. Compose shells open in the service data
+directory on the host, just like `yeet ssh <svc>`. They can run as root.
+Dashboard VM terminals require both `ssh` and `manage`, plus the operator's
+guest SSH credentials on the Mac.
+
+For paired dashboards, each Catch checks the visiting workstation’s permissions.
+Only include trusted HTTPS origins in `YEET_DASHBOARD_SERVICE_ORIGINS`.
+Use `YEET_DASHBOARD_ORIGINS` for monitoring without service actions.
+
 All Codex operations, including account sign-in and chat history, require
 both `manage` and `ssh`. The app-server runs as the Yeet OS operator, `yeet`,
 in the host service workspace. Its transport is private to the host.

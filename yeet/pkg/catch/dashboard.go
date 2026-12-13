@@ -33,7 +33,7 @@ func (s *Server) registerDashboard(mux *http.ServeMux) {
 		return
 	}
 	readOnly := os.Getenv("YEET_DASHBOARD_READ_ONLY") == "1"
-	origins := strings.Fields(os.Getenv("YEET_DASHBOARD_ORIGINS"))
+	origins := strings.Fields(os.Getenv("YEET_DASHBOARD_ORIGINS") + " " + os.Getenv("YEET_DASHBOARD_SERVICE_ORIGINS"))
 	dialer := net.Dialer{Timeout: 3 * time.Second}
 	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return dialer.DialContext(ctx, "unix", socket)
@@ -42,8 +42,8 @@ func (s *Server) registerDashboard(mux *http.ServeMux) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			// The browser connects to this Catch directly. An allowed origin never
 			// substitutes for the calling device's own Tailscale read grant.
-			if !allowDashboardOrigin(w, r, origins) || !validDashboardRequest(r) {
-				http.Error(w, "Same-origin dashboard request required", http.StatusForbidden)
+			if !allowDashboardOrigin(w, r, origins) {
+				http.Error(w, "Dashboard origin or request not allowed", http.StatusForbidden)
 				return
 			}
 			if err := s.authorizeCaller(r.Context(), r.RemoteAddr, perms...); err != nil {
@@ -77,6 +77,7 @@ func (s *Server) registerDashboard(mux *http.ServeMux) {
 	if readOnly {
 		return
 	}
+	registerDashboardPreflights(mux)
 	register("GET /dashboard/logs", false, permissionRead)
 	register("GET /dashboard/images", false, permissionRead)
 	mux.HandleFunc("GET /dashboard/cron/{name}", s.dashboardCron)
@@ -89,26 +90,28 @@ func (s *Server) registerDashboard(mux *http.ServeMux) {
 	register("POST /dashboard/chat", true, permissionManage, permissionSSH)
 }
 
-// Only the observation feeds can be read from another explicitly paired
-// dashboard. Other routes retain their existing same-origin checks.
+// Metrics-only pairings do not opt into service operations.
 func allowDashboardOrigin(w http.ResponseWriter, r *http.Request, origins []string) bool {
 	switch r.URL.Path {
+	case "/dashboard/logs", "/dashboard/images", "/dashboard/restart":
+		return allowServiceOrigin(w, r)
 	case "/dashboard/inventory", "/dashboard/history", "/dashboard/sample", "/dashboard/events":
 	default:
-		return true
+		return validDashboardRequest(r)
 	}
 	w.Header().Add("Vary", "Origin")
 	origin := r.Header.Get("Origin")
+	if len(r.Header.Values("Origin")) > 1 {
+		return false
+	}
 	if origin == "" || origin == "https://"+r.Host {
 		return true
 	}
-	for _, allowed := range origins {
-		if r.Method == http.MethodGet && strings.HasPrefix(allowed, "https://") && origin == allowed {
-			w.Header().Set("Access-Control-Allow-Origin", origin)
-			return true
-		}
+	if r.Method != http.MethodGet || !trustedDashboardOrigin(origin, origins) {
+		return false
 	}
-	return false
+	w.Header().Set("Access-Control-Allow-Origin", origin)
+	return true
 }
 
 func (s *Server) inventoryHeaders(w http.ResponseWriter, r *http.Request, readOnly bool) {
@@ -116,13 +119,19 @@ func (s *Server) inventoryHeaders(w http.ResponseWriter, r *http.Request, readOn
 		w.Header().Set("X-Yeet-Read-Only", "1")
 		return
 	}
-	if s.authorizeCaller(r.Context(), r.RemoteAddr, permissionSSH) == nil {
+	ssh := s.authorizeCaller(r.Context(), r.RemoteAddr, permissionSSH) == nil
+	manage := s.authorizeCaller(r.Context(), r.RemoteAddr, permissionManage) == nil
+	serviceActionHeaders(w, r, ssh, manage)
+	if origin := r.Header.Get("Origin"); origin != "" && origin != "https://"+r.Host {
+		return
+	}
+	if ssh {
 		w.Header().Set("X-Yeet-Can-SSH", "1")
 	}
 	if viewer, _ := s.chatOwner(r, true); viewer != "" {
 		w.Header().Set("X-Yeet-Viewer", viewer)
 	}
-	if s.authorizeCaller(r.Context(), r.RemoteAddr, permissionManage) == nil {
+	if manage {
 		w.Header().Set("X-Yeet-Can-Manage", "1")
 	}
 }
@@ -132,7 +141,7 @@ func validDashboardRequest(r *http.Request) bool {
 		return true
 	}
 	origin := r.Header.Get("Origin")
-	return r.Header.Get("X-Yeet-Dashboard") == "1" && r.Header.Get("Content-Type") == "application/json" && (origin == "" || origin == "https://"+r.Host)
+	return dashboardJSON(r) && len(r.Header.Values("Origin")) <= 1 && (origin == "" || origin == "https://"+r.Host)
 }
 func dashboardOwner(who *apitype.WhoIsResponse) string {
 	if who == nil || who.Node == nil {

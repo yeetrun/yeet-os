@@ -68,6 +68,10 @@ func TestDashboardRouteGrants(t *testing.T) {
 	}
 }
 func FuzzDashboardOrigin(f *testing.F) {
+	const trusted = "https://console.example"
+	f.Setenv("YEET_DASHBOARD_SERVICE_ORIGINS", trusted)
+	f.Add(trusted, "1", "application/json")
+	f.Add(trusted, "", "text/plain")
 	f.Add("https://dashboard.example", "1", "application/json")
 	f.Add("https://foreign.example", "1", "application/json")
 	f.Add("https://peer.example", "1", "application/json")
@@ -80,6 +84,11 @@ func FuzzDashboardOrigin(f *testing.F) {
 		want := (origin == "" || origin == "https://dashboard.example") && marker == "1" && content == "application/json"
 		if validDashboardRequest(r) != want {
 			t.Fatal("unexpected request boundary")
+		}
+		r.URL.Path = "/dashboard/restart"
+		serviceAllowed := want || (origin == trusted && marker == "1" && content == "application/json")
+		if allowDashboardOrigin(httptest.NewRecorder(), r, nil) != serviceAllowed {
+			t.Fatal("unexpected paired service request boundary")
 		}
 		const peer = "https://peer.example"
 		r.Method = http.MethodGet
@@ -105,6 +114,7 @@ func TestDashboardPeerReads(t *testing.T) {
 	const origin = "https://console.example"
 	t.Setenv("YEET_DASHBOARD_ORIGINS", origin)
 	t.Setenv("YEET_DASHBOARD_READ_ONLY", "1")
+	t.Setenv("YEET_DASHBOARD_SERVICE_ORIGINS", origin)
 	for _, tc := range []struct {
 		path, from string
 		read       bool
@@ -127,7 +137,64 @@ func TestDashboardPeerReads(t *testing.T) {
 		r.Header.Set("Origin", tc.from)
 		w := httptest.NewRecorder()
 		newAuthzTestServer(t, perms).HTTPSMux().ServeHTTP(w, r)
-		if w.Code != tc.code || w.Header().Get("Access-Control-Allow-Origin") != tc.cors || w.Header().Get("X-Yeet-Can-Manage") != "" {
+		if w.Code != tc.code || w.Header().Get("Access-Control-Allow-Origin") != tc.cors || w.Header().Get("X-Yeet-Service-Actions") != "" {
+			t.Errorf("%+v: %d %v", tc, w.Code, w.Header())
+		}
+	}
+}
+
+func TestDashboardPeerServiceGrants(t *testing.T) {
+	const trusted, metrics = "https://console.example", "https://monitor.example"
+	t.Setenv("YEET_DASHBOARD_SERVICE_ORIGINS", trusted)
+	t.Setenv("YEET_DASHBOARD_ORIGINS", metrics)
+	t.Setenv("YEET_DASHBOARD_READ_ONLY", "")
+	socket := filepath.Join(t.TempDir(), "u")
+	t.Setenv("YEET_DASHBOARD_SOCKET", socket)
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(200)
+	})}
+	go func() { _ = backend.Serve(ln) }()
+	t.Cleanup(func() { _ = backend.Close() })
+	read := newPermissionSet(permissionRead)
+	all := newPermissionSet(permissionRead, permissionManage, permissionSSH)
+	for _, tc := range []struct {
+		method, path, origin string
+		grants               permissionSet
+		want                 int
+		actions              string
+	}{
+		{"GET", "inventory", trusted, read, 200, "logs images"},
+		{"GET", "inventory", trusted, all, 200, "logs images ssh restart cron vm-ssh"},
+		{"GET", "inventory", metrics, all, 200, ""},
+		{"GET", "logs", trusted, read, 200, ""},
+		{"GET", "logs", trusted, newPermissionSet(permissionSSH), 403, ""},
+		{"GET", "images", trusted, read, 200, ""},
+		{"GET", "logs", metrics, all, 403, ""},
+		{"GET", "ssh/demo", trusted, read, 403, ""},
+		{"GET", "ssh/demo", metrics, all, 403, ""},
+		{"GET", "ssh/demo", trusted + ".invalid", all, 403, ""},
+		{"GET", "cron/demo", trusted, read, 403, ""},
+		{"OPTIONS", "restart", trusted, read, 204, ""},
+		{"OPTIONS", "restart", metrics, all, 403, ""},
+		{"POST", "restart", trusted, read, 403, ""},
+		{"POST", "restart", trusted, all, 200, ""},
+		{"POST", "restart", metrics, all, 403, ""},
+		{"POST", "chat", trusted, all, 403, ""},
+	} {
+		req := httptest.NewRequest(tc.method, "https://node.example/dashboard/"+tc.path, nil)
+		req.Header.Set("Origin", tc.origin)
+		req.Header.Set("Access-Control-Request-Method", "POST")
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Yeet-Dashboard", "1")
+		w := httptest.NewRecorder()
+		newAuthzTestServer(t, tc.grants).HTTPSMux().ServeHTTP(w, req)
+		if w.Code != tc.want || w.Header().Get("X-Yeet-Service-Actions") != tc.actions ||
+			(tc.want < 300 && w.Header().Get("Access-Control-Allow-Origin") != tc.origin) ||
+			(tc.actions != "" && w.Header().Get("Access-Control-Expose-Headers") != "X-Yeet-Service-Actions") {
 			t.Errorf("%+v: %d %v", tc, w.Code, w.Header())
 		}
 	}

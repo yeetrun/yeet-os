@@ -266,7 +266,7 @@ func TestWorkspaceDashboardPeers(t *testing.T) {
 		t.Fatalf("hosts: %+v", peers)
 	}
 	d := dashboard{hosts: peers}
-	if got := d.peerSources(); got != " https://node.example.test/dashboard/" {
+	if got := d.peerSources(); got != " https://node.example.test/dashboard/ wss://node.example.test/dashboard/ssh/" {
 		t.Fatalf("sources: %q", got)
 	}
 }
@@ -281,8 +281,9 @@ func FuzzDashboardPeerSources(f *testing.F) {
 		if sources == "" {
 			return
 		}
-		want := " https://" + strings.TrimSuffix(strings.ToLower(dns), ".") + "/dashboard/"
-		if sources != want || strings.ContainsAny(sources[1:], "; *?#@") || len(strings.Fields(sources)) != 1 {
+		name := strings.TrimSuffix(strings.ToLower(dns), ".")
+		want := " https://" + name + "/dashboard/ wss://" + name + "/dashboard/ssh/"
+		if sources != want || strings.ContainsAny(sources, ";*?#@") || len(strings.Fields(sources)) != 2 {
 			t.Fatalf("unexpected connection policy %q", sources)
 		}
 	})

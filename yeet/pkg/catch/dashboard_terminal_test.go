@@ -19,6 +19,7 @@ import (
 )
 
 func TestDashboardTerminalAuthorization(t *testing.T) {
+	t.Setenv("YEET_DASHBOARD_SERVICE_ORIGINS", "https://console.example")
 	for _, tc := range []struct {
 		name, origin, service string
 		kind                  db.ServiceType
@@ -35,6 +36,7 @@ func TestDashboardTerminalAuthorization(t *testing.T) {
 		// VM pairing additionally requires a verified tailnet node.
 		{"VM operator", "https://host.example", "editor", db.ServiceTypeVM, newPermissionSet(permissionSSH, permissionManage), 403},
 		{"native shell", "https://host.example", "editor", db.ServiceTypeSystemd, newPermissionSet(permissionSSH), 400},
+		{"paired shell reaches upgrade", "https://console.example", "editor", db.ServiceTypeDockerCompose, newPermissionSet(permissionSSH), 400},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newAuthzTestServer(t, tc.perms)

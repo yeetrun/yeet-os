@@ -44,13 +44,29 @@ const kinds = {
   typescript: "TypeScript",
   vm: "Virtual machine",
 };
+function serviceActions(headers, origin) {
+  const actions = headers.get("X-Yeet-Service-Actions");
+  if (actions) return new Set(actions.split(" "));
+  // Older Catch versions only advertise grants for their own dashboard.
+  if (origin || headers.get("X-Yeet-Read-Only") === "1") return new Set();
+  const local = new Set(["logs", "images"]);
+  if (headers.get("X-Yeet-Can-SSH") === "1") local.add("ssh");
+  if (headers.get("X-Yeet-Can-Manage") === "1") {
+    local.add("restart").add("cron");
+    if (local.has("ssh")) local.add("vm-ssh");
+  }
+  return local;
+}
 async function api(route, query = {}, body, origin = "") {
-  if (
-    origin &&
-    (body !== undefined ||
-      !["inventory", "sample", "history", "events"].includes(route))
-  )
-    throw new Error("Remote dashboards are read-only.");
+  const feed = ["inventory", "sample", "history", "events"].includes(route);
+  if (origin && !feed) {
+    const action = route.split("/")[0];
+    if (
+      !["logs", "images", "restart", "cron"].includes(action) ||
+      !app.nodes.get(origin)?.inv.actions.has(action)
+    )
+      throw new Error("Service action unavailable on this host.");
+  }
   const url = new URL("/dashboard/" + route, origin || location.origin);
   for (const [key, value] of Object.entries(query))
     for (const item of Array.isArray(value) ? value : [value])
@@ -70,7 +86,7 @@ async function api(route, query = {}, body, origin = "") {
     Object.assign(options, {
       credentials: "omit",
       redirect: "error",
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.timeout(feed ? 5000 : 125000),
     });
   const response = await fetch(url, options);
   if (!response.ok) {
@@ -83,9 +99,8 @@ async function api(route, query = {}, body, origin = "") {
   const result = await response.json();
   if (route === "inventory") {
     result.readOnly = response.headers.get("X-Yeet-Read-Only") === "1";
-    result.canSSH = response.headers.get("X-Yeet-Can-SSH") === "1";
+    result.actions = serviceActions(response.headers, origin);
     result.viewer = response.headers.get("X-Yeet-Viewer");
-    result.canManage = response.headers.get("X-Yeet-Can-Manage") === "1";
   }
   return result;
 }
@@ -2620,6 +2635,10 @@ async function refresh(inventory, requestedHost, filter = app.hostFilter) {
   if (reset) app.selected = app.anchor = app.source = null;
   for (const w of windows.values()) {
     if (
+      (w.serviceActions &&
+        !w.serviceActions.isSubsetOf(
+          nodes.get(w.host)?.inv.actions || new Set(),
+        )) ||
       (w.host && !nodes.has(w.host)) ||
       (host !== app.host &&
         (w.key === "hardware" ||
@@ -2656,9 +2675,6 @@ async function refresh(inventory, requestedHost, filter = app.hostFilter) {
     (inv.hardware?.usableRAM || s.values[""]?.details?.capacity || 0)
       ? inv.installedRAM
       : 0;
-  app.canManage = local.canManage;
-  app.canSSH = local.canSSH;
-  app.readOnly = local.readOnly;
   app.history = h;
   app.sample = s;
   $("#hostname").textContent = nodes.get("").label;
@@ -2882,7 +2898,7 @@ document.addEventListener("keydown", (e) => {
   renderRows();
 });
 
-function imageCheck(name) {
+function imageCheck({ name, host }) {
   const box = dom("div", "image-check");
   const result = dom("div", "image-result");
   result.setAttribute("role", "status");
@@ -2893,7 +2909,8 @@ function imageCheck(name) {
       check.textContent = "Checking…";
       result.replaceChildren();
       try {
-        const rows = JSON.parse(await api("images", { name })) || [];
+        const rows =
+          JSON.parse(await api("images", { name }, undefined, host)) || [];
         if (!rows.length) result.textContent = "No updates reported";
         for (const row of rows) {
           const item = dom("div", "image-result-row");
@@ -3078,9 +3095,10 @@ function cronOutcome(state) {
     }[state] || state
   );
 }
-function cronRuns(name) {
+function cronRuns(service) {
+  const { name, host, hostLabel } = service;
   const route = "cron/" + encodeURIComponent(name);
-  const key = "yeet-cron-run/" + name;
+  const key = "yeet-cron-run/" + serviceKey(service);
   let receipt = sessionStorage.getItem(key),
     version = 0,
     timer,
@@ -3095,7 +3113,7 @@ function cronRuns(name) {
   const list = dom("div", "cron-runs");
   const notice = dom("small", "muted", "Reading recent runs…");
   const panel = dom("div", "cron-output");
-  panel.id = "cron-output-" + name;
+  panel.id = "cron-output-" + serviceKey(service);
   const status = dom("span");
   status.setAttribute("role", "status");
   const pre = dom("pre");
@@ -3126,7 +3144,7 @@ function cronRuns(name) {
     fetching = true;
     lastFetch = Date.now();
     try {
-      const next = await api(route);
+      const next = await api(route, {}, undefined, host);
       if (closed) return;
       if (JSON.stringify(next) !== JSON.stringify(rows)) {
         rows = next;
@@ -3191,7 +3209,7 @@ function cronRuns(name) {
         "Run " +
           name +
           " now on " +
-          $("#hostname").textContent +
+          hostLabel +
           "? Its regular schedule will stay in place.",
       )
     )
@@ -3200,7 +3218,7 @@ function cronRuns(name) {
     select(null);
     show("Starting…");
     try {
-      const id = await api(route, {}, {});
+      const id = await api(route, {}, {}, host);
       sessionStorage.setItem(key, id);
       if (closed) return;
       select(id);
@@ -3219,7 +3237,12 @@ function cronRuns(name) {
     clearTimeout(timer);
     retry.hidden = true;
     try {
-      const result = await api(route + "/" + encodeURIComponent(receipt));
+      const result = await api(
+        route + "/" + encodeURIComponent(receipt),
+        {},
+        undefined,
+        host,
+      );
       if (closed || version !== current) return;
       const state = result.state;
       const settling = state === "unavailable" && ++missing <= 3;
@@ -3322,7 +3345,8 @@ function schedulePanel(s, run, selected, restart, open) {
   return panel;
 }
 async function serviceWindow(s, event) {
-  const observer = Boolean(s.host || app.readOnly);
+  const grants = app.nodes.get(s.host).inv.actions;
+  const can = (action) => !s.historical && grants.has(action);
   const w = openWindow(
     "service/" + serviceKey(s),
     serviceTitle(s),
@@ -3330,6 +3354,7 @@ async function serviceWindow(s, event) {
     event,
   );
   w.host = s.host;
+  w.serviceActions = grants;
   if (w.initialized) return;
   w.initialized = true;
   let lastIcon = iconKey(s);
@@ -3345,9 +3370,7 @@ async function serviceWindow(s, event) {
     }
   };
   const check =
-    !observer && !s.historical && s.type === "docker-compose"
-      ? imageCheck(s.name)
-      : null;
+    can("images") && s.type === "docker-compose" ? imageCheck(s) : null;
   const expanded = savedWindow(w.key)?.expanded;
   const open = new Set(Array.isArray(expanded) ? expanded : []);
   w.expanded = open;
@@ -3383,14 +3406,11 @@ async function serviceWindow(s, event) {
   const restart = button("Restart…", async () => {
     const target =
       s.name + (serviceKind(currentService()) === "cron" ? ".timer" : "");
-    if (
-      !confirm("Restart " + target + " on " + $("#hostname").textContent + "?")
-    )
-      return;
+    if (!confirm("Restart " + target + " on " + s.hostLabel + "?")) return;
     restart.disabled = true;
     try {
-      await api("restart", { name: s.name }, {});
-      report(target + " restarted");
+      await api("restart", { name: s.name }, {}, s.host);
+      report(target + " restarted on " + s.hostLabel);
       await refresh();
     } finally {
       restart.disabled = false;
@@ -3407,7 +3427,7 @@ async function serviceWindow(s, event) {
     pin.textContent = pins().includes(serviceKey(s)) ? "Unpin" : "Pin";
     if (serviceKind(current) !== "cron" && restart.parentElement !== actions)
       actions.append(restart);
-    restart.hidden = observer || s.historical || !app.canManage;
+    restart.hidden = !can("restart");
     restart.textContent =
       serviceKind(current) === "cron" ? "Restart timer…" : "Restart…";
   }
@@ -3441,12 +3461,8 @@ async function serviceWindow(s, event) {
   let version = 0;
   const options = [
     "Overview",
-    ...(!observer && !s.historical
-      ? [
-          "Logs",
-          ...(app.canSSH && (s.type !== "vm" || app.canManage) ? ["SSH"] : []),
-        ]
-      : []),
+    ...(can("logs") ? ["Logs"] : []),
+    ...(can(s.type === "vm" ? "vm-ssh" : "ssh") ? ["SSH"] : []),
   ];
   w.tab = options.includes(savedWindow(w.key)?.tab)
     ? savedWindow(w.key).tab
@@ -3472,7 +3488,7 @@ async function serviceWindow(s, event) {
       const { serviceShell } = await import("./shell.js");
       if (serial !== version || !w.el.isConnected) return;
       const existing = shell;
-      shell ??= serviceShell(s.name, s.type === "vm");
+      shell ??= serviceShell(s.name, s.type === "vm", s.host);
       pane.replaceChildren(shell.element);
       if (!existing && interactive && s.type !== "vm") await shell.start();
       else if (interactive) shell.focus();
@@ -3482,9 +3498,7 @@ async function serviceWindow(s, event) {
       const msg = dom("div", "muted", "Reading logs…");
       pane.replaceChildren(msg);
       try {
-        const out = await api("logs", {
-          name: s.name,
-        });
+        const out = await api("logs", { name: s.name }, undefined, s.host);
         if (serial !== version) return;
         const pre = dom("pre");
         pre.textContent = out.trim() || "No entries";
@@ -3555,8 +3569,8 @@ async function serviceWindow(s, event) {
       : null;
     const facts = serviceFacts(current, r, updates, multi);
     const scheduled = serviceKind(current) === "cron";
-    if (!observer && scheduled && !s.historical && !selected && app.canManage) {
-      run ??= cronRuns(s.name);
+    if (can("cron") && scheduled && !selected) {
+      run ??= cronRuns(s);
       void run.refresh();
     } else {
       run?.close();

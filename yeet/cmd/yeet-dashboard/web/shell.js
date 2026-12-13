@@ -4,7 +4,7 @@
 import { FitAddon, Ghostty, Terminal } from "./ghostty-web.js";
 
 // The window owns the session. Switching tabs and minimizing keep it alive.
-export function serviceShell(name, vm = false) {
+export function serviceShell(name, vm = false, origin = "") {
   const element = document.createElement("div");
   element.className = "ssh-session";
   let screen = document.createElement("div");
@@ -71,7 +71,7 @@ export function serviceShell(name, vm = false) {
       fit.fit();
       const url = new URL(
         "/dashboard/ssh/" + encodeURIComponent(name),
-        location.href,
+        origin || location.origin,
       );
       url.protocol = "wss:";
       url.search = new URLSearchParams(size());
@@ -122,10 +122,7 @@ export function serviceShell(name, vm = false) {
           const result = JSON.parse(data);
           if (vm && result.type === "pair" && !launchURL) {
             const uri = new URL(
-              "yeet-connect://" +
-                location.hostname +
-                "/" +
-                encodeURIComponent(name),
+              "yeet-connect://" + url.hostname + "/" + encodeURIComponent(name),
             );
             uri.hash = result.ticket;
             launchURL = uri.href;

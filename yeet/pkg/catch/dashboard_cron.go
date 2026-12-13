@@ -24,8 +24,8 @@ import (
 // the activation checks used by CLI starts, before asking systemd to run the job.
 func (s *Server) dashboardCron(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if !validDashboardRequest(r) {
-		http.Error(w, "Same-origin dashboard request required", http.StatusForbidden)
+	if !allowServiceOrigin(w, r) {
+		http.Error(w, "Dashboard origin or request not allowed", http.StatusForbidden)
 		return
 	}
 	if err := s.authorizeCaller(r.Context(), r.RemoteAddr, permissionManage); err != nil {

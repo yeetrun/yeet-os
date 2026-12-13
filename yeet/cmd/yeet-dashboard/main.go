@@ -153,6 +153,7 @@ func (d *dashboard) peerSources() string {
 	for _, peer := range d.hosts {
 		if peer.Origin != "" {
 			sources.WriteString(" " + peer.Origin + "/dashboard/")
+			sources.WriteString(" wss://" + strings.TrimPrefix(peer.Origin, "https://") + "/dashboard/ssh/")
 		}
 	}
 	return sources.String()

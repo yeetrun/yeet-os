@@ -5,6 +5,11 @@ description: Release notes for users deciding whether to install or upgrade.
 
 ## December 12, 2026
 
+### v0.12.25
+
+- Open logs and SSH sessions, check images, restart services, and inspect or run scheduled jobs across hosts from one dashboard. Each host checks your device’s Tailscale grants.
+- Upgrade both dashboards and set `YEET_DASHBOARD_SERVICE_ORIGINS` on the target Catch service to the trusted dashboard’s HTTPS origin. Existing `YEET_DASHBOARD_ORIGINS` pairings stay monitoring-only.
+
 ### v0.12.24
 
 - The dashboard gives service names more room by removing repeated host labels from the list. Open a service to see its host in the window title, or filter by host to narrow the list.

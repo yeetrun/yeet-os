@@ -15,8 +15,8 @@ import (
 // The browser supplies only the service identifier and terminal dimensions.
 // Catch resolves the target and applies the grants before accepting any input.
 func (s *Server) dashboardTerminal(w http.ResponseWriter, r *http.Request) {
-	if r.Header.Get("Origin") != "https://"+r.Host {
-		http.Error(w, "Same-origin dashboard request required", http.StatusForbidden)
+	if r.Header.Get("Origin") == "" || !allowServiceOrigin(w, r) {
+		http.Error(w, "Dashboard origin not allowed", http.StatusForbidden)
 		return
 	}
 	if err := s.authorizeCaller(r.Context(), r.RemoteAddr, permissionSSH); err != nil {
