@@ -5,10 +5,14 @@ description: Release notes for users deciding whether to install or upgrade.
 
 ## December 13, 2026
 
-### v0.12.28
+### v0.12.29
 
 - Existing standalone Linux hosts on AMD64 and ARM64 can now use Catch and the dashboard from the same stable release as Yeet OS. Run `yeet upgrade check` on your workstation, then install the matching bundle as root over direct SSH.
 - The standalone dashboard defaults to read-only. To keep service actions enabled, set `YEET_DASHBOARD_READ_ONLY=0` and limit `YEET_DASHBOARD_SERVICE_ORIGINS` to trusted dashboards. Each visitor still needs the appropriate Tailscale grants.
+
+### v0.12.28
+
+- This tag was superseded before publication. Use v0.12.29 for standalone Linux support.
 
 ### v0.12.27
 
