@@ -1515,6 +1515,8 @@ func rewriteSystemdUnit(p, exe string, args []string) (string, error) {
 
 func rewriteSystemdUnitContent(unit, exe string, args []string) string {
 	var b strings.Builder
+	// Reused units from older releases may predate per-service traffic counters.
+	addAccounting := !strings.Contains(unit, "\nIPAccounting=")
 	sc := bufio.NewScanner(strings.NewReader(unit))
 	for sc.Scan() {
 		line := sc.Text()
@@ -1536,6 +1538,10 @@ func rewriteSystemdUnitContent(unit, exe string, args []string) string {
 		} else {
 			b.WriteString(line)
 			b.WriteByte('\n')
+			if addAccounting && trimmed == "[Service]" {
+				b.WriteString("IPAccounting=yes\n")
+				addAccounting = false
+			}
 		}
 	}
 	return b.String()
@@ -1604,6 +1610,7 @@ func (i *FileInstaller) newSystemdUnit(exe string) (*svc.SystemdUnit, error) {
 	}
 	su := &svc.SystemdUnit{
 		Name:             i.cfg.ServiceName,
+		IPAccounting:     true,
 		Executable:       exe,
 		WorkingDirectory: i.serviceDataDir(),
 		Arguments:        i.cfg.Args,

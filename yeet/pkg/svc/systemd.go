@@ -77,6 +77,8 @@ const (
 {{if .PartOf}}PartOf={{.PartOf}}{{end}}
 
 [Service]
+{{if .IPAccounting}}IPAccounting=yes
+{{end -}}
 {{range .ExecStartPre}}ExecStartPre={{.}}{{end}}
 ExecStart={{.ExecStart}}
 {{range .ExecStartPost}}ExecStartPost={{.}}{{end}}
@@ -150,6 +152,9 @@ type SystemdUnit struct {
 
 	// OneShot, when true, will run the service as a oneshot service.
 	OneShot bool
+
+	// IPAccounting requests per-unit traffic counters for the dashboard.
+	IPAccounting bool
 
 	// StopCmd is the command to run to stop the service.
 	StopCmd string

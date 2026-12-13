@@ -2372,6 +2372,7 @@ func TestRewriteSystemdUnitContentReplacesOnlyExecStart(t *testing.T) {
 		"Description=old app",
 		"",
 		"[Service]",
+		"IPAccounting=no",
 		"Environment=MODE=prod",
 		"  ExecStart=/old/app --stale",
 		"ExecStartPost=/bin/true",
@@ -2383,6 +2384,7 @@ func TestRewriteSystemdUnitContentReplacesOnlyExecStart(t *testing.T) {
 		"Description=old app",
 		"",
 		"[Service]",
+		"IPAccounting=no",
 		"Environment=MODE=prod",
 		"ExecStart=/srv/app --flag value",
 		"ExecStartPost=/bin/true",
@@ -3330,6 +3332,7 @@ func TestInstallerCloseStagesScriptPayloadWithSystemdUnit(t *testing.T) {
 	}
 	unit := string(unitRaw)
 	for _, want := range []string{
+		"IPAccounting=yes\n",
 		"ExecStart=" + bubblewrapPath + " ",
 		"WorkingDirectory=/\n",
 		fmt.Sprintf("EnvironmentFile=-%s\n", filepath.Join(server.serviceEnvDir("script-svc"), "env")),
@@ -5281,6 +5284,7 @@ func TestEnsureSystemdUnitRegeneratesCatchUnitWithDockerOrdering(t *testing.T) {
 	}
 	got := string(raw)
 	for _, want := range []string{
+		"[Service]\nIPAccounting=yes\n",
 		"Wants=containerd.service\n",
 		"After=containerd.service\n",
 		"Before=yeet-docker-prereqs.target docker.service\n",
@@ -5734,6 +5738,9 @@ func TestReuseExistingSystemdUnitBranches(t *testing.T) {
 	}
 	if got := string(raw); !strings.Contains(got, "ExecStart=/srv/reuse-unit --keep value\n") {
 		t.Fatalf("rewritten unit did not retarget immutable executable and preserve args:\n%s", got)
+	}
+	if !strings.Contains(string(raw), "[Service]\nIPAccounting=yes\n") {
+		t.Fatalf("reused unit lacks traffic counters:\n%s", raw)
 	}
 
 	addTestServices(t, server, db.Service{

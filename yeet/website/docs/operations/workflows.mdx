@@ -487,6 +487,11 @@ the service's rates and totals. A dash indicates an unavailable reading, includi
 when a container shares the host network or a different service's namespace.
 Older samples retain the metrics they recorded.
 
+Catch and native services request systemd IP accounting even when the host
+default is off. On hosts with kernel support, totals start when accounting
+begins and rates appear after two samples. To check an older unit, run
+`systemctl show NAME.service -p IPAccounting -p IPIngressBytes -p IPEgressBytes`.
+
 On narrow screens, tap **Ask Codex…** to expand an empty composer or **Recents** to open the chat list. Collapsing the composer preserves your draft.
 The composer opens independent Codex chats in the operator's service workspace.
 Codex uses the existing host login, instructions and skills. On a fresh host,

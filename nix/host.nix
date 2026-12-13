@@ -208,6 +208,7 @@ in {
       '';
       serviceConfig = {
         ExecStart = "/var/lib/yeet-host/run/catch --local-admin --tsnet-host=${if cfg.hostname == null then "%H" else cfg.hostname} --data-dir=${cfg.dataDir} --services-root=${cfg.servicesRoot}";
+        IPAccounting = true;
         EnvironmentFile = [ "-${cfg.dataDir}/tsnet/enrollment.env" "-/run/yeet-enrollment.env" ];
         WorkingDirectory = "${cfg.servicesRoot}/catch/data";
         Restart = "on-failure";
