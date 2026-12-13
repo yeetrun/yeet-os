@@ -140,6 +140,32 @@ class UpdateTests(unittest.TestCase):
             update.metadata(None, Path("unused"))
         fetch.assert_not_called()
 
+    def test_publisher_rejects_a_stale_or_out_of_order_changelog(self):
+        repo = Path(update.__file__).resolve().parents[1]
+        check = runpy.run_path(str(repo / "tools/publish-release"))["check_changelog"]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "changelog.mdx")
+            path.write_text("## Today\n\n### v1.2.3\n\n- Fix\n\n### v1.2.2\n")
+            check(path, "v1.2.3")
+            for tag in ("v1.2.4", "v1.2.2"):
+                with self.assertRaisesRegex(SystemExit, "first release"):
+                    check(path, tag)
+
+    def test_website_sync_only_runs_after_successful_publication(self):
+        repo = Path(update.__file__).resolve().parents[1]
+        publish = runpy.run_path(str(repo / "tools/publish-release"))["publish"]
+        with patch("subprocess.run", side_effect=CalledProcessError(1, "gh")) as call:
+            with self.assertRaises(CalledProcessError):
+                publish("v1.2.3")
+            call.assert_called_once()
+            self.assertIn("--draft=false", call.call_args.args[0])
+        with patch("subprocess.run", side_effect=[CompletedProcess([], 0), CompletedProcess([], 1)]) as call:
+            with self.assertRaisesRegex(SystemExit, "already public"):
+                publish("v1.2.3")
+            dispatch = call.call_args.args[0]
+            self.assertIn("yeetrun/yeet-website", dispatch)
+            self.assertIn("release=v1.2.3", dispatch)
+
     def test_release_requires_amd64_os_and_both_workstation_architectures(self):
         repo = Path(update.__file__).resolve().parents[1]
         release_files = runpy.run_path(str(repo / "tools/publish-release"))["release_files"]

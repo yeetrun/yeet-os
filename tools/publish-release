@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify a unified Yeet release, upload its files, then mark it latest."""
+"""Verify and publish a unified Yeet release, then request the website sync."""
 
 import argparse
 import hashlib
@@ -10,6 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "yeetrun/yeet-os"
+SITE = "yeetrun/yeet-website"
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / "installer"))
 from update import PARTS, PUBLIC_RELEASE_SYSTEM, asset, validate
@@ -55,6 +56,21 @@ def release_files(directory, version):
     return files
 
 
+def check_changelog(path, tag):
+    heading = next((line for line in path.read_text().splitlines() if line.startswith("### ")), "")
+    if heading.strip() != f"### {tag}":
+        sys.exit(f"The first release in {path} must be {tag}")
+
+
+def publish(tag):
+    subprocess.run(["gh", "release", "edit", tag, "--repo", REPO, "--draft=false", "--latest"], check=True)
+    sync = ["gh", "workflow", "run", "sync-release-docs.yml", "--repo", SITE,
+            "--ref", "main", "-f", f"release={tag}"]
+    if subprocess.run(sync).returncode:
+        sys.exit(f"{tag} is already public. Website sync could not start. Retry with {' '.join(sync)}")
+    print(f"Website sync requested at https://github.com/{SITE}/actions/workflows/sync-release-docs.yml")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
@@ -63,6 +79,7 @@ def main():
     args = parser.parse_args()
     version = (ROOT / "VERSION").read_text().strip()
     tag = "v" + version
+    check_changelog(ROOT / "yeet/website/docs/changelog.mdx", tag)
     files = release_files(args.directory, version)
     print(f"Verified {len(files)} release files for {tag}.", flush=True)
     if args.check:
@@ -82,7 +99,7 @@ def main():
     draft = json.loads(subprocess.check_output(view))
     if not draft["isDraft"] or {a["name"]: a["digest"] for a in draft["assets"]} != files:
         sys.exit("Draft assets differ from the verified files")
-    subprocess.run([*gh, "edit", tag, *repo, "--draft=false", "--latest"], check=True)
+    publish(tag)
 
 
 if __name__ == "__main__":
