@@ -92,7 +92,7 @@ func buildUpgradeReport(ctx context.Context, req upgradeCheckRequest) upgradeRep
 	report := upgradeReport{Latest: latest, Force: req.Force, Nightly: req.Nightly, TargetVersion: strings.TrimSpace(req.TargetVersion)}
 	report.Local = classifyLocalUpgrade(req.Local, latest, latestErr, req.Force)
 	for _, host := range req.Hosts {
-		report.Catch = append(report.Catch, checkCatchUpgrade(ctx, host))
+		report.Catch = append(report.Catch, checkCatchUpgrade(ctx, host, latest))
 	}
 	return report
 }
@@ -129,7 +129,7 @@ func classifyLocalUpgrade(local buildinfo.Info, latest releaseCacheEntry, latest
 	return row
 }
 
-func checkCatchUpgrade(ctx context.Context, host string) upgradeComponent {
+func checkCatchUpgrade(ctx context.Context, host string, latest releaseCacheEntry) upgradeComponent {
 	row := upgradeComponent{Name: "catch", Host: host}
 	info, err := fetchUpgradeCatchInfoFn(ctx, host)
 	if err != nil {
@@ -141,8 +141,27 @@ func checkCatchUpgrade(ctx context.Context, host string) upgradeComponent {
 	row.InstallUser = info.InstallUser
 	row.InstallHost = info.InstallHost
 	row.Status = upgradeStatusHostManaged
-	row.Reason = "update Yeet OS with sudo yeet-os upgrade; standalone Catch is frozen at v0.11.18"
+	row.Reason = "on Yeet OS use sudo yeet-os upgrade"
+	base, _, _ := strings.Cut(info.Version, "+")
+	// Standalone releases before the OS transition lacked the explicit field.
+	if info.Standalone || buildinfo.CompareSemver(base, "v0.12.0") < 0 {
+		row.Reason = "standalone Linux, update on the host"
+		if latest.Nightly || latest.Tag == "" || !hasStandaloneBundle(latest, info.GOARCH) {
+			return row
+		}
+		row.Latest = latest.Tag
+		row.Status = classifyUpgradeVersion(base, latest)
+	}
 	return row
+}
+
+func hasStandaloneBundle(latest releaseCacheEntry, arch string) bool {
+	for _, asset := range latest.Assets {
+		if asset.Name == "catch-linux-"+arch+".tar.gz" {
+			return true
+		}
+	}
+	return false
 }
 
 func classifyUpgradeVersion(current string, latest releaseCacheEntry) upgradeStatus {

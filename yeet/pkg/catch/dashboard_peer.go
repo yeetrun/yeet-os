@@ -60,7 +60,7 @@ func registerDashboardPreflights(mux *http.ServeMux) {
 }
 
 // Advertise only supported actions. Never expose the local chat viewer ID.
-func serviceActionHeaders(w http.ResponseWriter, r *http.Request, ssh, manage bool) {
+func (s *Server) serviceActionHeaders(w http.ResponseWriter, r *http.Request, ssh, manage bool) {
 	if origin := r.Header.Get("Origin"); origin != "" && origin != "https://"+r.Host {
 		if !pairedServiceOrigin(r) {
 			return
@@ -72,9 +72,12 @@ func serviceActionHeaders(w http.ResponseWriter, r *http.Request, ssh, manage bo
 		actions = append(actions, "ssh")
 	}
 	if manage {
-		actions = append(actions, "restart", "cron")
+		actions = append(actions, "restart")
+		if !s.cfg.Standalone {
+			actions = append(actions, "cron")
+		}
 	}
-	if ssh && manage {
+	if ssh && manage && !s.cfg.Standalone {
 		actions = append(actions, "vm-ssh")
 	}
 	w.Header().Set("X-Yeet-Service-Actions", strings.Join(actions, " "))

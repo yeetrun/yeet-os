@@ -17,7 +17,43 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/yeetrun/yeet/pkg/db"
 	"github.com/yeetrun/yeet/pkg/fileutil"
+	"tailscale.com/ipn/ipnstate"
 )
+
+func TestRecordTailscaleIdentity(t *testing.T) {
+	root := t.TempDir()
+	store := db.NewStore(filepath.Join(root, "db.json"), root)
+	_, cfg, err := store.MutateService("demo", func(_ *db.Data, svc *db.Service) error {
+		svc.TSNet = &db.TailscaleNetwork{}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &SystemdService{cfg: cfg.View(), db: store}
+	ctx := context.Background()
+	calls := 0
+	err = runTailscaleMonitorLoop(ctx, func() error {
+		return s.recordTailscaleIdentity(ctx, func(context.Context) (*ipnstate.Status, error) {
+			calls++
+			if calls == 1 {
+				return &ipnstate.Status{}, nil
+			}
+			return &ipnstate.Status{Self: &ipnstate.PeerStatus{ID: "node-id"}}, nil
+		})
+	}, func(error) {
+		if calls > 1 {
+			t.Fatal("still waiting for identity")
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := store.Get()
+	if err != nil || d.AsStruct().Services["demo"].TSNet.StableID != "node-id" {
+		t.Fatalf("node ID not recorded: %v", err)
+	}
+}
 
 func TestTailscaleMonitorLoopReturnsAfterStableIDStored(t *testing.T) {
 	var calls int

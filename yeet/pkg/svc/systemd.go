@@ -28,8 +28,8 @@ import (
 	"github.com/yeetrun/yeet/pkg/fileutil"
 	"golang.org/x/sys/unix"
 	"tailscale.com/client/local"
-	"tailscale.com/ipn"
-	"tailscale.com/logtail/backoff"
+	"tailscale.com/ipn/ipnstate"
+	"tailscale.com/util/backoff"
 )
 
 // SystemdUnitDirectory is set by the host package when workloads use a separate unit tree.
@@ -1369,70 +1369,51 @@ func (s *SystemdService) monitorTailscale() (err error) {
 	defer cancel()
 	bo := backoff.NewBackoff("tailscale monitor", log.Printf, time.Minute)
 	return runTailscaleMonitorLoop(ctx, func() error {
-		return s.monitorTailscaleBus(ctx, &lc, bo)
+		return s.recordTailscaleIdentity(ctx, lc.StatusWithoutPeers)
 	}, func(err error) {
-		log.Printf("tailscaled socket not found, retrying")
+		log.Printf("waiting for tailscaled identity: %v", err)
 		bo.BackOff(ctx, err)
 	})
 }
 
-func runTailscaleMonitorLoop(ctx context.Context, watch func() error, retryMissingSocket func(error)) error {
+var errIdentityPending = errors.New("tailscaled has no node ID yet")
+
+func runTailscaleMonitorLoop(ctx context.Context, watch func() error, retryPending func(error)) error {
 	for {
 		err := watch()
 		if err == nil {
 			return nil
 		}
-		if !errors.Is(err, os.ErrNotExist) {
+		if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, errIdentityPending) {
 			return err
 		}
-		retryMissingSocket(err)
+		retryPending(err)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 	}
 }
 
-func (s *SystemdService) monitorTailscaleBus(ctx context.Context, lc *local.Client, bo *backoff.Backoff) (err error) {
-	bus, err := lc.WatchIPNBus(ctx, ipn.NotifyInitialNetMap)
+// The status endpoint works with both older and newer tailscaled processes.
+// Only the initial stable node ID is needed. Stop polling as soon as it exists.
+func (s *SystemdService) recordTailscaleIdentity(ctx context.Context, status func(context.Context) (*ipnstate.Status, error)) error {
+	st, err := status(ctx)
 	if err != nil {
-		return tailscaleWatchError(ctx, err)
-	}
-	defer closeIPNBus(bus, &err)
-	bo.BackOff(ctx, nil)
-	return s.storeTailscaleStableID(bus)
-}
-
-func tailscaleWatchError(ctx context.Context, err error) error {
-	if errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if ctx.Err() != nil {
-		return ctx.Err()
+	if st == nil || st.Self == nil || st.Self.ID == "" {
+		return errIdentityPending
 	}
-	return err
-}
-
-func closeIPNBus(bus *local.IPNBusWatcher, err *error) {
-	if closeErr := bus.Close(); closeErr != nil && *err == nil {
-		*err = closeErr
-	}
-}
-
-func (s *SystemdService) storeTailscaleStableID(bus *local.IPNBusWatcher) error {
-	for {
-		msg, err := bus.Next()
-		if err != nil {
-			return err
-		}
-		if msg.NetMap == nil {
-			continue
-		}
-		_, _, err = s.db.MutateService(s.cfg.Name(), func(d *db.Data, s *db.Service) error {
-			s.TSNet.StableID = msg.NetMap.SelfNode.StableID()
+	_, err = s.db.MutateData(func(data *db.Data) error {
+		service := data.Services[s.cfg.Name()]
+		// A redeploy or removal may have finished while the socket came up.
+		if service == nil || service.TSNet == nil || service.Generation != s.cfg.Generation() {
 			return nil
-		})
-		return err
-	}
+		}
+		service.TSNet.StableID = st.Self.ID
+		return nil
+	})
+	return err
 }
 
 func (s *SystemdService) Start() error {

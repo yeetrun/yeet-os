@@ -14,6 +14,22 @@ import (
 	"github.com/yeetrun/yeet/pkg/buildinfo"
 )
 
+func TestStandaloneUpgradeOnlyAdvertisesMatchingBundle(t *testing.T) {
+	old := fetchUpgradeCatchInfoFn
+	t.Cleanup(func() { fetchUpgradeCatchInfoFn = old })
+	fetchUpgradeCatchInfoFn = func(context.Context, string) (serverInfo, error) {
+		return serverInfo{Version: "v1.0.0", GOARCH: "arm64", Standalone: true}, nil
+	}
+	release := releaseCacheEntry{Tag: "v1.0.1", Assets: []githubAsset{{Name: "catch-linux-amd64.tar.gz"}}}
+	if row := checkCatchUpgrade(context.Background(), "node", release); row.Latest != "" {
+		t.Fatalf("offered the wrong architecture: %+v", row)
+	}
+	release.Assets[0].Name = "catch-linux-arm64.tar.gz"
+	if row := checkCatchUpgrade(context.Background(), "node", release); row.Status != upgradeStatusUpdateAvailable || row.Latest != release.Tag {
+		t.Fatalf("missing standalone update: %+v", row)
+	}
+}
+
 func TestUpgradeKnownHostsUsesProjectHostsByDefault(t *testing.T) {
 	restore := stubPrefsState(t, prefs{DefaultHost: "current"})
 	defer restore()

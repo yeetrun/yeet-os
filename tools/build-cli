@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the workstation assets consumed by install.sh and yeet upgrade.
+# Build the workstation and standalone host assets.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "${1:?usage: build-cli OUTPUT [VERSION]}"
@@ -20,3 +20,36 @@ for os in darwin linux; do
 done
 cp install.sh "$out/install.sh"
 cp "$root/tools/headless-usb" "$out/headless-usb"
+
+# Nightlies only update the workstation. Every stable release also ships
+# the same Catch and dashboard sources for existing systemd installations.
+if [[ "$version" != nightly-* ]]; then
+  export COPYFILE_DISABLE=1
+  printf '%s\n' "$version" >"$work/VERSION"
+  # Preserve the dashboard's Mac helper download without modifying the source tree.
+  kit="$work/yeet-connect-macos"
+  mkdir -p "$kit/bin"
+  cp tools/connect-client/macos/{install,Info.plist,main.swift} "$kit"
+  for platform in arm64:arm64 amd64:x86_64; do
+    CGO_ENABLED=0 GOOS=darwin GOARCH="${platform%:*}" go build -trimpath -ldflags="-s -w" \
+      -o "$kit/bin/connect-client-${platform#*:}" ./tools/connect-client
+  done
+  tar --format=ustar -czf "$work/kit.tar.gz" -C "$work" yeet-connect-macos
+  python3 - "$work" > "$work/overlay.json" <<'PY'
+import json, pathlib, sys
+kit = pathlib.Path(sys.argv[1], "kit.tar.gz").resolve()
+target = pathlib.Path("cmd/yeet-dashboard/web/yeet-connect-macos.tar.gz").resolve()
+print(json.dumps({"Replace": {str(target): str(kit)}}))
+PY
+  for arch in amd64 arm64; do
+    name=catch-linux-$arch.tar.gz
+    CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath \
+      -ldflags="-s -w -X main.distribution=standalone -X github.com/yeetrun/yeet/pkg/buildinfo.BuildVersion=$version" \
+      -o "$work/catch" ./cmd/catch
+    CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -overlay="$work/overlay.json" \
+      -ldflags="-s -w -X github.com/yeetrun/yeet/pkg/buildinfo.BuildVersion=$version" \
+      -o "$work/yeet-dashboard" ./cmd/yeet-dashboard
+    tar --format=ustar -czf "$out/$name" -C "$work" VERSION catch yeet-dashboard
+    (cd "$out" && shasum -a 256 "$name" > "$name.sha256")
+  done
+fi

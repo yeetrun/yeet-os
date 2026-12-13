@@ -13,6 +13,7 @@ import (
 )
 
 type ServerInfo struct {
+	Standalone  bool                    `json:"standalone,omitempty"`
 	Version     string                  `json:"version"`
 	GOOS        string                  `json:"goos"`
 	GOARCH      string                  `json:"goarch"`
@@ -40,6 +41,7 @@ func GetInfoWithInstallUser(installUser string, installHost string) ServerInfo {
 
 func GetInfoWithConfig(cfg *Config) ServerInfo {
 	info := GetInfoWithInstallUser(cfg.InstallUser, cfg.InstallHost)
+	info.Standalone = cfg.Standalone
 	info.RootDir = cfg.RootDir
 	info.ServicesDir = cfg.ServicesRoot
 	if cfg.DB != nil {

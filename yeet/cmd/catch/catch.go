@@ -43,11 +43,15 @@ const (
 )
 
 var (
-	localAdmin    = flag.Bool("local-admin", false, "serve local administration on the Yeet OS Unix socket")
-	legacyDataDir = flag.String("data-dir", defaultDataDir(), "data directory")
-	servicesRoot  = flag.String("services-root", "", "default root for service directories")
-	tsnetHost     = flag.String("tsnet-host", "catch", "hostname to use for tsnet")
-	tsnetPort     = flag.Int("tsnet-port", defaultTSNetPort, "port to use for tsnet")
+	// Only the standalone release artifact opts in. The OS package and
+	// development builds still require the managed host marker.
+	distribution    string
+	dashboardReader = flag.Bool("dashboard-reader", false, "serve the standalone dashboard's read-only collector")
+	localAdmin      = flag.Bool("local-admin", false, "serve local administration on the Yeet OS Unix socket")
+	legacyDataDir   = flag.String("data-dir", defaultDataDir(), "data directory")
+	servicesRoot    = flag.String("services-root", "", "default root for service directories")
+	tsnetHost       = flag.String("tsnet-host", "catch", "hostname to use for tsnet")
+	tsnetPort       = flag.Int("tsnet-port", defaultTSNetPort, "port to use for tsnet")
 
 	// TODO: This should be randomly assigned at stored in the JSON DB.
 	registryInternalAddr = flag.String("registry-internal-addr", "127.0.0.1:0", "address for registry to listen on internally")
@@ -312,10 +316,45 @@ func runCatchProcess(args []string, out io.Writer, hostMarker string) error {
 			return errors.New("install Yeet OS from https://github.com/yeetrun/yeet-os/releases/latest or update an installed host with sudo yeet-os upgrade")
 		}
 	}
-	if _, err := os.Stat(hostMarker); err != nil {
-		return fmt.Errorf("running Catch requires a Yeet OS host: %w", err)
+	if err := validateHost(hostMarker, args); err != nil {
+		return err
 	}
 	return runManagedHost(args, out)
+}
+
+func validateHost(marker string, args []string) error {
+	_, err := os.Stat(marker)
+	if distribution != "standalone" {
+		if err != nil {
+			return fmt.Errorf("running Catch requires a Yeet OS host: %w", err)
+		}
+		if *dashboardReader {
+			return errors.New("--dashboard-reader requires standalone Catch")
+		}
+		return nil
+	}
+	if !os.IsNotExist(err) || *localAdmin {
+		return errors.New("standalone Catch cannot replace Yeet OS or serve its local admin socket")
+	}
+	// These systemd helpers run before Catch, without --data-dir. Neither
+	// opens the database or starts a Catch server.
+	if len(args) > 0 {
+		switch args[0] {
+		case "netns-firewall", "tailscale-resolver-exec":
+			return nil
+		}
+	}
+	return validateStandaloneData(*legacyDataDir)
+}
+
+func validateStandaloneData(dir string) error {
+	// Standalone builds update existing installations only. Fail closed if
+	// the data volume is missing instead of enrolling a different node.
+	info, err := os.Stat(filepath.Join(dir, "db.json"))
+	if err != nil || !info.Mode().IsRegular() {
+		return errors.New("standalone Catch requires an existing data directory with db.json")
+	}
+	return nil
 }
 
 func runManagedHost(args []string, out io.Writer) error {
@@ -648,6 +687,7 @@ func resolveServicesRoot(paths catchPaths, root string) string {
 func newCatchConfig(paths catchPaths, username, registryAddr, socket, servicesRoot string) *catch.Config {
 	resolvedServicesRoot := resolveServicesRoot(paths, servicesRoot)
 	return &catch.Config{
+		Standalone:           distribution == "standalone",
 		DB:                   cdb.NewStore(paths.dbPath, resolvedServicesRoot),
 		DefaultUser:          username, // maybe not default to root?
 		InstallUser:          username,
@@ -805,12 +845,16 @@ func localAdminListener(path string) (net.Listener, error) {
 	return ln, nil
 }
 
+func localRPCEnabled() bool {
+	return *localAdmin || *dashboardReader
+}
+
 func runServer(dataDir string, scfg *catch.Config) {
 	lock := mustAcquireCatchServerLock(dataDir)
 	defer logClose("catch server lock", lock)
 
 	var admin net.Listener
-	if *localAdmin {
+	if localRPCEnabled() {
 		admin = must.Get(localAdminListener(catchrpc.LocalSocket))
 		defer logClose("local admin listener", admin)
 	}

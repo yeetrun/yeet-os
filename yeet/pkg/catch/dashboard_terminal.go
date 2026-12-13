@@ -34,6 +34,10 @@ func (s *Server) dashboardTerminal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if kind == db.ServiceTypeVM {
+		if s.cfg.Standalone {
+			http.Error(w, "VM terminals require Yeet OS", http.StatusNotImplemented)
+			return
+		}
 		if err := s.vmBrowserTerminal(w, r, name); err != nil {
 			http.Error(w, err.Error(), http.StatusForbidden)
 		}

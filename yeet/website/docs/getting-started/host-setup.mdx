@@ -35,3 +35,50 @@ curl -fsSL https://github.com/yeetrun/yeet-os/releases/latest/download/install.s
 ```
 
 From then on, run `yeet upgrade` on your workstation. On a Yeet OS host, run `sudo yeet-os upgrade` to update the host, including its CLI and Catch. To move an existing host to Yeet OS, use the [data disk recovery guide](https://github.com/yeetrun/yeet-os/blob/main/docs/install.md#move-an-existing-yeet-host-to-a-new-ssd).
+
+## Standalone Linux
+
+Existing systemd hosts can update Catch and the optional dashboard from the same stable release as Yeet OS. Support is best effort on AMD64 and ARM64. The operator maintains Linux, Docker, containerd, networking and systemd units. Use Yeet OS for new installations.
+
+Run `yeet upgrade check` on your workstation to look for a matching bundle. The check uses the existing `read` grant. Installation requires root on the host. Use a direct SSH session independent of Catch since restarting Catch disconnects its sessions.
+
+1. Back up the data directory (including `db.json` and the Tailscale identity), unit files and drop-ins. Check that the data volume is mounted. Check that `yeet-ns.service` and `yeet-dns.service` are enabled and active. Catch expects these existing units to start before it. If needed, add `Requires=yeet-ns.service yeet-dns.service` and `After=yeet-ns.service yeet-dns.service` under `[Unit]` in a Catch drop-in and run `systemctl daemon-reload`. Keep your existing data path, flags and environment. Never create a Yeet OS marker on a standalone machine.
+2. In a private directory, download both files for the same tag from [Releases](https://github.com/yeetrun/yeet-os/releases). Set `tag` to the version shown by the check, including the leading `v`. Verify the archive before extracting it.
+
+```sh
+set -eu
+case "$(uname -m)" in
+  x86_64) arch=amd64 ;;
+  aarch64) arch=arm64 ;;
+  *) exit 1 ;;
+esac
+bundle=catch-linux-$arch.tar.gz
+url=https://github.com/yeetrun/yeet-os/releases/download/${tag:?set tag first}
+curl -fSLO "$url/$bundle"
+curl -fSLO "$url/$bundle.sha256"
+sha256sum --check "$bundle.sha256"
+tar -xzf "$bundle"
+test "$(cat VERSION)" = "$tag"
+./catch version
+```
+
+3. Check the unit's `ExecStart` against the running executable. For example, `readlink /proc/$(systemctl show -p MainPID --value catch.service)/exe` shows the running path. For a directly installed binary, set `target` to that verified absolute path and run the following as root. If a package manager or wrapper owns the executable, update it through that installation instead.
+
+```sh
+test -f "${target:?set target first}" && test ! -L "$target" || exit 1
+test ! -e "$target.previous" || exit 1
+cp -p "$target" "$target.previous"
+install -m 0755 ./catch "$target.next"
+mv -T "$target.next" "$target"
+systemctl restart yeet-dns.service catch.service
+systemctl is-active yeet-dns.service
+systemctl is-active catch.service
+```
+
+4. If you run `yeet-dashboard.service`, replace its executable the same way using its own path and `./yeet-dashboard`, then restart and check only `yeet-dashboard.service`. Verify `yeet version`, `yeet status` and the dashboard from your workstation. On failure, restore each saved executable to its original path and restart the affected units. After verification, move the backups aside before the next upgrade.
+
+### Dashboard on an existing standalone host
+
+Keep `--dashboard-reader` and `RuntimeDirectory=yeet-admin` with mode `0700` on the Catch unit for a local collector. Its private socket at `/run/yeet-admin/rpc.sock` permits only reads. Set `YEET_DASHBOARD_SOCKET` to the dashboard's private HTTP socket, typically `/run/yeet-dashboard/http.sock`. Hosts without a dashboard can skip these settings.
+
+The dashboard defaults to read-only. To retain service actions, explicitly set `YEET_DASHBOARD_READ_ONLY=0`. Keep trusted service origins in `YEET_DASHBOARD_SERVICE_ORIGINS`. Catch checks the visiting device's grants for logs and image checks (`read`), native and Compose terminals (`ssh`) and restarts (`manage`). Standalone mode omits dashboard chat, VM connections and cron run controls.

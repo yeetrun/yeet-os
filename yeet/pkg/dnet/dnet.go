@@ -23,7 +23,6 @@ import (
 	"github.com/vishvananda/netns"
 	"github.com/yeetrun/yeet/pkg/db"
 	"tailscale.com/syncs"
-	"tailscale.com/types/ptr"
 	"tailscale.com/util/mak"
 )
 
@@ -66,7 +65,7 @@ func (p *plugin) runInNetNS(nsName string, f func() error) error {
 }
 
 func (p *plugin) runInNetNSLocked(nsName string, f func() error) error {
-	sem, _ := p.netnsSema.LoadOrInit(nsName, func() *syncs.Semaphore { return ptr.To(syncs.NewSemaphore(1)) })
+	sem, _ := p.netnsSema.LoadOrInit(nsName, func() *syncs.Semaphore { return new(syncs.NewSemaphore(1)) })
 	sem.Acquire()
 	defer sem.Release()
 

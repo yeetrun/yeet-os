@@ -142,3 +142,5 @@ sudo yeet-os upgrade
 ```
 
 New packages are available in the same shell. The updater restarts affected services and tells you if a change needs a reboot, such as a new kernel. You choose when to reboot. If you need to go back, you can select the previous system at boot. [Upgrade over `yeet ssh`, defer an update, or roll back](docs/host.md#update-an-installed-host)
+
+Existing Linux systems running standalone Catch have a [best-effort upgrade path](yeet/website/docs/getting-started/host-setup.mdx#standalone-linux). Stable releases include matching Catch and dashboard binaries for AMD64 and ARM64. New host installations use Yeet OS.

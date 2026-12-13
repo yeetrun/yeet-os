@@ -14,9 +14,9 @@ Build these files from that exact commit in a clean checkout. Run OS commands fr
 
 - On x86-64 Linux, run `nix build .#installer` and copy `result/iso/yeet-os-installer.iso` into the release directory. Generate `SHA256SUMS` there with `sha256sum yeet-os-installer.iso > SHA256SUMS`.
 - On the same x86-64 Linux builder, run `tools/build-update /path/to/new-directory` and collect its four OS update files.
-- With the Go version from `yeet/go.mod`, run `tools/build-cli /path/to/release-directory`. It builds the Mac and Linux CLI for Intel/AMD and ARM, their checksums, the CLI installer script, and the headless USB pairing helper.
+- With the Go version from `yeet/go.mod`, run `tools/build-cli /path/to/release-directory`. It builds the Mac and Linux CLI for Intel/AMD and ARM, their checksums, the CLI installer script, and the headless USB pairing helper. Stable builds also produce `catch-linux-{amd64,arm64}.tar.gz` and checksums. These bundles contain Catch and the dashboard from this checkout. Only these Catch builds select the standalone profile.
 
-Run `tools/publish-release /path/to/release-directory` from the tagged checkout. New GitHub drafts use the tagged changelog bullets. An optional second argument supplies a Markdown file to override the GitHub notes. The publisher checks the 16 files, uploads them to a draft in `yeetrun/yeet-os`, and compares the GitHub digests before marking the release latest. Pass `--check` to verify the local files alone. AMD64 hosts read the OS manifest from this release. AMD64 and ARM64 workstations use the same release for `yeet upgrade`. The nightly workflow publishes workstation previews to a separate prerelease.
+Run `tools/publish-release /path/to/release-directory` from the tagged checkout. New GitHub drafts use the tagged changelog bullets. An optional second argument supplies a Markdown file to override the GitHub notes. The publisher checks all 20 files, including both standalone bundle versions and executable architectures, uploads them to a draft in `yeetrun/yeet-os`, and compares the GitHub digests before marking the release latest. Pass `--check` to verify the local files alone. AMD64 hosts read the OS manifest from this release. AMD64 and ARM64 workstations use the same release for `yeet upgrade`. The nightly workflow publishes workstation previews to a separate prerelease.
 
 ## Website
 

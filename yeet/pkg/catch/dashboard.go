@@ -25,6 +25,11 @@ func (s *Server) HTTPSMux() http.Handler {
 	return mux
 }
 
+func (s *Server) dashboardReadOnly() bool {
+	policy := os.Getenv("YEET_DASHBOARD_READ_ONLY")
+	return policy == "1" || (s.cfg.Standalone && policy != "0")
+}
+
 // The private listener runs as the same operator as a Yeet OS host login.
 // Register exact endpoints so new operator actions need an explicit grant.
 func (s *Server) registerDashboard(mux *http.ServeMux) {
@@ -32,7 +37,7 @@ func (s *Server) registerDashboard(mux *http.ServeMux) {
 	if socket == "" {
 		return
 	}
-	readOnly := os.Getenv("YEET_DASHBOARD_READ_ONLY") == "1"
+	readOnly := s.dashboardReadOnly()
 	origins := strings.Fields(os.Getenv("YEET_DASHBOARD_ORIGINS") + " " + os.Getenv("YEET_DASHBOARD_SERVICE_ORIGINS"))
 	dialer := net.Dialer{Timeout: 3 * time.Second}
 	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -78,12 +83,22 @@ func (s *Server) registerDashboard(mux *http.ServeMux) {
 		return
 	}
 	registerDashboardPreflights(mux)
+	mux.HandleFunc("GET /dashboard/ssh/{name}", s.dashboardTerminal)
+	if s.cfg.Standalone {
+		// Execute as the visiting device, never via the metrics collector.
+		mux.HandleFunc("GET /dashboard/logs", s.standaloneServiceCommand("logs", "--lines", "120"))
+		mux.HandleFunc("GET /dashboard/images", s.standaloneServiceCommand("docker", "outdated", "--format=json"))
+		mux.HandleFunc("POST /dashboard/restart", s.standaloneServiceCommand("restart"))
+		mux.HandleFunc("POST /dashboard/chat", func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "Chat unavailable", http.StatusForbidden)
+		})
+		return
+	}
 	register("GET /dashboard/logs", false, permissionRead)
 	register("GET /dashboard/images", false, permissionRead)
 	mux.HandleFunc("GET /dashboard/cron/{name}", s.dashboardCron)
 	mux.HandleFunc("POST /dashboard/cron/{name}", s.dashboardCron)
 	mux.HandleFunc("GET /dashboard/cron/{name}/{run}", s.dashboardCron)
-	mux.HandleFunc("GET /dashboard/ssh/{name}", s.dashboardTerminal)
 	mux.HandleFunc("GET /dashboard/connect/{name}", s.vmClientTerminal)
 	register("POST /dashboard/restart", false, permissionManage)
 	register("GET /dashboard/chat/stream", true, permissionManage, permissionSSH)
@@ -121,7 +136,10 @@ func (s *Server) inventoryHeaders(w http.ResponseWriter, r *http.Request, readOn
 	}
 	ssh := s.authorizeCaller(r.Context(), r.RemoteAddr, permissionSSH) == nil
 	manage := s.authorizeCaller(r.Context(), r.RemoteAddr, permissionManage) == nil
-	serviceActionHeaders(w, r, ssh, manage)
+	s.serviceActionHeaders(w, r, ssh, manage)
+	if s.cfg.Standalone {
+		return
+	}
 	if origin := r.Header.Get("Origin"); origin != "" && origin != "https://"+r.Host {
 		return
 	}

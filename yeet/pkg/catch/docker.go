@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/yeetrun/yeet/pkg/svc"
-	"tailscale.com/logtail/backoff"
+	"tailscale.com/util/backoff"
 )
 
 var dockerComposeServiceStatus = map[string]ComponentStatus{

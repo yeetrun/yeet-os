@@ -7,6 +7,7 @@ import json
 import re
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -45,6 +46,21 @@ def release_files(directory, version):
         for arch in ("amd64", "arm64"):
             name = f"yeet-{os_name}-{arch}.tar.gz"
             checked(name, name + ".sha256")
+    for arch, machine in (("amd64", 62), ("arm64", 183)):
+        name = f"catch-linux-{arch}.tar.gz"
+        checked(name, name + ".sha256")
+        with tarfile.open(directory / name, "r:gz") as bundle:
+            if sorted(bundle.getnames()) != ["VERSION", "catch", "yeet-dashboard"] or not all(
+                member.isfile() for member in bundle.getmembers()
+            ):
+                raise ValueError(f"Unexpected files in {name}")
+            if bundle.extractfile("VERSION").read(128).strip() != f"v{version}".encode():
+                raise ValueError(f"{name} has the wrong release version")
+            for binary in ("catch", "yeet-dashboard"):
+                header = bundle.extractfile(binary).read(20)
+                if not (bundle.getmember(binary).mode & 0o111 and
+                        header.startswith(b"\x7fELF\x02\x01") and int.from_bytes(header[18:20], "little") == machine):
+                    raise ValueError(f"{binary} is not a Linux {arch} executable")
     system = PUBLIC_RELEASE_SYSTEM
     name = f"yeet-os-{system}.json"
     manifest = json.loads((directory / name).read_text())

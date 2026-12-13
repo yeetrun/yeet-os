@@ -19,7 +19,7 @@ import (
 
 const yeetAccessGrantsDocsURL = "https://yeetrun.com/docs/security/tailscale-access-grants"
 
-const yeetAppCapability tailcfg.PeerCapability = "yeetrun.com/app/yeet"
+const yeetAppCapability = "yeetrun.com/app/yeet"
 
 type yeetPermission string
 
@@ -121,6 +121,13 @@ func (s *Server) whoIs(ctx context.Context, remoteAddr string) (*apitype.WhoIsRe
 	return s.cfg.LocalClient.WhoIs(ctx, remoteAddr)
 }
 
+func (s *Server) localPermissions() permissionSet {
+	if s.cfg.Standalone {
+		return newPermissionSet(permissionRead)
+	}
+	return newPermissionSet(permissionRead, permissionManage, permissionSSH)
+}
+
 func (s *Server) authorizeCaller(ctx context.Context, remoteAddr string, required ...yeetPermission) error {
 	if slices.Contains(required, permissionManage) {
 		if err := s.checkTailscaleResolverMutationAllowed(); err != nil {
@@ -130,7 +137,7 @@ func (s *Server) authorizeCaller(ctx context.Context, remoteAddr string, require
 	// net/http sets this from the receiving listener. Request headers, peer
 	// addresses and loopback TCP cannot select the protected Unix endpoint.
 	if addr, ok := ctx.Value(http.LocalAddrContextKey).(*net.UnixAddr); ok && addr.Net == "unix" && addr.Name == catchrpc.LocalSocket {
-		return requirePermissions(newPermissionSet(permissionRead, permissionManage, permissionSSH), required...)
+		return requirePermissions(s.localPermissions(), required...)
 	}
 	if s.cfg.AuthorizeFunc != nil {
 		return s.cfg.AuthorizeFunc(ctx, remoteAddr)

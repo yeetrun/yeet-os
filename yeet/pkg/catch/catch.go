@@ -181,6 +181,7 @@ func (s *Server) RemoveEventListener(h set.Handle) {
 
 // Config contains the server dependencies and filesystem paths.
 type Config struct {
+	Standalone           bool
 	DB                   *db.Store
 	DefaultUser          string
 	InstallUser          string

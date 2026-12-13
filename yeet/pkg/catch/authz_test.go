@@ -16,7 +16,6 @@ import (
 	"tailscale.com/client/tailscale/apitype"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tailcfg"
-	"tailscale.com/types/ptr"
 	"tailscale.com/types/views"
 )
 
@@ -107,6 +106,20 @@ func TestLocalAdminUsesOnlyPrivateListener(t *testing.T) {
 		err := server.authorizeCaller(ctx, catchrpc.LocalSocket, permissionRead, permissionManage, permissionSSH)
 		if (err == nil) != tc.allow {
 			t.Errorf("listener %v: got %v, want allow=%t", tc.addr, err, tc.allow)
+		}
+	}
+}
+
+func TestStandaloneCollectorIsReadOnly(t *testing.T) {
+	s := newAuthzTestServer(t, newPermissionSet(permissionRead, permissionManage, permissionSSH))
+	s.cfg.Standalone = true
+	ctx := context.WithValue(context.Background(), http.LocalAddrContextKey, &net.UnixAddr{Name: catchrpc.LocalSocket, Net: "unix"})
+	if err := s.authorizeCaller(ctx, "", permissionRead); err != nil {
+		t.Fatal(err)
+	}
+	for _, permission := range []yeetPermission{permissionSSH, permissionManage} {
+		if s.authorizeCaller(ctx, "", permission) == nil {
+			t.Errorf("collector acquired %v", permission)
 		}
 	}
 }
@@ -255,7 +268,7 @@ func newAuthzTestServer(t *testing.T, perms permissionSet) *Server {
 	server.cfg.StatusFunc = func(context.Context) (*ipnstate.Status, error) {
 		return &ipnstate.Status{
 			Self: &ipnstate.PeerStatus{
-				Tags: ptr.To(views.SliceOf([]string{"tag:catch"})),
+				Tags: new(views.SliceOf([]string{"tag:catch"})),
 			},
 		}, nil
 	}

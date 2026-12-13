@@ -1,9 +1,11 @@
 import hashlib
+import io
 import json
 import os
 import runpy
 import shutil
 import sys
+import tarfile
 import tempfile
 import unittest
 from datetime import date
@@ -225,7 +227,7 @@ class UpdateTests(unittest.TestCase):
             self.assertIn("yeetrun/yeet-website", dispatch)
             self.assertIn("release=v1.2.3", dispatch)
 
-    def test_release_requires_amd64_os_and_both_workstation_architectures(self):
+    def test_release_requires_os_cli_and_matching_standalone_packages(self):
         repo = Path(update.__file__).resolve().parents[1]
         release_files = runpy.run_path(str(repo / "tools/publish-release"))["release_files"]
         version = "1.2.3"
@@ -248,6 +250,20 @@ class UpdateTests(unittest.TestCase):
                 for arch in ("amd64", "arm64"):
                     name = f"yeet-{platform}-{arch}.tar.gz"
                     write_checked(name, f"{name}.sha256")
+            def standalone(arch, machine):
+                name = f"catch-linux-{arch}.tar.gz"
+                header = b"\x7fELF\x02\x01" + bytes(12) + machine.to_bytes(2, "little")
+                with tarfile.open(assets / name, "w:gz") as bundle:
+                    for path, value in [("VERSION", b"v1.2.3"), ("catch", header), ("yeet-dashboard", header)]:
+                        entry = tarfile.TarInfo(path)
+                        entry.size = len(value)
+                        entry.mode = 0o755
+                        bundle.addfile(entry, io.BytesIO(value))
+                sha = hashlib.sha256((assets / name).read_bytes()).hexdigest()
+                (assets / f"{name}.sha256").write_text(f"{sha}  {name}\n")
+
+            standalone("amd64", 62)
+            standalone("arm64", 183)
             for part in update.PARTS:
                 manifest[part] = {
                     "path": f"/nix/store/{'0' * 32}-{part}",
@@ -255,6 +271,10 @@ class UpdateTests(unittest.TestCase):
                 }
             (assets / f"yeet-os-{system}.json").write_text(json.dumps(manifest))
             self.assertEqual(release_files(assets, version).keys(), {p.name for p in assets.iterdir()})
+            standalone("arm64", 62)
+            with self.assertRaisesRegex(ValueError, "arm64 executable"):
+                release_files(assets, version)
+            standalone("arm64", 183)
             (assets / "yeet-linux-arm64.tar.gz").unlink()
             with self.assertRaises(FileNotFoundError):
                 release_files(assets, version)

@@ -67,6 +67,43 @@ func TestDashboardRouteGrants(t *testing.T) {
 		}
 	}
 }
+func TestStandaloneDashboardGrants(t *testing.T) {
+	const origin = "https://console.example"
+	t.Setenv("YEET_DASHBOARD_SOCKET", filepath.Join(t.TempDir(), "unused"))
+	t.Setenv("YEET_DASHBOARD_SERVICE_ORIGINS", origin)
+	read := newPermissionSet(permissionRead)
+	all := newPermissionSet(permissionRead, permissionSSH, permissionManage)
+	for _, tc := range []struct {
+		policy, method, route string
+		grants                permissionSet
+		want                  int
+	}{
+		{"", "GET", "logs", all, 404},
+		{"0", "GET", "logs", newPermissionSet(permissionSSH), 403},
+		{"0", "GET", "images", newPermissionSet(permissionManage), 403},
+		{"0", "POST", "restart", read, 403},
+		{"0", "GET", "ssh/demo", read, 403},
+		{"0", "POST", "chat", all, 403},
+		{"0", "GET", "connect/demo", all, 404},
+		// Invalid names stop before execution, after the grant check.
+		{"0", "GET", "logs", read, 400},
+		{"0", "POST", "restart", all, 400},
+	} {
+		t.Setenv("YEET_DASHBOARD_READ_ONLY", tc.policy)
+		s := newAuthzTestServer(t, tc.grants)
+		s.cfg.Standalone = true
+		r := httptest.NewRequest(tc.method, "/dashboard/"+tc.route+"?name=-bad", nil)
+		r.Header.Set("Origin", origin)
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-Yeet-Dashboard", "1")
+		w := httptest.NewRecorder()
+		s.HTTPSMux().ServeHTTP(w, r)
+		if w.Code != tc.want {
+			t.Errorf("%s %s: got %d, want %d", tc.method, tc.route, w.Code, tc.want)
+		}
+	}
+}
+
 func FuzzDashboardOrigin(f *testing.F) {
 	const trusted = "https://console.example"
 	f.Setenv("YEET_DASHBOARD_SERVICE_ORIGINS", trusted)

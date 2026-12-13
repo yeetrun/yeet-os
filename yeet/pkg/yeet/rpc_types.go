@@ -7,6 +7,7 @@ package yeet
 import "github.com/yeetrun/yeet/pkg/catchrpc"
 
 type serverInfo struct {
+	Standalone  bool                    `json:"standalone,omitempty"`
 	Version     string                  `json:"version"`
 	GOOS        string                  `json:"goos"`
 	GOARCH      string                  `json:"goarch"`

@@ -600,6 +600,36 @@ func TestCatchRejectsUnmanagedHostsBeforeCreatingData(t *testing.T) {
 	}
 }
 
+func TestStandaloneCanOnlyUpgradeExistingUnmanagedHost(t *testing.T) {
+	oldRoot, oldDist, oldAdmin := *legacyDataDir, distribution, *localAdmin
+	t.Cleanup(func() { *legacyDataDir, distribution, *localAdmin = oldRoot, oldDist, oldAdmin })
+	distribution, *legacyDataDir = "standalone", t.TempDir()
+	marker := filepath.Join(*legacyDataDir, "managed")
+	if validateHost(marker, nil) == nil {
+		t.Fatal("accepted a fresh installation")
+	}
+	for _, helper := range []string{"netns-firewall", "tailscale-resolver-exec"} {
+		err := runCatchProcess([]string{helper}, io.Discard, marker)
+		if err == nil || !strings.Contains(err.Error(), helper) {
+			t.Fatalf("expected %s argument validation before data directory lookup, got %v", helper, err)
+		}
+	}
+	db := filepath.Join(*legacyDataDir, "db.json")
+	if err := os.WriteFile(db, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateHost(marker, nil); err != nil {
+		t.Fatal(err)
+	}
+	if validateHost(db, nil) == nil {
+		t.Fatal("accepted a managed host")
+	}
+	*localAdmin = true
+	if validateHost(marker, nil) == nil {
+		t.Fatal("accepted local admin access")
+	}
+}
+
 func TestRunCatchProcessReturnsRuntimeValidationError(t *testing.T) {
 	oldDataDir := *legacyDataDir
 	oldValidateRuntime := validateCatchRuntimeFn
