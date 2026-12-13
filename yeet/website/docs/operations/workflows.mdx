@@ -481,8 +481,11 @@ Storage shows the current usage of the service's ZFS dataset, including its
 children and snapshots. Shared mounts can consume additional space.
 Uptime starts at the most recent running component's start. Ingress and egress
 show average bytes per second between samples. Sources are container network
-namespaces, guest TAPs and systemd IP accounting where available. A dash
-indicates an unavailable reading. Older samples retain the metrics they recorded.
+namespaces, guest TAPs and systemd IP accounting where available. When containers
+in a Compose service share a network namespace, its traffic counts once toward
+the service's rates and totals. A dash indicates an unavailable reading, including
+when a container shares the host network or a different service's namespace.
+Older samples retain the metrics they recorded.
 
 On narrow screens, tap **Ask Codex…** to expand an empty composer or **Recents** to open the chat list. Collapsing the composer preserves your draft.
 The composer opens independent Codex chats in the operator's service workspace.

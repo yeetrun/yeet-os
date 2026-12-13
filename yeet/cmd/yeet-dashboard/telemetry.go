@@ -125,6 +125,7 @@ type group struct {
 	image               string
 	netKey              string
 	net                 *netCount
+	sharedNet           bool
 }
 
 func activeGroups(ctx context.Context, services []service) []group {
@@ -182,42 +183,88 @@ func unitGroups(txt string, units map[string]string, vms map[string]*catchrpc.Se
 	return groups
 }
 func dockerGroups(ctx context.Context, wanted map[string]bool) []group {
-	var groups []group
 	ids, err := command(ctx, "docker", "ps", "-q")
 	if err != nil || strings.TrimSpace(ids) == "" {
-		return groups
+		return nil
 	}
-	inspect := []string{"inspect", "--format", `{{.State.Pid}} {{index .Config.Labels "com.docker.compose.project"}} {{index .Config.Labels "com.docker.compose.service"}} {{.State.StartedAt}} {{.Config.Image}} {{.HostConfig.NetworkMode}} {{printf "%q" .NetworkSettings.SandboxKey}}`}
+	inspect := []string{"inspect", "--format", `{{.State.Pid}} {{index .Config.Labels "com.docker.compose.project"}} {{index .Config.Labels "com.docker.compose.service"}} {{.State.StartedAt}} {{.Config.Image}} {{.HostConfig.NetworkMode}} {{printf "%q" .NetworkSettings.SandboxKey}} {{.Id}} {{.Name}}`}
 	text, _ := command(ctx, "docker", append(inspect, strings.Fields(ids)...)...)
+	return dockerUsage("/proc", text, wanted)
+}
+
+func dockerUsage(proc, text string, wanted map[string]bool) []group {
+	var members []*dockerMember
+	containers := map[string]*dockerMember{}
 	for line := range strings.SplitSeq(text, "\n") {
-		f := strings.Fields(line)
-		if len(f) != 7 || !strings.HasPrefix(f[1], "catch-") {
+		c, ok := parseDockerMember(line)
+		if !ok || !wanted[c.service] {
 			continue
 		}
-		name := strings.TrimPrefix(f[1], "catch-")
-		if !wanted[name] {
+		dir := filepath.Join(proc, c.pid)
+		path, ok := strings.CutPrefix(fileText(filepath.Join(dir, "cgroup")), "0::")
+		if !ok || !strings.HasPrefix(path, "/") {
 			continue
 		}
-		path, ok := strings.CutPrefix(fileText(filepath.Join("/proc", f[0], "cgroup")), "0::")
-		if ok && strings.HasPrefix(path, "/") {
-			g := dockerGroup(name, path, f)
-			groups = append(groups, g)
+		c.path = path
+		if c.netKey != "" {
+			c.net = containerTraffic(fileText(filepath.Join(dir, "net/dev")))
+		}
+		containers[c.id], containers[c.name] = &c, &c
+		members = append(members, &c)
+	}
+	// Docker may list a sidecar before the container whose network it joins.
+	groups := make([]group, len(members))
+	for i, c := range members {
+		groups[i] = c.group
+		if c.target != "" {
+			groups[i].sharedNet = c.sharesMeasuredNetwork(containers)
 		}
 	}
 	return groups
 }
-func dockerGroup(name, path string, f []string) group {
+
+type dockerMember struct {
+	group
+	id, name, pid, target string
+}
+
+func (c dockerMember) sharesMeasuredNetwork(containers map[string]*dockerMember) bool {
+	target := c.target
+	// Follow chained joins, bounding the walk even for cyclic references.
+	for range containers {
+		owner := containers[strings.TrimPrefix(target, "/")]
+		if owner == nil || owner.service != c.service {
+			return false
+		}
+		if owner.target == "" {
+			return owner.net != nil
+		}
+		target = owner.target
+	}
+	return false
+}
+
+func parseDockerMember(line string) (dockerMember, bool) {
+	f := strings.Fields(line)
+	if len(f) != 9 || !strings.HasPrefix(f[1], "catch-") {
+		return dockerMember{}, false
+	}
+	if pid, err := strconv.Atoi(f[0]); err != nil || pid <= 0 {
+		return dockerMember{}, false
+	}
 	started, _ := time.Parse(time.RFC3339Nano, f[3])
-	g := group{service: name, part: f[2], path: path, image: f[4]}
+	c := dockerMember{pid: f[0], id: f[7], name: strings.TrimPrefix(f[8], "/")}
+	c.service, c.part, c.image = strings.TrimPrefix(f[1], "catch-"), f[2], f[4]
 	if !started.IsZero() {
-		g.started = started.Unix()
+		c.started = started.Unix()
 	}
 	sandbox, _ := strconv.Unquote(f[6])
-	if sandbox != "" && f[5] != "host" && !strings.HasPrefix(f[5], "container:") {
-		g.netKey = sandbox + "/" + f[3]
-		g.net = containerTraffic(fileText(filepath.Join("/proc", f[0], "net/dev")))
+	if target, joined := strings.CutPrefix(f[5], "container:"); joined {
+		c.target = target
+	} else if sandbox != "" && f[5] != "host" {
+		c.netKey = sandbox + "/" + f[3]
 	}
-	return g
+	return c, true
 }
 func combine(a, b reading) reading {
 	if b.CPU != nil {

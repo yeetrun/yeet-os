@@ -98,8 +98,14 @@ func mergeComponent(s componentSample, r reading, g group, prev, cur *counters) 
 	s.reading = combine(s.reading, r)
 	s.Started = max(s.Started, g.started)
 	s.Image = g.image
-	s.In, s.Out = sumTraffic(s.In, s.Out, s.replicas, g.rate(prev, cur))
-	s.InBytes, s.OutBytes = sumTraffic(s.InBytes, s.OutBytes, s.replicas, g.net)
+	rate, total := g.rate(prev, cur), g.net
+	if g.sharedNet {
+		// Only the namespace owner contributes bytes to the service sum.
+		// Keep the owner's missing rates (e.g. after restart) unknown.
+		rate, total = &netCount{}, &netCount{}
+	}
+	s.In, s.Out = sumTraffic(s.In, s.Out, s.replicas, rate)
+	s.InBytes, s.OutBytes = sumTraffic(s.InBytes, s.OutBytes, s.replicas, total)
 	s.replicas++
 	return s
 }
