@@ -3,6 +3,14 @@ title: Changelog
 description: Release notes for users deciding whether to install or upgrade.
 ---
 
+## December 14, 2026
+
+### v0.13.0
+
+- Run QEMU and Firecracker side by side on x86-64 Yeet OS. Firecracker stays the default for managed Linux guests. Choose QEMU with `yeet run worker vm://ubuntu/26.04 --engine=qemu` or select **New VM** in the dashboard.
+- Import boot disks, install from an ISO in the browser, or enable nested KVM for a build runner. Stop a ZFS-backed QEMU machine before taking or restoring a whole-machine snapshot.
+- **Hosts with existing Firecracker VMs require [offline conversion](https://github.com/yeetrun/yeet-os/blob/v0.13.0/docs/release.md#convert-a-db-15-host-with-vms) before upgrading.** Yeet OS now updates both engines. Hosts without VMs can upgrade normally, including standalone Catch hosts running containers.
+
 ## December 13, 2026
 
 ### v0.12.31

@@ -10,6 +10,11 @@ firmware, a graphical installer, an existing boot disk or nested virtualization.
 Both require x86-64 Yeet OS with KVM and TAP support. Standalone Catch can
 continue to serve container workloads.
 
+**Upgrading from 0.12.x with existing VMs?** Follow the
+[offline conversion guide](https://github.com/yeetrun/yeet-os/blob/v0.13.0/docs/release.md#convert-a-db-15-host-with-vms)
+before switching generations. Existing Firecracker guests keep their disks,
+kernel versions and network identities.
+
 Run VM creation commands from a
 [Service Workspace](/docs/getting-started/service-workspace). The first
 successful VM deploy writes `yeet.toml` in the current directory.
