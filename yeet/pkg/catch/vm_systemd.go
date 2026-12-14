@@ -7,9 +7,11 @@ package catch
 import (
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/yeetrun/yeet/pkg/db"
 	"github.com/yeetrun/yeet/pkg/serviceid"
@@ -70,7 +72,7 @@ func regenerateHostStorageVMSystemdUnit(ctx context.Context, cfg Config, service
 	if service == nil || service.VM == nil {
 		return nil, nil
 	}
-	unit, err := renderMachineUnit(cfg, service.Name, runner, serviceRootFromConfig(cfg, *service), isFullMachine(service))
+	unit, err := renderMachineUnit(cfg, service.Name, runner, serviceRootFromConfig(cfg, *service))
 	if err != nil {
 		return nil, err
 	}
@@ -87,7 +89,7 @@ func RenderRecoveryVMUnit(dataDir, servicesRoot string, service *db.Service) (st
 		return "", fmt.Errorf("VM recovery requires a saved machine and packaged Catch")
 	}
 	cfg := Config{RootDir: dataDir, ServicesRoot: servicesRoot}
-	return renderMachineUnit(cfg, service.Name, packagedRunner, serviceRootFromConfig(cfg, *service), isFullMachine(service))
+	return renderMachineUnit(cfg, service.Name, packagedRunner, serviceRootFromConfig(cfg, *service))
 }
 
 func writeVMSystemdUnitAtomic(path string, contents []byte, mode os.FileMode) error {
@@ -112,7 +114,7 @@ func writeVMSystemdUnitAtomic(path string, contents []byte, mode os.FileMode) er
 	return os.Rename(tmpPath, path)
 }
 
-func renderMachineUnit(cfg Config, name, runner, root string, notify bool) (string, error) {
+func renderMachineUnit(cfg Config, name, runner, root string) (string, error) {
 	if err := serviceid.Validate(name); err != nil {
 		return "", err
 	}
@@ -124,10 +126,6 @@ func renderMachineUnit(cfg Config, name, runner, root string, notify bool) (stri
 	if packagedRunner != "" && runner == packagedRunner {
 		runner = filepath.Join("/nix/var/nix/gcroots/yeet-vms", vmSystemdUnitName(name), "catch")
 	}
-	unitType := "exec"
-	if notify {
-		unitType = "notify"
-	}
 	command := strings.Join(systemdVMExecArguments([]string{runner, "-data-dir", cfg.RootDir, "-services-root", cfg.ServicesRoot, "vm-boot", name, "--prepare-network"}), " ")
 	return fmt.Sprintf(`[Unit]
 Description=yeet VM %s
@@ -137,7 +135,6 @@ StartLimitIntervalSec=120
 StartLimitBurst=3
 
 [Service]
-Type=%s
 WorkingDirectory=%s
 ExecStart=%s
 Restart=on-failure
@@ -149,5 +146,24 @@ UMask=0077
 
 [Install]
 WantedBy=multi-user.target
-`, name, unitType, systemdVMWorkingDirectory(root), command), nil
+`, name, systemdVMWorkingDirectory(root), command), nil
+}
+
+// Only the unit supervisor signals readiness. Network preparation must be
+// complete before Catch treats a TAP as belonging to a running guest.
+func notifyVMReady() error {
+	path := os.Getenv("NOTIFY_SOCKET")
+	if path == "" {
+		return nil
+	}
+	conn, err := net.DialTimeout("unixgram", path, time.Second)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	if err := conn.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
+		return err
+	}
+	_, err = conn.Write([]byte("READY=1"))
+	return err
 }

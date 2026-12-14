@@ -73,6 +73,11 @@ func runVMConsoleProxyWithProcessConstructor(ctx context.Context, cfg VMConsoleP
 		return fmt.Errorf("start Firecracker console PTY: %w", err)
 	}
 	defer func() { _ = console.Close() }()
+	if err := notifyVMReady(); err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return fmt.Errorf("report Firecracker startup: %w", err)
+	}
 
 	guestStopped := make(chan vmGuestStopKind, 1)
 	broker := newVMConsoleBroker(console, os.Stdout, guestStopped)

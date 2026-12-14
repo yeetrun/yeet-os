@@ -15,6 +15,9 @@ guest = Path(sys.argv[1])
 uefi = sys.argv[2] == "uefi"
 pin = Path("/nix/var/nix/gcroots/yeet-vms/yeet-vm-probe.service/manifest.json")
 assert pin.samefile("/etc/yeet-os/vm-host.json")
+if "NOTIFY_SOCKET" in os.environ:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as notify:
+        notify.sendto(b"READY=1", os.environ.pop("NOTIFY_SOCKET"))
 host = json.loads(pin.read_text())
 fc, qemu = host["firecracker"], host["qemu"]
 jail = Path("/srv/vm-jailer/firecracker/yeet-test/root")

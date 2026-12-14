@@ -378,28 +378,9 @@ func (c *qemuCommand) startQEMU(ctx context.Context, h vmHostRuntime, m *db.VMCo
 	if err := resumeQEMU(ctx, m, done, kill); err != nil {
 		return err
 	}
-	if err := notifyQEMUReady(); err != nil {
+	if err := notifyVMReady(); err != nil {
 		kill()
 		return err
 	}
 	return superviseQEMU(ctx, m, done, kill)
-}
-
-// Only the supervisor can mark the unit ready. resumeQEMU has verified both
-// KVM and running state via QMP. Standalone test launches have no socket.
-func notifyQEMUReady() error {
-	path := os.Getenv("NOTIFY_SOCKET")
-	if path == "" {
-		return nil
-	}
-	conn, err := net.DialTimeout("unixgram", path, time.Second)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = conn.Close() }()
-	if err := conn.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
-		return err
-	}
-	_, err = conn.Write([]byte("READY=1"))
-	return err
 }

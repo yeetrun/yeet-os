@@ -53,6 +53,25 @@ in pkgs.testers.runNixOSTest {
             remote = f"ssh -i /tmp/guest -o StrictHostKeyChecking=accept-new -o ConnectTimeout=3 {user}@$(cat /tmp/{guest}) "
             machine.wait_until_succeeds(remote + "true", timeout=90)
             print(machine.succeed(remote + "uname -r"))
+        with subtest("A Firecracker launcher waiting for network setup is not running"):
+            machine.succeed("systemctl stop yeet-vm-micro")
+            machine.succeed("""
+                set -eu
+                exec 9<>/srv/catalog/vm-operation.lock
+                flock -x 9
+                systemctl start --no-block yeet-vm-micro
+                for i in $(seq 1 100); do
+                    test "$(systemctl show -p MainPID --value yeet-vm-micro)" = 0 || break
+                    sleep 0.1
+                done
+                test "$(systemctl show -p MainPID --value yeet-vm-micro)" -gt 0
+                test "$(systemctl show -p ActiveState --value yeet-vm-micro)" = activating
+                if systemctl is-active --quiet yeet-vm-micro; then exit 1; fi
+                flock -u 9
+                systemctl start yeet-vm-micro
+                systemctl is-active --quiet yeet-vm-micro
+            """)
+            machine.wait_until_succeeds("ssh -i /tmp/guest -o StrictHostKeyChecking=yes -o ConnectTimeout=3 ubuntu@$(cat /tmp/micro) true", timeout=90)
     finally:
         print(machine.execute("journalctl --no-pager -u 'yeet-vm-*' -n 80; ip -br a")[1])
   '';

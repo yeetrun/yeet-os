@@ -51,6 +51,7 @@ in {
         Wants=yeet-resume-vms.service
         After=yeet-resume-vms.service tailscaled.service docker.service
         [Service]
+        Type=notify
         X-RestartIfChanged=false
         ExecStartPre=+${pkgs.coreutils}/bin/ln -sfnT ${launch} ${roots}/%n
         ExecStopPost=+${pkgs.coreutils}/bin/rm -f ${roots}/%n
