@@ -43,6 +43,11 @@ class UpdateTests(unittest.TestCase):
             git("add", ".")
             git("commit", "-m", "Website sync")
             sync = git("rev-parse", "HEAD")
+            (root / "tests").mkdir()
+            (root / "tests/other").write_text("not release tooling")
+            git("add", "tests")
+            git("commit", "-m", "Other tests")
+            unrelated = git("rev-parse", "HEAD")
             (root / "feature.py").write_text("public_change = True\n")
             git("add", ".")
             git("commit", "-m", "Local title")
@@ -84,6 +89,15 @@ class UpdateTests(unittest.TestCase):
                 expected["manual-2"] = "Public manual"
                 tool["generate"](evidence("v1.0.0", head))
                 self.assertEqual(calls.call_count, 4)
+
+            # Even if GitHub omits files, a mixed release must never recommend skipping.
+            comparison["files"] = []
+            with patch.dict(evidence.__globals__, public_github=lambda path: comparison):
+                self.assertEqual(evidence("v1.0.0", head), {"commit-1": "Public title"})
+                comparison["commits"].pop()
+                self.assertEqual(evidence("v1.0.0", sync),
+                                 {"previous-version": "v1.0.0", "commit-2": "Website sync"})
+                self.assertNotIn("previous-version", evidence("v1.0.0", unrelated))
 
     def test_release_stops_if_public_github_is_unavailable(self):
         script = Path(update.__file__).resolve().parents[1] / "tools/prepare-release"
