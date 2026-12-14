@@ -5,6 +5,11 @@ description: Release notes for users deciding whether to install or upgrade.
 
 ## December 14, 2026
 
+### v0.13.3
+
+- Fixed a host startup race that could quarantine a Firecracker VM before its network interface existed. Yeet now waits for network checks and process startup before reporting the VM as running.
+- Upgrading from 0.12.x with existing Firecracker VMs still requires [offline conversion](https://github.com/yeetrun/yeet-os/blob/v0.13.3/docs/release.md#convert-a-db-15-host-with-vms).
+
 ### v0.13.2
 
 - Yeet OS now mounts custom ZFS datasets before starting VMs after a reboot. If a dataset is missing or files would be hidden by the mount, the affected VM stays stopped.
