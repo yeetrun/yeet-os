@@ -5,6 +5,12 @@ description: Release notes for users deciding whether to install or upgrade.
 
 ## December 14, 2026
 
+### v0.13.1
+
+- Fixed a startup failure for QEMU guests with disks on ZFS volumes. Existing disks can boot after the host upgrade without another import.
+- For newly created QEMU VMs, `yeet start` now waits for QEMU to confirm that the machine is running. Guest services may still be starting.
+- Upgrading from 0.12.x with existing Firecracker VMs still requires [offline conversion](https://github.com/yeetrun/yeet-os/blob/v0.13.1/docs/release.md#convert-a-db-15-host-with-vms).
+
 ### v0.13.0
 
 - Run QEMU and Firecracker side by side on x86-64 Yeet OS. Firecracker stays the default for managed Linux guests. Choose QEMU with `yeet run worker vm://ubuntu/26.04 --engine=qemu` or select **New VM** in the dashboard.
