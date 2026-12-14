@@ -184,7 +184,8 @@ func (h vmHostRuntime) checkMachines(raw []byte) error {
 type machineInventory struct {
 	DataVersion int
 	Services    map[string]struct {
-		VM *machineCompatibility
+		ServiceRoot, ServiceRootZFS string
+		VM                          *machineCompatibility
 	}
 }
 

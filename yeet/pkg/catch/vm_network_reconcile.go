@@ -202,6 +202,9 @@ func ensureVMNetworkLocked(ctx context.Context, cfg *Config, service string) err
 	if !ok {
 		return fmt.Errorf("service %q not found", service)
 	}
+	if err := verifyVMRoot(ctx, sv.ServiceRootZFS(), sv.ServiceRoot()); err != nil {
+		return err
+	}
 	server := &Server{cfg: *cfg}
 	return ensureVMNetworkFromDataView(ctx, &dv, vmNetworkEnsureInput{
 		Server:      server,

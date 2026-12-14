@@ -68,6 +68,9 @@ func readMachineRestore(root string) (machineRestore, error) {
 
 // ResumeVMRestore is run once at host boot before any VM or DB writer.
 func ResumeVMRestore(ctx context.Context, dataDir, services string) error {
+	if err := mountVMRoots(ctx, dataDir); err != nil {
+		return err
+	}
 	j, err := readMachineRestore(dataDir)
 	if os.IsNotExist(err) {
 		return nil

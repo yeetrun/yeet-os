@@ -17,12 +17,12 @@ in {
       ${pkgs.yeet}/bin/catch --data-dir=${config.services.yeet-host.dataDir} vm-check-generation ${runtime}/manifest.json
     '';
     systemd.services.yeet-resume-vms = {
-      description = "Finish interrupted VM recovery before host services start";
+      description = "Mount VM datasets and finish interrupted recovery before host services start";
       wantedBy = [ "multi-user.target" ];
       before = [ "catch.service" "yeet-dns.service" ];
       after = [ "local-fs.target" "zfs-mount.service" ];
       unitConfig.RequiresMountsFor = [ config.services.yeet-host.dataDir config.services.yeet-host.servicesRoot ];
-      path = [ pkgs.coreutils pkgs.zfs pkgs.systemd ];
+      path = [ pkgs.coreutils pkgs.zfs pkgs.systemd pkgs.util-linux ];
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
@@ -49,7 +49,7 @@ in {
       text = ''
         [Unit]
         Wants=yeet-resume-vms.service
-        After=yeet-resume-vms.service
+        After=yeet-resume-vms.service tailscaled.service docker.service
         [Service]
         X-RestartIfChanged=false
         ExecStartPre=+${pkgs.coreutils}/bin/ln -sfnT ${launch} ${roots}/%n

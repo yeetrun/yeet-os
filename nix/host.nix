@@ -159,6 +159,15 @@ in {
         ExecReload = setupNetwork;
       };
     };
+    # Isolated native services require this generated unit. Let other
+    # firewall writers install their jumps before validating isolation.
+    systemd.units."yeet-iso-dns.service" = {
+      overrideStrategy = "asDropin";
+      text = ''
+        [Unit]
+        After=tailscaled.service docker.service
+      '';
+    };
     systemd.targets.yeet-docker-prereqs = {
       description = "Yeet Docker network prerequisites";
       wants = [ "catch.service" "yeet-ns.service" ];

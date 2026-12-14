@@ -60,7 +60,14 @@ in pkgs.testers.runNixOSTest {
         inner = "sudo $(cat ${qemu}/qemu) -machine q35,accel=kvm -cpu host -m 256 -nodefaults -serial stdio -display none -no-reboot -kernel ${qemu}/kernel -initrd ${qemu}/initrd -append console=ttyS0"
         assert "inner-linux-x86_64" in machine.succeed(remote + "'" + inner + "'", timeout=timedelta(minutes=1))
         print("Nested Linux booted under KVM")
-        print(machine.succeed("systemctl stop yeet-vm-cloud; systemctl start yeet-vm-cloud"))
+        with subtest("Custom VM roots survive pool import without global automount"):
+            resume = "${yeet}/bin/catch --data-dir=/srv/cloud --services-root=/srv/cloud/services vm-resume-restore"
+            machine.succeed("systemctl stop yeet-vm-cloud && zfs unmount disposable/guests/cloud && test ! -e /srv/guests/cloud/data/seed.iso")
+            machine.succeed("mkdir -p /srv/guests/cloud && touch /srv/guests/cloud/sentinel")
+            machine.fail(resume)
+            machine.fail("systemctl start yeet-vm-cloud")
+            machine.succeed("systemctl stop yeet-vm-cloud && test ! -e /srv/guests/cloud/run && rm /srv/guests/cloud/sentinel")
+            machine.succeed(resume + " && findmnt -rn -S disposable/guests/cloud -M /srv/guests/cloud && systemctl start yeet-vm-cloud")
         machine.wait_until_succeeds(remote + "true", timeout=120)
         assert before != machine.succeed(remote + "cat /proc/sys/kernel/random/boot_id")
         with subtest("A launcher failure fails the start operation"):

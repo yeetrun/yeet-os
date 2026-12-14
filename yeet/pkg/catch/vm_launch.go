@@ -177,5 +177,8 @@ func launchCommittedVM(ctx context.Context, cfg Config, h vmHostRuntime, dv db.D
 	if err := checkVMCommitments(dv.AsStruct()); err != nil {
 		return err
 	}
+	if err := verifyVMRoot(ctx, s.ServiceRootZFS, root); err != nil {
+		return err
+	}
 	return launchMachine(ctx, cfg, h, root, s)
 }
