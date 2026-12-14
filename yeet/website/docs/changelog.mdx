@@ -5,6 +5,12 @@ description: Release notes for users deciding whether to install or upgrade.
 
 ## December 14, 2026
 
+### v0.13.2
+
+- Yeet OS now mounts custom ZFS datasets before starting VMs after a reboot. If a dataset is missing or files would be hidden by the mount, the affected VM stays stopped.
+- Fixed a startup race that could quarantine isolated services while Tailscale and Docker were setting up the host firewall.
+- Upgrading from 0.12.x with existing Firecracker VMs still requires [offline conversion](https://github.com/yeetrun/yeet-os/blob/v0.13.2/docs/release.md#convert-a-db-15-host-with-vms).
+
 ### v0.13.1
 
 - Fixed a startup failure for QEMU guests with disks on ZFS volumes. Existing disks can boot after the host upgrade without another import.
