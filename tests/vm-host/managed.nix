@@ -39,15 +39,19 @@ in pkgs.testers.runNixOSTest {
    virtualisation.diskSize=16000;
    virtualisation.cores=4;
    virtualisation.qemu.options=[ "-cpu host" ];
-   environment.systemPackages=[ pkgs.openssh ];
+   networking.hostId = "e6b78014";
+   boot.supportedFilesystems = [ "zfs" ];
+   environment.systemPackages=[ pkgs.openssh pkgs.zfs ];
    system.stateVersion="26.11";
  };
  testScript = ''
     from datetime import timedelta
     machine.wait_for_unit("multi-user.target")
     machine.succeed("install -Dm755 ${yeet}/bin/catch /var/lib/yeet-host/run/catch; touch /run/yeet-disposable; ssh-keygen -q -t ed25519 -N \"\" -f /tmp/guest")
+    machine.succeed("truncate -s 16G /pool; zpool create -O compression=lz4 disposable /pool; zfs create -o mountpoint=/srv/guests disposable/guests")
     try:
         print(machine.succeed("YEET_TEST_DISK=${artifact} ${test}/bin/catch-test -test.v -test.run '^TestManagedQEMUBoot$'", timeout=timedelta(minutes=5)))
+        machine.succeed("test -b /dev/zvol/disposable/guests/cloud/root && test $(systemctl show -p Type --value yeet-vm-cloud) = notify")
         remote = "ssh -i /tmp/guest -o StrictHostKeyChecking=accept-new -o ConnectTimeout=3 ubuntu@$(cat /tmp/address) "
         machine.wait_until_succeeds(remote + "true", timeout=160)
         machine.succeed(remote + "'sudo cloud-init status --wait && test -c /dev/kvm && test $(lsblk -nbdo SIZE /dev/vda) -eq 6442450944 && test $(lsblk -nbdo SIZE /dev/vda1) -gt 4294967296'")
@@ -59,6 +63,10 @@ in pkgs.testers.runNixOSTest {
         print(machine.succeed("systemctl stop yeet-vm-cloud; systemctl start yeet-vm-cloud"))
         machine.wait_until_succeeds(remote + "true", timeout=120)
         assert before != machine.succeed(remote + "cat /proc/sys/kernel/random/boot_id")
+        with subtest("A launcher failure fails the start operation"):
+            machine.succeed("systemctl stop yeet-vm-cloud && mv /srv/guests/cloud/data/seed.iso /tmp/offline.iso")
+            machine.fail("systemctl start yeet-vm-cloud")
+            machine.succeed("systemctl stop yeet-vm-cloud")
     finally:
         print(machine.execute("journalctl --no-pager -u yeet-vm-cloud -n 85; ip -br a; systemctl cat yeet-vm-cloud")[1])
  '';

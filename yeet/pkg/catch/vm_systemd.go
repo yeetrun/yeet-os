@@ -70,7 +70,7 @@ func regenerateHostStorageVMSystemdUnit(ctx context.Context, cfg Config, service
 	if service == nil || service.VM == nil {
 		return nil, nil
 	}
-	unit, err := renderMachineUnit(cfg, service.Name, runner, serviceRootFromConfig(cfg, *service))
+	unit, err := renderMachineUnit(cfg, service.Name, runner, serviceRootFromConfig(cfg, *service), isFullMachine(service))
 	if err != nil {
 		return nil, err
 	}
@@ -87,7 +87,7 @@ func RenderRecoveryVMUnit(dataDir, servicesRoot string, service *db.Service) (st
 		return "", fmt.Errorf("VM recovery requires a saved machine and packaged Catch")
 	}
 	cfg := Config{RootDir: dataDir, ServicesRoot: servicesRoot}
-	return renderMachineUnit(cfg, service.Name, packagedRunner, serviceRootFromConfig(cfg, *service))
+	return renderMachineUnit(cfg, service.Name, packagedRunner, serviceRootFromConfig(cfg, *service), isFullMachine(service))
 }
 
 func writeVMSystemdUnitAtomic(path string, contents []byte, mode os.FileMode) error {
@@ -112,7 +112,7 @@ func writeVMSystemdUnitAtomic(path string, contents []byte, mode os.FileMode) er
 	return os.Rename(tmpPath, path)
 }
 
-func renderMachineUnit(cfg Config, name, runner, root string) (string, error) {
+func renderMachineUnit(cfg Config, name, runner, root string, notify bool) (string, error) {
 	if err := serviceid.Validate(name); err != nil {
 		return "", err
 	}
@@ -124,6 +124,10 @@ func renderMachineUnit(cfg Config, name, runner, root string) (string, error) {
 	if packagedRunner != "" && runner == packagedRunner {
 		runner = filepath.Join("/nix/var/nix/gcroots/yeet-vms", vmSystemdUnitName(name), "catch")
 	}
+	unitType := "exec"
+	if notify {
+		unitType = "notify"
+	}
 	command := strings.Join(systemdVMExecArguments([]string{runner, "-data-dir", cfg.RootDir, "-services-root", cfg.ServicesRoot, "vm-boot", name, "--prepare-network"}), " ")
 	return fmt.Sprintf(`[Unit]
 Description=yeet VM %s
@@ -133,7 +137,7 @@ StartLimitIntervalSec=120
 StartLimitBurst=3
 
 [Service]
-Type=exec
+Type=%s
 WorkingDirectory=%s
 ExecStart=%s
 Restart=on-failure
@@ -145,5 +149,5 @@ UMask=0077
 
 [Install]
 WantedBy=multi-user.target
-`, name, systemdVMWorkingDirectory(root), command), nil
+`, name, unitType, systemdVMWorkingDirectory(root), command), nil
 }

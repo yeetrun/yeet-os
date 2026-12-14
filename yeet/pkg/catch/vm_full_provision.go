@@ -93,7 +93,7 @@ func (e *ttyExecer) fullPlan(flags cli.RunFlags, root resolvedServiceRoot, shape
 	if err != nil {
 		return vmProvisionPlan{}, err
 	}
-	unit, err := renderMachineUnit(e.s.cfg, e.sn, e.s.catchRunnerPath(), root.Root)
+	unit, err := renderMachineUnit(e.s.cfg, e.sn, e.s.catchRunnerPath(), root.Root, true)
 	if err != nil {
 		return vmProvisionPlan{}, err
 	}

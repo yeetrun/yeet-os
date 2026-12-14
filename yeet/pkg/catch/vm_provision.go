@@ -1213,7 +1213,7 @@ func (e *ttyExecer) newVMProvisionPlan(flags cli.RunFlags, payload string, resol
 	if err != nil {
 		return vmProvisionPlan{}, err
 	}
-	unit, err := renderMachineUnit(e.s.cfg, e.sn, e.s.catchRunnerPath(), resolvedRoot.Root)
+	unit, err := renderMachineUnit(e.s.cfg, e.sn, e.s.catchRunnerPath(), resolvedRoot.Root, false)
 	if err != nil {
 		return vmProvisionPlan{}, err
 	}

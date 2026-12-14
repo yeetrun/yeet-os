@@ -95,7 +95,20 @@ func (c *qemuCommand) drive(path, spec string, ro bool) error {
 		}
 		c.args = append(c.args, "-add-fd", fmt.Sprintf("fd=%d,set=%d", c.inherit(probe), fd))
 	}
-	c.args = append(c.args, "-add-fd", fmt.Sprintf("fd=%d,set=%d", fd, fd), "-drive", fmt.Sprintf("file=/dev/fdset/%d,format=raw,%s", fd, spec))
+	// QEMU cannot infer the protocol from /dev/fdset. Select it from the
+	// descriptor we actually opened, including ZVOLs behind symlinks.
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	driver := "file"
+	if info.Mode()&os.ModeType == os.ModeDevice {
+		driver = "host_device"
+	} else if !info.Mode().IsRegular() {
+		return fmt.Errorf("expected a regular file or block device: %s", path)
+	}
+	drive := fmt.Sprintf("file.driver=%s,file.filename=/dev/fdset/%d,format=raw,%s", driver, fd, spec)
+	c.args = append(c.args, "-add-fd", fmt.Sprintf("fd=%d,set=%d", fd, fd), "-drive", drive)
 	return nil
 }
 
@@ -365,5 +378,28 @@ func (c *qemuCommand) startQEMU(ctx context.Context, h vmHostRuntime, m *db.VMCo
 	if err := resumeQEMU(ctx, m, done, kill); err != nil {
 		return err
 	}
+	if err := notifyQEMUReady(); err != nil {
+		kill()
+		return err
+	}
 	return superviseQEMU(ctx, m, done, kill)
+}
+
+// Only the supervisor can mark the unit ready. resumeQEMU has verified both
+// KVM and running state via QMP. Standalone test launches have no socket.
+func notifyQEMUReady() error {
+	path := os.Getenv("NOTIFY_SOCKET")
+	if path == "" {
+		return nil
+	}
+	conn, err := net.DialTimeout("unixgram", path, time.Second)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	if err := conn.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
+		return err
+	}
+	_, err = conn.Write([]byte("READY=1"))
+	return err
 }

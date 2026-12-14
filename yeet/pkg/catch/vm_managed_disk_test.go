@@ -77,7 +77,7 @@ func TestManagedQEMUBoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	flags := cli.RunFlags{VM: opts, Balloon: "off", CPUs: 2, Memory: "1536m", Disk: "6g", Net: "svc", Restart: true}
+	flags := cli.RunFlags{ServiceRoot: "disposable/guests/cloud", ZFS: true, VM: opts, Balloon: "off", CPUs: 2, Memory: "1536m", Disk: "6g", Net: "svc", Restart: true}
 	if err := e.provisionMachine(flags, "vm://ubuntu/26.04", &image); err != nil {
 		t.Fatalf("create cloud VM: %v\n%s", err, buf.String())
 	}
