@@ -18,6 +18,7 @@ import (
 
 	"github.com/yeetrun/yeet/pkg/cli"
 	"github.com/yeetrun/yeet/pkg/cmdutil"
+	"github.com/yeetrun/yeet/pkg/vm"
 )
 
 const vmImagesUsage = "usage: yeet vm images [ls|catalog|update|import <name>|rm <name>|prune]"
@@ -32,12 +33,13 @@ type vmImageListRow struct {
 }
 
 type vmImageCatalogRow struct {
-	Payload       string `json:"payload"`
-	Kind          string `json:"kind"`
-	Name          string `json:"name"`
-	DefaultUser   string `json:"defaultUser,omitempty"`
-	VersionPrefix string `json:"versionPrefix,omitempty"`
-	KernelPolicy  string `json:"kernelPolicy,omitempty"`
+	Engines       []vm.Engine `json:"engines"`
+	Payload       string      `json:"payload"`
+	Kind          string      `json:"kind"`
+	Name          string      `json:"name"`
+	DefaultUser   string      `json:"defaultUser,omitempty"`
+	VersionPrefix string      `json:"versionPrefix,omitempty"`
+	KernelPolicy  string      `json:"kernelPolicy,omitempty"`
 }
 
 var vmImageInspectFunc = func(ctx context.Context, cache vmImageCache, payload string) (vmImageCacheState, vmImageManifest, error) {
@@ -131,13 +133,11 @@ func (e *ttyExecer) vmImagesListCmdFunc(flags cli.VMImagesFlags) error {
 		}
 		rows = append(rows, vmImageListRowFromCacheState(state))
 	}
-	refs, err := listLocalVMImages(cache.Root)
+	local, err := e.localMachineRows(cache)
 	if err != nil {
 		return err
 	}
-	for _, ref := range refs {
-		rows = append(rows, vmImageListRowFromLocalRef(ref, "ready"))
-	}
+	rows = append(rows, local...)
 	pruneRows, err := e.s.planVMImagePruneWithCatalog(ctx, cache, catalog)
 	if err != nil {
 		return err
@@ -200,6 +200,13 @@ func (e *ttyExecer) vmImagesCatalogCmdFunc(flags cli.VMImagesFlags) error {
 	}
 	for _, ref := range refs {
 		rows = append(rows, vmImageCatalogRowFromLocalRef(ref))
+	}
+	full, err := listFullImages(e.s.cfg.RootDir)
+	if err != nil {
+		return err
+	}
+	for _, image := range full {
+		rows = append(rows, vmImageCatalogRow{Payload: "vm://" + image.Name, Kind: "qemu", Name: image.Name, Engines: []vm.Engine{vm.QEMU}})
 	}
 	return renderVMImageCatalogRows(e.rw, flags.Format, rows)
 }
@@ -355,6 +362,20 @@ func (e *ttyExecer) vmImagesImportCmdFunc(flags cli.VMImagesFlags, name string) 
 	if !flags.Stdin {
 		return fmt.Errorf("use yeet vm images import from the client")
 	}
+	if flags.DiskFormat == "machine" {
+		if err := importMachine(e.vmImagesContext(), e.s.cfg.RootDir, name, e.payloadReader()); err != nil {
+			return err
+		}
+		_, err := fmt.Fprintf(e.rw, "Imported vm://%s (machine)\n", name)
+		return err
+	}
+	if flags.DiskFormat != "" {
+		if err := writeFullImage(e.vmImagesContext(), e.s.cfg.RootDir, name, flags, e.payloadReader()); err != nil {
+			return err
+		}
+		_, err := fmt.Fprintf(e.rw, "Imported vm://%s (%s)\n", name, flags.DiskFormat)
+		return err
+	}
 	cache := e.vmImageCache()
 	catalog, err := cache.FetchCatalog(e.vmImagesContext())
 	if err != nil {
@@ -386,8 +407,14 @@ func (e *ttyExecer) vmImagesRemoveCmdFunc(flags cli.VMImagesFlags, name string) 
 	if !flags.Yes {
 		return fmt.Errorf("rerun with --yes to remove local VM image %q", name)
 	}
-	if err := removeLocalVMImage(e.vmImageCache().Root, name); err != nil {
+	removed, err := e.s.removeFullImage(name)
+	if err != nil {
 		return err
+	}
+	if !removed {
+		if err := removeLocalVMImage(e.vmImageCache().Root, name); err != nil {
+			return err
+		}
 	}
 	row := vmImageListRow{
 		Payload: "vm://" + name,
@@ -483,7 +510,12 @@ func ensureVMImageCatalogAssetWithProgress(ctx context.Context, cache vmImageCac
 }
 
 func vmImageCatalogRowFromCatalogImage(image vmImageCatalogImage) vmImageCatalogRow {
+	choice, ok := vm.ManagedImage(image.Payload)
+	if !ok {
+		choice.Engines = []vm.Engine{vm.Firecracker}
+	}
 	return vmImageCatalogRow{
+		Engines:       choice.Engines,
 		Payload:       image.Payload,
 		Kind:          "builtin",
 		Name:          image.Name,
@@ -494,6 +526,7 @@ func vmImageCatalogRowFromCatalogImage(image vmImageCatalogImage) vmImageCatalog
 
 func vmImageCatalogRowFromLocalRef(ref localVMImageRef) vmImageCatalogRow {
 	row := vmImageCatalogRow{
+		Engines:      []vm.Engine{vm.Firecracker},
 		Payload:      ref.Payload,
 		Kind:         "local",
 		Name:         ref.Name,
@@ -557,15 +590,15 @@ func renderVMImageCatalogRows(w io.Writer, formatOut string, rows []vmImageCatal
 
 func renderVMImageCatalogRowsTable(w io.Writer, rows []vmImageCatalogRow) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 3, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "PAYLOAD\tKIND\tNAME\tDEFAULT_USER"); err != nil {
+	if _, err := fmt.Fprintln(tw, "PAYLOAD\tKIND\tNAME\tDEFAULT_USER\tENGINES"); err != nil {
 		return err
 	}
 	for _, row := range rows {
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n",
+		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%v\n",
 			row.Payload,
 			row.Kind,
 			row.Name,
-			dash(row.DefaultUser),
+			dash(row.DefaultUser), row.Engines,
 		); err != nil {
 			return err
 		}
@@ -685,4 +718,23 @@ func vmImageCacheComponentDisplay(id, manifestSHA string) string {
 		return id
 	}
 	return id + "@" + manifestSHA
+}
+
+func (e *ttyExecer) localMachineRows(cache vmImageCache) ([]vmImageListRow, error) {
+	var rows []vmImageListRow
+	refs, err := listLocalVMImages(cache.Root)
+	if err != nil {
+		return nil, err
+	}
+	for _, ref := range refs {
+		rows = append(rows, vmImageListRowFromLocalRef(ref, "ready"))
+	}
+	full, err := listFullImages(e.s.cfg.RootDir)
+	if err != nil {
+		return nil, err
+	}
+	for _, image := range full {
+		rows = append(rows, vmImageListRow{Payload: "vm://" + image.Name, Kind: "qemu", State: "ready", Version: image.Revision})
+	}
+	return rows, nil
 }

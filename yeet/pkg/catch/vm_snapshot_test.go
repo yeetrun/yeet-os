@@ -263,7 +263,7 @@ func TestCreateVMRuntimeUpgradeRecoveryPointForStoppedZVOL(t *testing.T) {
 	vmSnapshotIsRunning = func(*Server, string) (bool, error) { return false, nil }
 	t.Cleanup(func() { vmSnapshotIsRunning = oldRunning })
 
-	name, err := server.createVMRuntimeUpgradeRecoveryPoint(context.Background(), service, io.Discard)
+	name, err := createServiceSnapshot(context.Background(), server.zfsRunner, snapshotCreateRequest{Service: service.Name, Dataset: "pool/devbox", Event: snapshotEventVMRuntimeUpgrade, Checkpoint: recoveryModeDisk, Protected: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,12 +279,15 @@ func TestCreatePausedVMRuntimeUpgradeRecoveryPointCombinesFailures(t *testing.T)
 	vmSnapshotFirecracker = pauser
 	t.Cleanup(func() { vmSnapshotFirecracker = oldController })
 
-	name, err := createPausedVMRuntimeUpgradeRecoveryPoint(
-		context.Background(), "devbox", "/run/devbox/firecracker.sock", "/dev/zvol/pool/devbox",
-		func(context.Context) (string, error) {
-			return "pool/devbox@runtime-upgrade", errors.New("snapshot failed")
-		},
-	)
+	server := newTestServer(t)
+	server.zfsRunner = func(context.Context, ...string) (string, string, error) {
+		return "", "snapshot failed", errors.New("snapshot failed")
+	}
+	result, err := server.executeVMSnapshotPlan(t.Context(), "devbox", vmSnapshotPlan{
+		Service: &db.Service{Name: "devbox"}, Dataset: "pool/devbox", Running: true, Socket: "/run/devbox/firecracker.sock",
+		DiskPath: "/dev/zvol/pool/devbox", Snapshot: currentVMSnapshotController(),
+	})
+	name := result.Name
 	if name != "" || err == nil || !strings.Contains(err.Error(), "snapshot failed") || !strings.Contains(err.Error(), "resume failed") {
 		t.Fatalf("combined recovery point failure = %q, %v", name, err)
 	}

@@ -28,8 +28,10 @@ in {
   image.baseName = lib.mkForce "yeet-os-installer";
   isoImage.volumeID = "YEET_INSTALL";
   isoImage.squashfsCompression = "zstd -Xcompression-level 3";
-  # Keep both locked sources and the prebuilt switch helper available during setup.
-  isoImage.storeContents = [ releaseSources.agentNixpkgs pkgs.switch-to-configuration-ng ];
+  # Seed custom builds so installation never has to compile QEMU.
+  isoImage.storeContents = [
+    releaseSources.agentNixpkgs pkgs.switch-to-configuration-ng pkgs.yeet-vm-runtime
+  ];
   nix.settings.experimental-features = [ "nix-command" "flakes" ];
   boot.kernelParams = [ "console=ttyS0,115200" "console=tty0" ];
   networking.hostName = lib.mkIf (machine == null) (lib.mkForce "yeet-os");

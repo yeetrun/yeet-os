@@ -1,18 +1,14 @@
 ---
 title: VMs
-description: Create Ubuntu, NixOS, or imported Linux microVMs for workloads that need a full OS.
+description: Run Firecracker microVMs and QEMU virtual machines on Yeet OS.
 ---
 
-Use a VM payload when a workload needs a long-lived Linux guest, its own init
-system, or stronger isolation than a container. Yeet calls these VMs in the
-CLI, but the useful product shape is a microVM: small enough for homelab
-service work, still a real guest OS.
-
-VM payloads require a Linux catch host with KVM. If you are setting up a host
-for the first time, run the container smoke test before starting here.
-
-VMs boot, consume memory, own disks, have networking, and keep their own
-secrets. Use them when that tradeoff is worth it.
+Yeet OS runs Firecracker and QEMU side by side. Both appear in `yeet status`
+and use the same service names, storage roots, networking and lifecycle commands.
+Start with Firecracker for a small Linux service. Choose QEMU when you need
+firmware, a graphical installer, an existing boot disk or nested virtualization.
+Both require x86-64 Yeet OS with KVM and TAP support. Standalone Catch can
+continue to serve container workloads.
 
 Run VM creation commands from a
 [Service Workspace](/docs/getting-started/service-workspace). The first
@@ -30,9 +26,7 @@ Yeet currently has two official catalog images:
 Official image bundles are built and published from
 [yeetrun/yeet-vm-images](https://github.com/yeetrun/yeet-vm-images). That repo
 owns the public catalogs, release manifests, root filesystems, boot kernels,
-host Firecracker runtimes, and guest package-source defaults. Yeet reads those
-catalogs from there, so normal official component updates do not require a Yeet
-code release.
+and guest package sources. Yeet OS pins the host virtualization software.
 
 List what the selected catch host can use:
 
@@ -50,6 +44,56 @@ yeet run devbox vm://lab/debian
 
 See [Bring your own microVM image](#bring-your-own-microvm-image) for the
 bundle shape.
+
+## Create a full VM
+
+```bash
+yeet run worker vm://ubuntu/26.04 --engine=qemu --memory=4g --vcpus=2 --disk=32g
+yeet run runner vm://ubuntu/26.04 --nested-kvm --memory=6g --vcpus=4 --disk=64g
+```
+
+Ubuntu offers both engines. NixOS currently offers Firecracker. The default
+for both managed images is Firecracker. QEMU hardware options imply QEMU,
+and conflicting choices fail before creation. A machine keeps its engine
+and disk across restarts. To move between engines, create another service
+and migrate the workload.
+
+Managed QEMU Ubuntu boots via UEFI with a private variable store. Cloud-init
+sets up networking and the SSH key on first boot. Use `--display` for graphical
+access. QEMU reserves its full memory allocation. Omit `--memory-min` and
+balloon settings. Enable nested KVM only for trusted guests and test
+`/dev/kvm` inside the VM before starting a build.
+
+## Boot your own disk or installer
+
+```bash
+yeet vm images import lab/server ./server.qcow2 --firmware=bios
+yeet run server vm://lab/server --net=lan --disk=64g --display
+yeet run desktop --iso=./linux.iso --net=lan --memory=4g --disk=40g
+```
+
+Use a self-contained raw or QCOW2 disk. Select firmware that matches
+the installed boot loader. The target disk must fit the virtual size.
+Imports and installers require an explicit LAN connection to a host
+bridge. They supply their own users, networking and SSH configuration.
+A successful launch alone does not establish that these guests are ready.
+
+In the dashboard on the VM host, select **New VM** to review the image,
+hardware and network before creation. Use the display on the service page
+for installation. Access requires management and SSH permissions. A new
+connection needs a fresh ticket. The installer boots once. Shut down the
+installed system, eject the ISO and start it from disk.
+
+```bash
+yeet stop desktop
+yeet vm eject desktop
+yeet start desktop
+```
+
+For recovery, import a compatible ISO with `yeet vm images import lab/rescue ./rescue.iso`
+and run `yeet vm attach desktop lab/rescue` while stopped. A graceful stop
+requests guest shutdown. Use `yeet stop desktop --force` only if prepared
+to lose unwritten data.
 
 ## Create a microVM
 
@@ -241,209 +285,19 @@ yeet vm set <vm> --net=svc,lan --macvlan-parent=<iface> --macvlan-vlan=<id>
 yeet start <vm>
 ```
 
-## Host VMM isolation
+## Host and guest updates
 
-Yeet launches Firecracker through the matching Firecracker jailer. Catch
-prepares the VM's host resources as root, and the jailer runs the VMM as the
-static, non-login `yeet-vm` host account. This host account is separate from
-the VM guest login user and from native-service `--run-as` identities.
+Update Yeet OS to change the host Firecracker and jailer pair, QEMU or
+firmware. A running machine pins its launcher and runtime until it stops.
+The next cold start picks up the selected generation. Guest package
+updates happen inside the guest. Firecracker uses a separate boot kernel
+selected with `yeet vm kernel sync <vm>`. QEMU boots the kernel on its disk.
 
-The jailer builds a private filesystem view and provides only the host
-resources the VM needs. Yeet automatically creates `yeet-vm` on the first VM
-preparation or during an upgrade that finds VMs. Custom data roots, custom
-service roots, and ZFS-backed VM storage remain supported because Yeet derives
-their paths from stored configuration.
-
-Check the host process boundary with:
-
-```bash
-yeet info <vm>
-```
-
-The `VMM isolation` row shows `jailer` or `jailer (pending restart)`.
-
-During a Catch upgrade, Yeet does not restart an already running VM. The VM
-crosses the jailer boundary on its next restart. If preparation fails, the VM
-remains stopped.
-
-## Manage the host Firecracker runtime
-
-A VM has several independent moving parts:
-
-- The guest image supplies the initial root filesystem. Refreshing the image
-  cache affects future VM creates, not existing disks.
-- Guest package updates happen inside the VM.
-- `yeet vm kernel sync <vm>` selects the guest kernel.
-- `yeet vm runtime` manages one exact host Firecracker and matching jailer
-  pair.
-
-The guest login user, such as `ubuntu` or `nixos`, is also separate from the
-host `yeet-vm` account that runs Firecracker. Native-service `--run-as` users
-are unrelated to both.
-
-Inspect the runtime lifecycle before changing it:
-
-```bash
-yeet vm runtime status
-yeet vm runtime status <vm> --format=json-pretty
-```
-
-Runtime status lists every VM, including those whose component metadata is
-missing. A `metadata-missing` row means Catch cannot report a verified runtime
-identity from its database. Run Catch install/upgrade to verify adoption and
-inspect its per-VM warnings if recovery is blocked.
-
-For VMs that already have a verified runtime descriptor, Catch can reconstruct
-missing component metadata without restarting the guest or changing its disk,
-unit, or runtime descriptor. It retains configured and previous runtimes and
-uses manual/stable policy because the lost policy cannot be inferred. Guest and
-kernel provenance is measured from the existing host artifacts. Staged trials,
-untrusted artifacts, and inconsistent paths block recovery and are left intact
-for operator inspection.
-
-The important identities are:
-
-| Field        | Meaning                                                                  |
-| ------------ | ------------------------------------------------------------------------ |
-| `running`    | The exact pair used by the live Firecracker process.                     |
-| `configured` | The pair selected for an ordinary start.                                 |
-| `staged`     | A candidate waiting for the next start. Staging does not restart the VM. |
-| `previous`   | The last healthy configured pair retained for rollback.                  |
-
-IDs and SHA-256 digests are part of the identity. Yeet never substitutes a
-different Firecracker or jailer under an existing ID.
-
-### Manual upgrades
-
-Manual policy is the default. Refreshing the runtime cache does not change a
-VM:
-
-```bash
-yeet vm runtime update
-```
-
-Stage the promoted stable runtime and inspect the result:
-
-```bash
-yeet vm runtime upgrade <vm>
-yeet vm runtime status <vm>
-```
-
-The running PID and `running` identity stay unchanged. When downtime is
-acceptable, either restart the VM normally or ask the upgrade command to run
-the trial immediately:
-
-```bash
-yeet vm runtime upgrade <vm> --restart
-```
-
-The new pair must pass host readiness before it becomes `configured`. If it
-does not, the launcher starts the configured pair again and records a failed,
-rolled-back trial. Roll back a healthy upgrade explicitly with:
-
-```bash
-yeet vm runtime rollback <vm>
-yeet vm runtime rollback <vm> --restart
-```
-
-Without `--restart`, rollback is staged for the next start.
-
-### Stage on restart policy
-
-Opt in per host or per VM when you want Catch upgrades to stage a newer
-promoted runtime while still leaving running VMs alone:
-
-```bash
-yeet vm runtime policy defaults set stage-on-restart --channel=stable
-yeet vm runtime policy <vm> stage-on-restart --channel=stable
-yeet vm runtime policy <vm> inherit
-```
-
-The policy only stages. A later operator restart or natural guest reboot
-consumes the staged pair. Package managers and the guest agent cannot request,
-select, download, or stage a host runtime. A reboot request from inside the
-guest therefore changes the host runtime only when trusted host state already
-contains a staged candidate.
-
-`yeet vm kernel sync <vm>` changes only the guest-kernel selection. If you add
-`--restart` while a host runtime is staged, that one restart can activate both
-independent selections; kernel synchronization still does not choose or stage
-the host runtime.
-
-The `candidate` channel is explicit opt-in:
-
-```bash
-yeet vm runtime upgrade <vm> --channel=candidate
-yeet vm runtime upgrade <vm> --channel=candidate --restart
-```
-
-Do not set a fleet policy to `candidate` unless the whole fleet is intended to
-follow that channel. Catalog support states are also visible in runtime status.
-An `eol` runtime can keep running but should be scheduled for replacement. A
-`revoked` runtime cannot be newly selected; Yeet reports the existing state and
-leaves the restart decision to the operator instead of forcing downtime.
-
-### Recovery and cache retention
-
-An explicit runtime trial on a ZFS-backed VM creates a protected disk recovery
-point before restart. A healthy trial unprotects it so ordinary retention can
-manage it. A failed trial leaves it protected for inspection. This disk
-recovery point is separate from launcher rollback and contains no guest memory
-or Firecracker process state.
-
-Raw-disk VMs still get launcher rollback to the configured runtime, but they do
-not get a pre-upgrade disk recovery point. Yeet prints that limitation before
-the restart. A natural reboot that consumes a staged runtime also does not
-create an operator-requested pre-upgrade disk recovery point.
-
-Preview runtime cache cleanup before applying it:
-
-```bash
-yeet vm runtime prune --dry-run
-yeet vm runtime prune
-```
-
-Pruning retains every runtime referenced by a configured, staged, previous, or
-running selection, an unfinished transaction, the promoted stable channel, or
-an operator protection:
-
-```bash
-yeet vm runtime protect <runtime-id>
-yeet vm runtime unprotect <runtime-id>
-```
-
-### Import a custom host runtime
-
-A custom runtime directory must contain `runtime-manifest.json`, `firecracker`,
-and the matching `jailer`. Importing validates and stores an immutable local
-alias; it does not restart a VM:
-
-```bash
-yeet vm runtime import lab-v1 ./dist/runtime
-yeet vm runtime upgrade <vm> --to=local:lab-v1
-```
-
-Local and custom legacy runtimes are not advanced by official-channel policy.
-Select another exact local alias or a full official runtime ID when you want to
-leave them.
-
-## Host requirements
-
-VM payloads require:
-
-- x86_64/amd64 Linux.
-- KVM at `/dev/kvm`.
-- TUN/TAP at `/dev/net/tun`.
-- `qemu-img`, `zstd`, `e2fsck`, `resize2fs`, `mount`, `umount`, and `ip`.
-- An executable Catch data filesystem. Transient jails live below
-  `<data-root>/vm-jailer`; Catch reports a clear error when that mount uses
-  `noexec`.
-
-Yeet OS provides the host tools through its NixOS module.
-
-Many VPS providers do not expose nested virtualization. Use containers,
-binaries, scripts, and cron jobs on those hosts, and run VMs on a KVM-capable
-machine.
+Firecracker runs under the packaged jailer and the non-login `yeet-vm`
+account. QEMU runs with a dedicated numeric identity and private filesystem,
+monitor and display sockets. Neither engine accepts arbitrary host arguments.
+The host needs `/dev/kvm`, `/dev/net/tun` and executable storage for transient
+Firecracker jails. Yeet OS supplies the required host tools.
 
 ## Image cache
 
@@ -463,20 +317,7 @@ creates. It may download a newer promoted guest base or kernel, but it does not
 rewrite VM disks, change an existing VM's component lock, select a host runtime,
 or restart a VM.
 
-New VMs pin an immutable composition with three independent identities: the
-initial guest root filesystem, the boot kernel, and the matching host
-Firecracker+jailer pair. Guest package updates remain ordinary in-guest package
-operations. A kernel selector installed by a guest package is only an untrusted
-request: Catch resolves it through the verified host kernel catalog when an
-operator runs `yeet vm kernel sync <vm>`. The guest and guest agent cannot
-select, download, stage, or promote a host runtime.
-
-VMs created from older monolithic bundles keep their exact image version and
-paths. Catch measures the rootfs, effective kernel, Firecracker, and jailer and
-records an immutable component composition without restarting the VM or
-replacing its disk. If those artifacts cannot be verified, the VM stays on its
-existing launch paths. Install/upgrade reports the adoption-blocked reason, and
-runtime status retains a `metadata-missing` row.
+Existing disks and boot selections survive catalog changes.
 
 When creating a VM with a stale cached image, interactive runs prompt by
 default. For non-interactive runs, choose explicitly:
@@ -509,6 +350,13 @@ restore commands.
 See [ZFS](/docs/concepts/zfs) for dataset, snapshot, and cleanup behavior.
 
 ## VM snapshots and restore
+
+**QEMU requires a stopped ZFS-backed machine.** Stop it before taking or
+restoring a point. The point includes every disk, the firmware variables,
+seed and installer state. A missing or incompatible member blocks restoration.
+Keep the pre-restore point until the restored system is verified. QEMU does
+not support cloning or online snapshots. Use the clone and live snapshot
+instructions below only for Firecracker.
 
 Create a manual recovery point:
 
@@ -603,7 +451,7 @@ yeet vm images import lab/ubuntu ./dist/my-vm
 yeet run devbox vm://lab/ubuntu
 ```
 
-The easy path omits the kernel. Yeet uses its managed kernel and runtime assets
+The easy path omits the kernel. Yeet uses its managed kernel and the OS runtime
 with your root filesystem. If the bundle includes `vmlinux`, import rejects it
 unless you opt in:
 

@@ -16,7 +16,45 @@ import (
 	"testing"
 
 	"github.com/yeetrun/yeet/pkg/catchrpc"
+	"github.com/yeetrun/yeet/pkg/cli"
 )
+
+func TestMachineWorkspaceRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	loc := &projectConfigLocation{Dir: dir, Path: filepath.Join(dir, "yeet.toml"), Config: &ProjectConfig{Services: []ServiceEntry{
+		{Name: "runner", Host: "lab", Type: "vm", Payload: "vm://ubuntu/26.04", Args: []string{"--engine=qemu", "--firmware=uefi", "--nested-kvm", "--display", "--memory=6g"}},
+		{Name: "micro", Host: "lab", Type: "vm", Payload: "vm://nixos/26.11", Args: []string{"--engine=firecracker"}},
+	}}}
+	for i := 0; i < 2; i++ {
+		if err := saveProjectConfig(loc); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(loc.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), "--engine") || strings.Count(string(data), "[services.vm]") != 2 {
+			t.Fatal(string(data))
+		}
+		loc, err = loadProjectConfigFromFile(loc.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range loc.Config.Services {
+			f, _, err := cli.ParseRun(entry.Args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if entry.Name == "runner" {
+				if f.VM.Engine != "qemu" || !f.VM.Display || !f.VM.NestedKVM || f.VM.Firmware != "uefi" || f.Memory != "6g" {
+					t.Fatalf("lost QEMU hardware: %v", entry.Args)
+				}
+			} else if f.VM.Engine != "firecracker" || f.VM.Display {
+				t.Fatalf("unexpected microVM settings: %v", entry.Args)
+			}
+		}
+	}
+}
 
 type closeErrorBuffer struct {
 	bytes.Buffer

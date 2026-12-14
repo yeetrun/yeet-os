@@ -276,7 +276,7 @@ func newVMKernelComponentSyncFixture(t *testing.T) vmKernelComponentSyncFixture 
 	dataRoot := t.TempDir()
 	serviceRoot := filepath.Join(dataRoot, "services", "devbox")
 	configPath := filepath.Join(serviceRunDirForRoot(serviceRoot), "firecracker.json")
-	descriptorPath := filepath.Join(serviceDataDirForRoot(serviceRoot), vmRuntimeDescriptorFileName)
+	descriptorPath := filepath.Join(serviceDataDirForRoot(serviceRoot), "vmm-runtime.json")
 	kernel := []byte("trusted component kernel")
 	config := []byte("CONFIG_VIRTIO=y\n")
 	manifestDigest := strings.Repeat("b", 64)
@@ -299,7 +299,7 @@ func newVMKernelComponentSyncFixture(t *testing.T) vmKernelComponentSyncFixture 
 	}
 	oldPath := filepath.Join(serviceDataDirForRoot(serviceRoot), "kernels", "kernel-linux-6.1.1-yeet-v1", strings.Repeat("a", 64), vmKernelFilename)
 	oldKernel := db.VMKernelArtifactConfig{ID: "kernel-linux-6.1.1-yeet-v1", ManifestSHA256: strings.Repeat("a", 64), SHA256: strings.Repeat("c", 64), Path: oldPath, Source: "official"}
-	runtimeArtifact := vmRuntimeLaunchTestArtifact("v1.16.1", filepath.Join(dataRoot, "runtime"))
+	runtimeArtifact := db.VMRuntimeArtifactConfig{ID: "v1.16.1", FirecrackerSHA256: strings.Repeat("a", 64), JailerSHA256: strings.Repeat("b", 64)}
 	runtime := db.VMRuntimeLifecycleConfig{Policy: "manual", Channel: "stable", Configured: runtimeArtifact}
 
 	writeKernelSyncFirecrackerConfig(t, serviceRoot, oldPath, "")
@@ -316,7 +316,7 @@ func newVMKernelComponentSyncFixture(t *testing.T) vmKernelComponentSyncFixture 
 	if err := os.MkdirAll(filepath.Dir(descriptorPath), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := json.Marshal(vmRuntimeDescriptor{SchemaVersion: vmRuntimeDescriptorSchemaVersion, Service: "devbox", Configured: runtimeArtifact})
+	raw, err := json.Marshal(map[string]any{"schemaVersion": 1, "service": "devbox", "configured": runtimeArtifact})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -353,7 +353,7 @@ func (f vmKernelComponentSyncFixture) selector(includeAuthority bool) []byte {
 func (f vmKernelComponentSyncFixture) consoleConfig() VMConsoleProxyConfig {
 	return VMConsoleProxyConfig{
 		Service: "devbox", ServiceRoot: f.serviceRoot, DiskPath: filepath.Join(f.serviceRoot, "rootfs.ext4"),
-		ConfigFile: f.configPath, RuntimeDescriptor: f.descriptorPath, JailerBase: vmJailerBaseForDataRoot(f.dataRoot),
+		ConfigFile: f.configPath, JailerBase: vmJailerBaseForDataRoot(f.dataRoot),
 	}
 }
 

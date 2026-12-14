@@ -445,6 +445,9 @@ func scanHostStorageDataRefs(data *db.Data, mappings hostStoragePathMappings) []
 			refs = appendHostStoragePathRef(refs, serviceName, "VM.Sockets.VsockSocketPath", service.VM.Sockets.VsockSocketPath, mappings)
 			refs = appendHostStoragePathRef(refs, serviceName, "VM.PIDFile", service.VM.PIDFile, mappings)
 			refs = appendHostStorageVMRuntimeArtifactRefs(refs, serviceName, service.VM.Components, mappings)
+			for _, field := range machineStorageFields(service.VM) {
+				refs = appendHostStoragePathRef(refs, serviceName, field.name, *field.value, mappings)
+			}
 		}
 	}
 	return refs

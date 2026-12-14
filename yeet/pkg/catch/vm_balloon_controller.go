@@ -231,7 +231,7 @@ func (s *Server) vmBalloonControllerCandidates(ctx context.Context, dv *db.DataV
 }
 
 func (s *Server) vmBalloonControllerCandidate(ctx context.Context, name string, service *db.Service, api vmBalloonAPI) (vmBalloonReclaimCandidate, bool, error) {
-	if service == nil || service.ServiceType != db.ServiceTypeVM || service.VM == nil {
+	if !supportsVMBalloon(service) {
 		return vmBalloonReclaimCandidate{}, false, nil
 	}
 	vm := service.VM
@@ -325,4 +325,8 @@ func (s *Server) persistVMBalloonLastTarget(service string, targetBytes int64) e
 		return nil
 	})
 	return err
+}
+
+func supportsVMBalloon(s *db.Service) bool {
+	return s != nil && s.ServiceType == db.ServiceTypeVM && s.VM != nil && s.VM.QEMU == nil
 }

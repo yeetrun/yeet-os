@@ -126,7 +126,13 @@ Boot the public ISO and use the LAN login on its console. If you use a private i
 4. Enter the installed machine’s LAN hostname and review the inferred dataset and network mappings. Select the native services, timers and VMs to enable at boot. Docker keeps each restored container’s restart policy. The original OS held systemd enablement and any administrator drop-ins. Reapply site-specific settings that lived only on that disk from a backup.
 5. Confirm the old host is offline. Select the replacement OS disk by serial and type its path to authorize erasure. After reboot, use the same Tailscale address to reach your Yeet host. A recovery record saved with the restored units supports future SSD replacements.
 
-Recovery without saved settings supports Yeet host data at the top level of a ZFS filesystem, service directories under it or on separate ZFS filesystems, component-based Firecracker VMs, and Compose projects on dedicated Docker and containerd datasets using Docker’s containerd image store. Applications whose data lived only on the removed SSD need that data restored first. A path with a missing backing filesystem, an unsupported runtime, or a missing hardware device stops the install before disk erasure. Host SSH keys, unrelated system services and hypervisor guests are outside the Yeet workload inventory.
+Recovery without saved settings supports Yeet host data at the top level of a ZFS filesystem, service directories under it or on separate ZFS filesystems, converted Firecracker VMs and QEMU machines with all disks, firmware variables and media intact, and Compose projects on dedicated Docker and containerd datasets using Docker’s containerd image store. Applications whose data lived only on the removed SSD need that data restored first. A path with a missing backing filesystem, an unsupported runtime, or a missing hardware device stops the install before disk erasure. Host SSH keys, unrelated system services and hypervisor guests are outside the Yeet workload inventory.
+
+Restore the complete VM service root and every dependent volume. Keep
+matching guest kernels for Firecracker. Finish any interrupted conversion or
+restore before recovery. Boot the installed generation with networking to
+the image catalog unavailable and check each guest identity, disk and console.
+Keep external hypervisor domains stopped if their identity was imported.
 
 ### Recover encrypted ZFS data disks
 

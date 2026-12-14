@@ -14,6 +14,18 @@ from provision import SetupError
 
 
 class LegacyMigrationTests(unittest.TestCase):
+    def test_qemu_recovery_tracks_all_disks_and_private_firmware(self):
+        machine = dict(Engine="qemu", Disk=dict(Path="/dev/zvol/p/root"),
+                       QEMU=dict(Firmware="uefi", Variables="/vm/data/vars.fd",
+                                 Seed=dict(Path="/vm/data/seed.iso", SHA256="digest"),
+                                 DataDisks=[dict(Path="/dev/zvol/p/scratch")]))
+        disks, files = legacy.machine_inputs(machine, Path("/vm"))
+        self.assertEqual(disks, ["/dev/zvol/p/root", "/dev/zvol/p/scratch"])
+        self.assertEqual(files, {Path("/vm/data/vars.fd"): None, Path("/vm/data/seed.iso"): "digest"})
+        machine["QEMU"]["DataDisks"][0]["Path"] = disks[0]
+        with self.assertRaisesRegex(SetupError, "duplicates"):
+            legacy.machine_inputs(machine, Path("/vm"))
+
     def test_inventory_uses_active_generation_and_distinct_filesystems(self):
         with tempfile.TemporaryDirectory() as tmp:
             data = Path(tmp).resolve() / "data"

@@ -131,13 +131,27 @@ func (s *Server) populateVMRuntimeInfo(ctx context.Context, sv db.ServiceView, e
 		}
 		info.Network.IPWarning = vmNetwork.Warning
 	}
-	readiness, err := vmJailerReadinessForRoot(effectiveRoot)
-	if err != nil {
-		return err
+	readiness := "jailer"
+	if sv.VM().QEMU().Valid() {
+		readiness = "namespace"
 	}
 	vmInfo, err := serviceVMInfo(sv.VM(), vmNetwork.IPs, string(readiness))
 	if err != nil {
 		return err
+	}
+	if vmInfo != nil {
+		version := func(h vmHostRuntime) string {
+			if sv.VM().QEMU().Valid() {
+				return h.QEMU.Version
+			}
+			return h.Firecracker.Release
+		}
+		if h, err := readVMHostRuntime(vmHostManifest); err == nil {
+			vmInfo.NextVersion = version(h)
+		}
+		if h, err := pinnedVMHostRuntime(sv.Name()); err == nil {
+			vmInfo.RunningVersion = version(h)
+		}
 	}
 	info.VM = vmInfo
 	return nil
@@ -516,7 +530,7 @@ func serviceVMInfo(vm db.VMConfigView, discovered map[string]vmDiscoveredIP, iso
 		return nil, fmt.Errorf("VM balloon config: %w", err)
 	}
 	out := &catchrpc.ServiceVM{
-		Runtime:      vm.Runtime(),
+		Runtime:      string(vm.Engine()),
 		VMMIsolation: isolation,
 		Image:        image.Payload,
 		ImageVersion: image.Version,
@@ -531,6 +545,19 @@ func serviceVMInfo(vm db.VMConfigView, discovered map[string]vmDiscoveredIP, iso
 			SocketPath: socketPath,
 		},
 		SetupState: vm.SetupState(),
+	}
+	out.UUID = vm.UUID()
+	out.Hardware.Engine = vm.Engine()
+	if q := vm.QEMU().AsStruct(); q != nil {
+		out.Hardware.Firmware = q.Firmware
+		out.Hardware.Machine = q.Machine
+		out.Hardware.NestedKVM = q.NestedKVM
+		out.Hardware.Display = q.Display
+		out.Installer = q.Installer != nil
+		out.Managed = q.Managed
+		for _, d := range q.DataDisks {
+			out.DataDisks = append(out.DataDisks, d.Bytes)
+		}
 	}
 	if strings.TrimSpace(ssh.User) != "" {
 		out.SSH = &catchrpc.ServiceVMSSH{User: ssh.User, Host: vmSSHHostFromNetworks(vm, discovered)}

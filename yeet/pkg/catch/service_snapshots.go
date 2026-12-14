@@ -131,6 +131,9 @@ func (s *Server) serviceSnapshotPolicy(service *db.Service) (effectivePolicy, er
 }
 
 func (s *Server) createSnapshotForOperation(ctx context.Context, op snapshotOperation, now time.Time) (string, error) {
+	if isFullMachine(op.Service) {
+		return s.snapshotMachine(ctx, op.Service, op.Event, "", false)
+	}
 	return createServiceSnapshot(ctx, s.zfsRunner, snapshotCreateRequest{
 		Service:    op.Service.Name,
 		Dataset:    op.Service.ServiceRootZFS,
@@ -209,7 +212,7 @@ func (s *Server) pruneServiceSnapshotsForDataset(ctx context.Context, dataset st
 	names := snapshotsToPrune(snaps, service.Name, policy, now, current)
 	destroyed := make([]string, 0, len(names))
 	for _, name := range names {
-		if err := destroySnapshot(ctx, s.zfsRunner, name); err != nil {
+		if err := s.destroyPoint(ctx, service, name); err != nil {
 			return destroyed, err
 		}
 		destroyed = append(destroyed, name)
@@ -470,6 +473,9 @@ func runZFSSnapshot(ctx context.Context, runner zfsCommandRunner, req snapshotCr
 	}
 	if req.Protected {
 		args = append(args, "-o", "com.yeetrun:protected=true")
+	}
+	if req.Checkpoint == recoveryModeMachine {
+		args = append(args, "-r")
 	}
 	args = append(args, snapshotName)
 	_, stderr, err := runner(ctx, args...)

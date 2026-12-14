@@ -124,11 +124,12 @@ func TestSyncGuestSelectedKernelReadsSelectorThroughGuestAbsoluteSymlink(t *test
 func TestAutoSyncVMGuestKernelOnRebootUpdatesFirecrackerConfig(t *testing.T) {
 	dataRoot := t.TempDir()
 	root := filepath.Join(dataRoot, "services", "devbox")
+	marker := filepath.Join(serviceRunDirForRoot(root), "vmm-isolation")
+	if err := writeVMFileAtomic(marker, []byte("jailer"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	writeKernelSyncFirecrackerConfig(t, root, "/old/vmlinux", "/old/initrd.img")
 	writeVMKernelSyncHostDB(t, dataRoot, root, nil)
-	if err := markVMJailerReady(root); err != nil {
-		t.Fatalf("mark VM jailer ready: %v", err)
-	}
 	withVMKernelSyncRunner(t, mountedGuestKernelRunner(t))
 
 	err := AutoSyncVMGuestKernelOnReboot(context.Background(), VMConsoleProxyConfig{
@@ -153,80 +154,12 @@ func TestAutoSyncVMGuestKernelOnRebootUpdatesFirecrackerConfig(t *testing.T) {
 	if strings.Contains(text, "initrd.img") {
 		t.Fatalf("firecracker config = %s, want initrd cleared", text)
 	}
-	readiness, err := vmJailerReadinessForRoot(root)
+	readiness, err := os.ReadFile(marker)
 	if err != nil {
 		t.Fatalf("read VM jailer readiness: %v", err)
 	}
-	if readiness != vmJailerReady {
-		t.Fatalf("VM jailer readiness = %q after guest reboot kernel sync, want %q", readiness, vmJailerReady)
-	}
-}
-
-func TestAutoSyncVMGuestKernelOnRebootPreservesAdoptedRuntimeSelectionBeforeMutation(t *testing.T) {
-	dataRoot := t.TempDir()
-	root := filepath.Join(dataRoot, "custom", "vm-root")
-	configPath := filepath.Join(serviceRunDirForRoot(root), "firecracker.json")
-	writeKernelSyncFirecrackerConfig(t, root, "/old/vmlinux", "")
-	configured := vmRuntimeLaunchTestArtifact("v1.16.1", filepath.Join(dataRoot, "configured"))
-	staged := vmRuntimeLaunchTestArtifact("v1.17.0", filepath.Join(dataRoot, "staged"))
-	writeVMKernelSyncHostDB(t, dataRoot, root, &db.VMComponentsConfig{
-		Runtime: db.VMRuntimeLifecycleConfig{
-			Configured: configured,
-			Staged:     &staged,
-		},
-	})
-	if err := os.MkdirAll(serviceDataDirForRoot(root), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	descriptorPath := filepath.Join(serviceDataDirForRoot(root), vmRuntimeDescriptorFileName)
-	descriptorDeps := defaultVMRuntimeDescriptorFileDeps()
-	descriptorDeps.uid = uint32(os.Geteuid())
-	descriptorDeps.gid = uint32(os.Getegid())
-	if err := writeVMRuntimeDescriptorWithDeps(descriptorPath, vmRuntimeDescriptor{
-		SchemaVersion: vmRuntimeDescriptorSchemaVersion, Service: "devbox",
-		Configured: configured, Staged: &staged, Trial: true,
-	}, descriptorDeps); err != nil {
-		t.Fatal(err)
-	}
-	descriptorBefore, err := os.ReadFile(descriptorPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	runnerCalls := 0
-	withVMKernelSyncRunner(t, func(context.Context, []string) error {
-		runnerCalls++
-		return nil
-	})
-
-	err = AutoSyncVMGuestKernelOnReboot(context.Background(), VMConsoleProxyConfig{
-		Service:     "devbox",
-		ServiceRoot: root,
-		DiskPath:    filepath.Join(root, "rootfs.ext4"),
-		ConfigFile:  configPath,
-		JailerBase:  vmJailerBaseForDataRoot(dataRoot),
-	})
-	if err == nil || !strings.Contains(err.Error(), `disabled for adopted VM "devbox"`) {
-		t.Fatalf("AutoSync error = %v, want adopted-VM refusal", err)
-	}
-	if runnerCalls != 0 {
-		t.Fatalf("kernel sync runner calls = %d, want none", runnerCalls)
-	}
-	assertFileContains(t, configPath, "/old/vmlinux")
-	descriptorAfter, err := os.ReadFile(descriptorPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(descriptorBefore, descriptorAfter) {
-		t.Fatal("guest reboot hook changed the staged host runtime descriptor")
-	}
-
-	dv, err := db.NewStore(filepath.Join(dataRoot, "db.json"), filepath.Join(dataRoot, "services")).Get()
-	if err != nil {
-		t.Fatalf("read host DB after refusal: %v", err)
-	}
-	runtimeState := dv.Services().Get("devbox").VM().Components().Runtime()
-	if !runtimeState.Staged().Valid() || runtimeState.Staged().ID() != staged.ID {
-		t.Fatalf("staged runtime = %#v, want %q preserved", runtimeState.Staged().AsStruct(), staged.ID)
+	if string(readiness) != "jailer" {
+		t.Fatalf("guest kernel sync modified isolation marker: %q", readiness)
 	}
 }
 
@@ -321,8 +254,14 @@ func TestAutoSyncVMGuestKernelOnRebootDoesNotHideMissingSelectedPayload(t *testi
 	assertFileContains(t, filepath.Join(serviceRunDirForRoot(root), "firecracker.json"), "/old/vmlinux")
 }
 
-func TestAutoSyncVMGuestKernelOnRebootRejectsDescriptorModeBeforeMutation(t *testing.T) {
+func TestAutoSyncVMGuestKernelOnRebootRejectsQEMUBeforeMutation(t *testing.T) {
 	root := t.TempDir()
+	store := db.NewStore(filepath.Join(root, "db.json"), filepath.Join(root, "services"))
+	if err := store.Set(&db.Data{Services: map[string]*db.Service{
+		"devbox": {Name: "devbox", ServiceType: db.ServiceTypeVM, ServiceRoot: root, VM: &db.VMConfig{Engine: "qemu", QEMU: &db.VMQEMUConfig{}}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
 	configPath := filepath.Join(serviceRunDirForRoot(root), "firecracker.json")
 	writeKernelSyncFirecrackerConfig(t, root, "/old/vmlinux", "")
 	runnerCalls := 0
@@ -332,15 +271,14 @@ func TestAutoSyncVMGuestKernelOnRebootRejectsDescriptorModeBeforeMutation(t *tes
 	})
 
 	err := AutoSyncVMGuestKernelOnReboot(context.Background(), VMConsoleProxyConfig{
-		Service:           "devbox",
-		ServiceRoot:       root,
-		DiskPath:          "/srv/vms/devbox/rootfs.ext4",
-		ConfigFile:        configPath,
-		RuntimeDescriptor: filepath.Join(serviceDataDirForRoot(root), vmRuntimeDescriptorFileName),
-		JailerBase:        vmJailerBaseForDataRoot(root),
+		Service:     "devbox",
+		ServiceRoot: root,
+		DiskPath:    "/srv/vms/devbox/rootfs.ext4",
+		ConfigFile:  configPath,
+		JailerBase:  vmJailerBaseForDataRoot(root),
 	})
-	if err == nil || !strings.Contains(err.Error(), "component-aware kernel reconciliation") {
-		t.Fatalf("AutoSync error = %v, want descriptor-mode rejection", err)
+	if err == nil || !strings.Contains(err.Error(), "requires a Firecracker guest") {
+		t.Fatalf("AutoSync error = %v, want incompatible engine rejection", err)
 	}
 	if runnerCalls != 0 {
 		t.Fatalf("kernel sync runner calls = %d, want none", runnerCalls)
@@ -349,24 +287,25 @@ func TestAutoSyncVMGuestKernelOnRebootRejectsDescriptorModeBeforeMutation(t *tes
 }
 
 func TestAutoSyncVMGuestKernelOnRebootRefusesPendingRuntimeRecovery(t *testing.T) {
-	fixture, deps, _ := newVMRuntimeAdoptionTransactionFixture(t, false)
-	tx, err := prepareVMRuntimeAdoptionWithDeps(context.Background(), &fixture.cfg, deps)
-	if err != nil {
+	dataRoot := t.TempDir()
+	root := filepath.Join(dataRoot, "services", "devbox")
+	writeKernelSyncFirecrackerConfig(t, root, "/old/vmlinux", "")
+	writeVMKernelSyncHostDB(t, dataRoot, root, nil)
+	if err := writeVMFileAtomic(filepath.Join(dataRoot, "vm-runtime-transactions", "pending.json"), []byte("{}"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	abandonPreparedVMRuntimeAdoption(t, tx)
 	runnerCalls := 0
 	withVMKernelSyncRunner(t, func(context.Context, []string) error {
 		runnerCalls++
 		return nil
 	})
 
-	err = AutoSyncVMGuestKernelOnReboot(context.Background(), VMConsoleProxyConfig{
+	err := AutoSyncVMGuestKernelOnReboot(context.Background(), VMConsoleProxyConfig{
 		Service:     "devbox",
-		ServiceRoot: fixture.serviceRoot,
-		DiskPath:    fixture.disk,
-		ConfigFile:  filepath.Join(serviceRunDirForRoot(fixture.serviceRoot), "firecracker.json"),
-		JailerBase:  vmJailerBaseForDataRoot(fixture.dataRoot),
+		ServiceRoot: root,
+		DiskPath:    filepath.Join(root, "data", "rootfs.raw"),
+		ConfigFile:  filepath.Join(serviceRunDirForRoot(root), "firecracker.json"),
+		JailerBase:  vmJailerBaseForDataRoot(dataRoot),
 	})
 	if err == nil || !strings.Contains(err.Error(), "VM runtime recovery is pending") {
 		t.Fatalf("AutoSync error = %v, want pending recovery refusal", err)
@@ -384,7 +323,7 @@ func writeVMKernelSyncHostDB(t *testing.T, dataRoot, serviceRoot string, compone
 			Name:        "devbox",
 			ServiceType: db.ServiceTypeVM,
 			ServiceRoot: serviceRoot,
-			VM:          &db.VMConfig{Components: components},
+			VM:          &db.VMConfig{Engine: "firecracker", Components: components},
 		},
 	}})
 	if err != nil {

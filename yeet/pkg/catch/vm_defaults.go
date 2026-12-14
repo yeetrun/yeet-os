@@ -13,11 +13,16 @@ import (
 	"strings"
 
 	"github.com/yeetrun/yeet/pkg/catchrpc"
+	"github.com/yeetrun/yeet/pkg/vm"
 )
 
 var vmDefaultsHostProfileFunc func(*Server, catchrpc.VMDefaultsRequest, int64) (vmHostProfile, []string, error)
 
 func (s *Server) vmDefaults(ctx context.Context, req catchrpc.VMDefaultsRequest) (catchrpc.VMDefaultsResponse, error) {
+	if req.CapabilitiesOnly {
+		caps := vmCapabilities()
+		return catchrpc.VMDefaultsResponse{VMProtocol: 1, Capabilities: &caps}, nil
+	}
 	req.Service = strings.TrimSpace(req.Service)
 	req.ServiceRoot = strings.TrimSpace(req.ServiceRoot)
 	runningVMBytes, runningVMMinBytes, err := s.runningVMMemoryExcluding("")
@@ -45,7 +50,8 @@ func (s *Server) vmDefaults(ctx context.Context, req catchrpc.VMDefaultsRequest)
 	if err := admitVMMemory(profile, shape.MemoryBytes, shape.MinMemoryBytes, policy); err != nil {
 		return catchrpc.VMDefaultsResponse{}, err
 	}
-	return catchrpc.VMDefaultsResponse{
+	caps := vmCapabilities()
+	return catchrpc.VMDefaultsResponse{VMProtocol: 1, Capabilities: &caps,
 		CPUs:        shape.CPUs,
 		Memory:      formatVMSizeFlag(shape.MemoryBytes),
 		MemoryBytes: shape.MemoryBytes,
@@ -155,4 +161,21 @@ func formatVMSizeFlag(bytes int64) string {
 	default:
 		return strconv.FormatInt(bytes, 10)
 	}
+}
+
+func vmCapabilities() vm.Capabilities {
+	var caps vm.Capabilities
+	h, err := readVMHostRuntime(vmHostManifest)
+	if err != nil {
+		return caps
+	}
+	for _, dev := range []string{"/dev/kvm", "/dev/net/tun"} {
+		file, err := os.OpenFile(dev, os.O_RDWR, 0)
+		if err != nil {
+			return caps
+		}
+		_ = file.Close()
+	}
+	_, err = resolveHostVMLANBridgeFn()
+	return vm.Capabilities{Engines: []vm.Engine{vm.Firecracker, vm.QEMU}, Machines: h.QEMU.Machines, NestedKVM: nestedKVMAvailable(), LAN: err == nil}
 }

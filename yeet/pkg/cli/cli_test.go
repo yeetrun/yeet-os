@@ -2402,8 +2402,8 @@ func TestRemoteRegistryIncludesVMRuntime(t *testing.T) {
 			t.Fatalf("vm runtime %s should not consume a value", name)
 		}
 	}
-	if !containsString(runtimeCommand.Examples, "yeet vm runtime upgrade <vm> --channel=candidate --restart") {
-		t.Fatalf("vm runtime examples = %#v, want candidate restart example", runtimeCommand.Examples)
+	if !runtimeCommand.Hidden || len(runtimeCommand.Examples) != 0 || !strings.Contains(runtimeCommand.Usage, "Yeet OS") {
+		t.Fatalf("retired runtime must direct users to Yeet OS and never suggest a candidate restart: %#v", runtimeCommand)
 	}
 }
 

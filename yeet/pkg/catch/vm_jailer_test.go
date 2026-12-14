@@ -579,39 +579,38 @@ func TestValidateVMConsoleProxyConfigValidatesJailInputs(t *testing.T) {
 	}
 }
 
-func TestValidateVMConsoleProxyDescriptorConfig(t *testing.T) {
+func TestValidateVMConsoleProxyPackagedConfig(t *testing.T) {
 	root := "/srv/vms/devbox"
 	cfg := VMConsoleProxyConfig{
 		Service: "devbox", ServiceRoot: root, RuntimeDataRoot: "/var/lib/yeet",
-		RuntimeDescriptor:    filepath.Join(serviceDataDirForRoot(root), vmRuntimeDescriptorFileName),
-		RuntimeRunningMarker: filepath.Join(serviceRunDirForRoot(root), vmRuntimeRunningMarkerFileName),
-		RuntimeTrialResult:   filepath.Join(serviceRunDirForRoot(root), vmRuntimeTrialResultFileName),
-		JailerBase:           "/var/lib/yeet/vm-jailer",
-		APISocket:            filepath.Join(root, "run", "firecracker.sock"),
-		ConfigFile:           filepath.Join(root, "run", "firecracker.json"),
-		ConsoleSocket:        filepath.Join(root, "run", "serial.sock"),
+		Firecracker:   "/nix/store/build/bin/firecracker",
+		Jailer:        "/nix/store/build/bin/jailer",
+		JailerBase:    "/var/lib/yeet/vm-jailer",
+		APISocket:     filepath.Join(root, "run", "firecracker.sock"),
+		ConfigFile:    filepath.Join(root, "run", "firecracker.json"),
+		ConsoleSocket: filepath.Join(root, "run", "serial.sock"),
 	}
-	if err := validateVMConsoleProxyDescriptorConfig(cfg); err != nil {
+	if err := validateVMConsoleProxyConfig(cfg); err != nil {
 		t.Fatal(err)
 	}
 	invalid := cfg
 	invalid.Firecracker = "/explicit/firecracker"
-	if err := validateVMConsoleProxyDescriptorConfig(invalid); err == nil {
-		t.Fatal("explicit runtime accepted in descriptor mode")
+	if err := validateVMConsoleProxyConfig(invalid); err == nil {
+		t.Fatal("explicit runtime accepted in packaged mode")
 	}
 	invalid = cfg
-	invalid.RuntimeRunningMarker = "/wrong/running.json"
-	if err := validateVMConsoleProxyDescriptorConfig(invalid); err == nil {
-		t.Fatal("unbound running marker accepted")
+	invalid.ConfigFile = "/wrong/firecracker.json"
+	if err := validateVMConsoleProxyConfig(invalid); err == nil {
+		t.Fatal("unbound launch configuration accepted")
 	}
 	invalid = cfg
 	invalid.Service = " "
-	if err := validateVMConsoleProxyDescriptorConfig(invalid); err == nil {
+	if err := validateVMConsoleProxyConfig(invalid); err == nil {
 		t.Fatal("empty service accepted")
 	}
 	invalid = cfg
 	invalid.RuntimeDataRoot = "relative"
-	if err := validateVMConsoleProxyDescriptorConfig(invalid); err == nil {
+	if err := validateVMConsoleProxyConfig(invalid); err == nil {
 		t.Fatal("relative data root accepted")
 	}
 }

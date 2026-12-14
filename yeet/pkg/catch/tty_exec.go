@@ -485,8 +485,14 @@ var ttyCommandHandlers = map[string]ttyCommandHandler{
 		}
 		return e.statusCmdFunc(flags)
 	},
-	"stop": func(e *ttyExecer, _ []string) error {
-		return e.stopCmdFunc()
+	"stop": func(e *ttyExecer, args []string) error {
+		if len(args) == 0 {
+			return e.stopCmdFunc()
+		}
+		if len(args) != 1 || args[0] != "--force" {
+			return fmt.Errorf("expected stop [--force]")
+		}
+		return e.stopService(true)
 	},
 	"version": func(e *ttyExecer, args []string) error {
 		flags, _, err := cli.ParseVersion(args)

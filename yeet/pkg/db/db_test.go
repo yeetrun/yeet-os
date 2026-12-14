@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -145,8 +146,8 @@ func TestMigrateVersion14LeavesNativeSandboxLegacy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !migrated || d.DataVersion != 15 {
-		t.Fatalf("migrated/version = %t/%d, want true/15", migrated, d.DataVersion)
+	if !migrated || d.DataVersion != CurrentDataVersion {
+		t.Fatalf("migrated/version = %t/%d, want migration to current version", migrated, d.DataVersion)
 	}
 	if d.Services["api"].Sandbox != nil {
 		t.Fatalf("migrated sandbox = %#v, want nil legacy policy", d.Services["api"].Sandbox)
@@ -301,7 +302,7 @@ func TestVMServiceClonePreservesVMConfig(t *testing.T) {
 		Name:        "devbox",
 		ServiceType: ServiceTypeVM,
 		VM: &VMConfig{
-			Runtime:     "firecracker",
+			Engine:      "firecracker",
 			Image:       VMImageConfig{Payload: "vm://ubuntu/26.04", Version: "ubuntu-26.04-amd64-v1"},
 			CPUs:        4,
 			MemoryBytes: 4 << 30,
@@ -332,7 +333,7 @@ func TestDBRoundTripsVMHostAndBalloonConfig(t *testing.T) {
 				Name:        "devbox",
 				ServiceType: ServiceTypeVM,
 				VM: &VMConfig{
-					Runtime:     "firecracker",
+					Engine:      "firecracker",
 					CPUs:        2,
 					MemoryBytes: 4 << 30,
 					Balloon: VMBalloonConfig{
@@ -474,7 +475,7 @@ func TestVMHostAndBalloonCloneAndView(t *testing.T) {
 				Name:        "devbox",
 				ServiceType: ServiceTypeVM,
 				VM: &VMConfig{
-					Runtime:     "firecracker",
+					Engine:      "firecracker",
 					MemoryBytes: 4 << 30,
 					Balloon: VMBalloonConfig{
 						Mode:                 "auto",
@@ -592,7 +593,7 @@ func TestVMComponentsClone(t *testing.T) {
 				Name:        "devbox",
 				ServiceType: ServiceTypeVM,
 				VM: &VMConfig{
-					Runtime:    "firecracker",
+					Engine:     "firecracker",
 					Image:      VMImageConfig{Payload: "vm://ubuntu/26.04", Version: "ubuntu-26.04-amd64-v29"},
 					Components: components,
 				},
@@ -1568,162 +1569,23 @@ func TestMigrateAddsVMServiceConfigVersion(t *testing.T) {
 	}
 }
 
-func TestStoreGetMigratesVersion10VMWithoutBalloonOrHost(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "db.json")
-	if err := os.WriteFile(path, []byte(`{
-  "DataVersion": 10,
-  "Services": {
-    "devbox": {
-      "Name": "devbox",
-      "ServiceType": "vm",
-      "VM": {
-        "Runtime": "firecracker",
-        "CPUs": 2,
-        "MemoryBytes": 4294967296,
-        "SetupState": "ready"
-      }
-    }
-  }
-}
-`), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	store := NewStore(path, filepath.Join(root, "services"))
-	got, err := store.Get()
-	if err != nil {
-		t.Fatalf("Get: %v", err)
-	}
-	if got.DataVersion() != CurrentDataVersion {
-		t.Fatalf("DataVersion = %d, want %d", got.DataVersion(), CurrentDataVersion)
-	}
-	if got.VMHost().Valid() {
-		t.Fatalf("VMHost valid = true, want false")
-	}
-	sv, ok := got.Services().GetOk("devbox")
-	if !ok {
-		t.Fatal("missing migrated VM service")
-	}
-	if got := sv.VM().SetupState(); got != "ready" {
-		t.Fatalf("migrated VM SetupState = %q, want ready", got)
-	}
-	if got := sv.VM().Balloon(); got != (VMBalloonConfig{}) {
-		t.Fatalf("migrated VM Balloon = %#v, want zero value", got)
-	}
-
-	onDisk := mustReadData(t, path)
-	if onDisk.DataVersion != CurrentDataVersion {
-		t.Fatalf("on-disk DataVersion = %d, want %d", onDisk.DataVersion, CurrentDataVersion)
-	}
-	if onDisk.VMHost != nil {
-		t.Fatalf("on-disk VMHost = %#v, want nil", onDisk.VMHost)
-	}
-	if got := onDisk.Services["devbox"].VM.Balloon; got != (VMBalloonConfig{}) {
-		t.Fatalf("on-disk VM Balloon = %#v, want zero value", got)
-	}
-
-	backups, err := filepath.Glob(path + ".v10.*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(backups) != 1 {
-		t.Fatalf("migration backups = %v, want exactly one v10 backup", backups)
-	}
-	backup := mustReadData(t, backups[0])
-	if backup.DataVersion != 10 {
-		t.Fatalf("backup DataVersion = %d, want 10", backup.DataVersion)
-	}
-	if backup.VMHost != nil {
-		t.Fatalf("backup VMHost = %#v, want nil", backup.VMHost)
-	}
-	if got := backup.Services["devbox"].VM.Balloon; got != (VMBalloonConfig{}) {
-		t.Fatalf("backup VM Balloon = %#v, want zero value", got)
-	}
-}
-
-func TestStoreGetMigratesVersion11VMComponents(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "db.json")
-	if err := os.WriteFile(path, []byte(`{
-  "DataVersion": 11,
-  "Services": {
-    "devbox": {
-      "Name": "devbox",
-      "ServiceType": "vm",
-      "VM": {
-        "Runtime": "firecracker",
-        "Image": {
-          "Payload": "vm://ubuntu/26.04",
-          "Version": "ubuntu-26.04-amd64-v29",
-          "Digest": "sha256:legacy-image",
-          "Kernel": "/var/lib/yeet/images/v29/vmlinux",
-          "RootFS": "/var/lib/yeet/images/v29/rootfs.ext4"
-        },
-        "CPUs": 2,
-        "MemoryBytes": 4294967296,
-        "SetupState": "ready"
-      }
-    }
-  }
-}
-`), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	store := NewStore(path, filepath.Join(root, "services"))
-	got, err := store.Get()
-	if err != nil {
-		t.Fatalf("Get: %v", err)
-	}
-	if got.DataVersion() != CurrentDataVersion {
-		t.Fatalf("DataVersion = %d, CurrentDataVersion = %d; want current", got.DataVersion(), CurrentDataVersion)
-	}
-	if got.VMHost().Valid() {
-		t.Fatal("migration invented a VMHost runtime policy container")
-	}
-	service, ok := got.Services().GetOk("devbox")
-	if !ok {
-		t.Fatal("missing migrated VM service")
-	}
-	vm := service.VM()
-	if got := vm.Image(); got.Payload != "vm://ubuntu/26.04" || got.Version != "ubuntu-26.04-amd64-v29" || got.Digest != "sha256:legacy-image" || got.Kernel != "/var/lib/yeet/images/v29/vmlinux" || got.RootFS != "/var/lib/yeet/images/v29/rootfs.ext4" {
-		t.Fatalf("migrated VM image = %#v; legacy image identity was not preserved", got)
-	}
-	if vm.Components().Valid() {
-		t.Fatalf("migration invented VM component identity: %#v", vm.Components().AsStruct())
-	}
-
-	onDisk := mustReadData(t, path)
-	if onDisk.DataVersion != CurrentDataVersion {
-		t.Fatalf("on-disk DataVersion = %d, want %d", onDisk.DataVersion, CurrentDataVersion)
-	}
-	if onDisk.VMHost != nil {
-		t.Fatalf("on-disk VMHost = %#v, want nil", onDisk.VMHost)
-	}
-	if onDisk.Services["devbox"].VM.Components != nil {
-		t.Fatalf("on-disk components = %#v, want nil", onDisk.Services["devbox"].VM.Components)
-	}
-	if got := onDisk.Services["devbox"].VM.Image.Version; got != "ubuntu-26.04-amd64-v29" {
-		t.Fatalf("on-disk VM image version = %q, want ubuntu-26.04-amd64-v29", got)
-	}
-
-	backups, err := filepath.Glob(path + ".v11.*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(backups) != 1 {
-		t.Fatalf("migration backups = %v, want exactly one v11 backup", backups)
-	}
-	backup := mustReadData(t, backups[0])
-	if backup.DataVersion != 11 {
-		t.Fatalf("backup DataVersion = %d, want 11", backup.DataVersion)
-	}
-	if backup.Services["devbox"].VM.Components != nil {
-		t.Fatalf("backup components = %#v, want nil", backup.Services["devbox"].VM.Components)
-	}
-	if got := backup.Services["devbox"].VM.Image.Version; got != "ubuntu-26.04-amd64-v29" {
-		t.Fatalf("backup VM image version = %q, want ubuntu-26.04-amd64-v29", got)
+func TestStoreRefusesUnconvertibleMachines(t *testing.T) {
+	for _, version := range []int{10, 15, CurrentDataVersion + 1} {
+		path := filepath.Join(t.TempDir(), "db.json")
+		raw := fmt.Sprintf(`{"DataVersion":%d,"Services":{"test":{"VM":{"Runtime":"firecracker"}}}}`, version)
+		if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		store := NewStore(path, "")
+		if _, err := store.Get(); err == nil {
+			t.Fatal("loaded incompatible VM")
+		}
+		if err := store.Set(&Data{DataVersion: CurrentDataVersion + 1}); err == nil {
+			t.Fatal("wrote unknown schema")
+		}
+		if data, err := os.ReadFile(path); err != nil || string(data) != raw {
+			t.Fatal("changed incompatible DB")
+		}
 	}
 }
 

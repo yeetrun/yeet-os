@@ -2650,6 +2650,7 @@ async function refresh(inventory, requestedHost, filter) {
   app.nodes = nodes;
   app.multi = sources.length > 1;
   app.host = host;
+  $("#new-machine").hidden = !!host || !nodes.get("")?.inv.actions.has("machines");
   // A filter-only selection can change while a background refresh is in flight.
   filter ??= app.hostFilter;
   app.hostFilter = filter !== "*" && nodes.has(filter) ? filter : "*";
@@ -3012,6 +3013,14 @@ function serviceFacts(s, r, check, multi) {
         .join(" · "),
     );
     fact("Image", [vm.image, vm.imageVersion].filter(Boolean).join(" · "));
+    fact("Hardware", [vm.hardware?.machine, vm.hardware?.firmware?.toUpperCase(),
+      vm.hardware?.nestedKvm && "Nested KVM", vm.hardware?.display && "Display"]
+      .filter(Boolean).join(" · "));
+    fact("Running version", vm.runningVersion);
+    if (vm.runningVersion !== vm.nextVersion)
+      fact("Next boot", vm.nextVersion);
+    if (vm.dataDisks?.length) fact("Data disks", vm.dataDisks.map(bytes).join(" · "));
+    if (vm.installer) fact("Optical drive", "Installer attached");
     if (vm.diskBytes) fact("Virtual disk", bytes(vm.diskBytes));
   } else if (!multi) {
     const images = [
@@ -3346,6 +3355,174 @@ function schedulePanel(s, run, selected, restart, open) {
   if (run) panel.append(run.panel);
   return panel;
 }
+const machines = (action, request = {}) => api("machines", {}, { action, ...request });
+
+$("#new-machine").onclick = async (event) => {
+  const w = openWindow("new-machine", "New virtual machine", dom("span", "grip", "▣"), event);
+  if (w.loading || w.initialized) return;
+  w.host = "";
+  w.serviceActions = new Set(["machines"]);
+  w.loading = true;
+  const status = dom("p", "machine-status", "Loading images…");
+  status.setAttribute("role", "status");
+  w.body.replaceChildren(status);
+  let options;
+  try {
+    options = await machines("options");
+  } catch (err) {
+    status.textContent = err.message;
+    return;
+  } finally {
+    w.loading = false;
+  }
+  w.initialized = true;
+  const form = dom("form", "machine-form");
+  const heading = dom("h3", "wide", "Create on " + $("#hostname").textContent);
+  form.append(heading);
+  function field(title, choices, initial, wide = false) {
+    const label = dom("label", wide ? "wide" : "", title);
+    const el = dom(choices ? "select" : "input");
+    if (choices) for (const [value, text] of choices) el.add(new Option(text, value));
+    if (initial !== undefined) el.value = initial;
+    label.append(el);
+    form.append(label);
+    return el;
+  }
+  const name = field("Name", null, "", true);
+  name.required = true;
+  name.placeholder = "devbox";
+  name.maxLength = 63;
+  const image = field("Image", options.images.map((i) => [i.Name,
+    i.Name === "ubuntu/26.04" ? "Ubuntu 26.04" : i.Name === "nixos/26.11" ?
+      "NixOS 26.11" : (i.Installer ? "Installer · " : "Disk · ") + i.Name]), undefined, true);
+  const engine = field("Engine", [["", "Automatic"], ["firecracker", "Firecracker"], ["qemu", "QEMU / KVM"]]);
+  const network = field("Network", [["svc", "Service network"], ["lan", "LAN bridge"]]);
+  const cpu = field("vCPUs", null, "2");
+  cpu.type = "number";
+  cpu.min = "1";
+  const memory = field("Memory", null, "2g");
+  const disk = field("Root disk", null, "16g");
+  const display = field("Graphical console", null);
+  const nested = field("Nested KVM", null);
+  display.type = nested.type = "checkbox";
+  const key = field("SSH public key", null, "", true);
+  key.placeholder = "ssh-ed25519 …";
+  key.autocomplete = "off";
+  const details = dom("small", "wide");
+  const submit = dom("button", "machine-submit wide", "Review machine");
+  form.append(details, status, submit);
+  w.body.replaceChildren(form);
+  let reviewed = false;
+  function reset() {
+    const source = options.images.find((i) => i.Name === image.value);
+    const direct = source.Name === "nixos/26.11";
+    engine.options[1].disabled = !source.Managed;
+    engine.options[2].disabled = direct;
+    if (engine.selectedOptions[0].disabled) engine.value = "";
+    network.options[0].disabled = !source.Managed;
+    network.options[1].disabled = !options.host.lan;
+    if (!source.Managed) network.value = "lan";
+    else if (!options.host.lan) network.value = "svc";
+    key.parentElement.hidden = !source.Managed;
+    key.required = source.Managed;
+    display.disabled = direct || source.Installer || engine.value === "firecracker";
+    nested.disabled = direct || engine.value === "firecracker" || !options.host.nestedKvm;
+    if (display.disabled) display.checked = source.Installer;
+    if (nested.disabled) nested.checked = false;
+    reviewed = false;
+    status.textContent = "";
+    submit.textContent = "Review machine";
+    submit.disabled = !source.Managed && !options.host.lan;
+    details.textContent = submit.disabled ? "Imported disks and installers need a LAN bridge." :
+      source.Installer ? "QEMU boots the ISO once. Finish setup in the Display tab, then stop and eject the ISO." :
+      !source.Managed ? "QEMU preserves the imported disk and firmware. Guest login is managed inside the image." :
+      direct ? "NixOS uses Firecracker. Add an SSH key for guest access." :
+      "Automatic uses Firecracker for a small Linux guest. A graphical console or nested KVM selects QEMU.";
+  }
+  form.oninput = reset;
+  image.onchange = () => {
+    const source = options.images.find((i) => i.Name === image.value);
+    disk.value = Math.max(16, Math.ceil(source.DiskBytes / 2 ** 30)) + "g";
+    engine.value = "";
+    display.checked = nested.checked = false;
+    network.value = source.Managed ? "svc" : "lan";
+    reset();
+  };
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const request = { name: name.value.trim(), image: image.value, network: network.value,
+      cpus: Number(cpu.value), memory: memory.value, disk: disk.value,
+      options: {engine: engine.value, display: display.checked, nestedKvm: nested.checked} };
+    const create = reviewed;
+    if (create && key.required) request.publicKey = key.value.trim();
+    const enabled = [...form.elements].filter((el) => !el.disabled);
+    enabled.forEach((el) => el.disabled = true);
+    status.textContent = create ? "Preparing disks and starting the guest…" : "Checking host capacity…";
+    try {
+      const result = await machines(create ? "create" : "plan", request);
+      if (create) {
+        w.close();
+        report("Created " + result.name);
+        await refresh();
+        return;
+      }
+      const hw = result.hardware;
+      status.textContent = [hw.engine, hw.machine, hw.firmware, result.shape, result.network].filter(Boolean).join(" · ");
+      reviewed = true;
+      submit.textContent = "Create and start";
+    } catch (err) {
+      reset();
+      status.textContent = err.message;
+    } finally {
+      enabled.forEach((el) => el.disabled = false);
+    }
+  };
+  reset();
+  name.focus();
+};
+
+function machineControls(s, event) {
+  const w = openWindow("power/" + serviceKey(s), "Manage " + s.name, serviceIcon(s), event);
+  w.host = "";
+  w.serviceActions = new Set(["machines"]);
+  const status = dom("p", "machine-status", "");
+  const form = dom("div", "machine-form");
+  const send = async (action, image) => {
+    if (action === "stop" && !confirm("Shut down " + s.name + "?")) return;
+    const buttons = [...form.querySelectorAll("button")];
+    buttons.forEach((b) => b.disabled = true);
+    status.textContent = "Working…";
+    try {
+      await machines(action, {name:s.name, image});
+      status.textContent = "Done";
+      await refresh();
+    } catch (err) {
+      status.textContent = err.message;
+    } finally {
+      buttons.forEach((b) => b.disabled = false);
+    }
+  };
+  form.append(button("Start", () => send("start")));
+  if (s.info.vm?.runtime === "qemu") {
+    form.append(button("Shut down…", () => send("stop")));
+    if (s.info.vm.hardware?.display) {
+      form.append(dom("small", "wide", "Stop the guest before changing optical media."));
+      if (s.info.vm.installer) form.append(button("Eject ISO", () => send("eject")));
+      machines("options").then(({images}) => {
+        const isos = images.filter((i) => i.Installer);
+        if (!isos.length) return;
+        const iso = dom("select","wide");
+        iso.setAttribute("aria-label", "Installer image");
+        for (const i of isos) iso.add(new Option(i.Name, i.Name));
+        form.insertBefore(iso, status);
+        form.insertBefore(button("Boot ISO once", () => send("attach", iso.value)), status);
+      }).catch(report);
+    }
+  } else form.append(dom("small", "wide", "Use yeet stop " + s.name + " for guest shutdown over SSH."));
+  form.append(status);
+  w.body.replaceChildren(form);
+}
+
 async function serviceWindow(s, event) {
   const grants = app.nodes.get(s.host).inv.actions;
   const can = (action) => !s.historical && grants.has(action);
@@ -3376,8 +3553,9 @@ async function serviceWindow(s, event) {
   const expanded = savedWindow(w.key)?.expanded;
   const open = new Set(Array.isArray(expanded) ? expanded : []);
   w.expanded = open;
-  let shell, run;
+  let shell, run, display;
   w.dispose = () => {
+    display?.disconnect();
     shell?.close();
     run?.close();
   };
@@ -3419,6 +3597,8 @@ async function serviceWindow(s, event) {
     }
   });
   actions.append(link, pin);
+  if (!s.host && can("machines") && s.type === "vm")
+    actions.append(button("Manage…", (event) => machineControls(currentService(), event)));
   function renderActions() {
     const current = currentService();
     link.hidden = pin.hidden = !current.url;
@@ -3465,6 +3645,7 @@ async function serviceWindow(s, event) {
     "Overview",
     ...(can("logs") ? ["Logs"] : []),
     ...(can(s.type === "vm" ? "vm-ssh" : "ssh") ? ["SSH"] : []),
+    ...(!s.host && can("vm-ssh") && s.info.vm?.hardware?.display ? ["Display"] : []),
   ];
   w.tab = options.includes(savedWindow(w.key)?.tab)
     ? savedWindow(w.key).tab
@@ -3485,7 +3666,51 @@ async function serviceWindow(s, event) {
       b.classList.toggle("current", b.textContent === tab);
     w.body.classList.toggle("service-output", tab !== "Overview");
     w.scroller = null;
+    if (tab !== "Display" && display) {
+      display.disconnect();
+      display = null;
+    }
     pane.classList.toggle("ssh-pane", tab === "SSH");
+    if (tab === "Display") {
+      if (display) return;
+      const screen = dom("div", "vm-screen");
+      const status = dom("span", "muted", "Connecting…");
+      const tools = dom("div", "vm-screen-tools");
+      const retry = button("Reconnect", () => {
+        display?.disconnect();
+        display = null;
+        draw(true);
+      });
+      const key = (label, code) => button(label, () => {
+        display?.sendKey(code);
+        display?.focus();
+      });
+      tools.append(status, key("Esc", 0xff1b), key("F2", 0xffbf),
+        key("F12", 0xffc9), button("Ctrl Alt Del", () => display?.sendCtrlAltDel()), retry);
+      pane.replaceChildren(tools, screen);
+      try {
+        const {default: RFB} = await import("./novnc.js");
+        const path = "display/" + encodeURIComponent(s.name);
+        const {ticket} = await api(path, {}, {});
+        if (serial !== version || !w.el.isConnected) return;
+        const url = new URL("/dashboard/" + path, location.href);
+        url.protocol = "wss:";
+        url.searchParams.set("ticket", ticket);
+        const rfb = new RFB(screen, url.href);
+        display = rfb;
+        rfb.scaleViewport = true;
+        rfb.addEventListener("connect", () => {
+          status.textContent = "Connected";
+          if (interactive) rfb.focus();
+        });
+        rfb.addEventListener("disconnect", () => {
+          status.textContent = "Disconnected";
+        });
+      } catch (e) {
+        status.textContent = e.message;
+      }
+      return;
+    }
     if (tab === "SSH") {
       const { serviceShell } = await import("./shell.js");
       if (serial !== version || !w.el.isConnected) return;

@@ -6,45 +6,12 @@ package catch
 
 import (
 	"errors"
-	"os"
 	"os/user"
 	"reflect"
 	"regexp"
 	"strings"
 	"testing"
 )
-
-func TestVMJailerReadinessForRoot(t *testing.T) {
-	root := t.TempDir()
-	got, err := vmJailerReadinessForRoot(root)
-	if err != nil || got != vmJailerPendingRestart {
-		t.Fatalf("readiness = %q, %v; want %q", got, err, vmJailerPendingRestart)
-	}
-	if err := markVMJailerReady(root); err != nil {
-		t.Fatal(err)
-	}
-	got, err = vmJailerReadinessForRoot(root)
-	if err != nil || got != vmJailerReady {
-		t.Fatalf("readiness = %q, %v; want %q", got, err, vmJailerReady)
-	}
-}
-
-func TestVMJailerReadinessRejectsInvalidMarkerValues(t *testing.T) {
-	for _, value := range []string{"unsupported\n", "dynamic\n", "\n"} {
-		t.Run(strings.TrimSpace(value), func(t *testing.T) {
-			root := t.TempDir()
-			if err := os.MkdirAll(serviceRunDirForRoot(root), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(vmJailerReadinessMarkerPath(root), []byte(value), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := vmJailerReadinessForRoot(root); err == nil {
-				t.Fatalf("value %q was accepted", value)
-			}
-		})
-	}
-}
 
 func TestVMJailerIDIsStableSafeAndBounded(t *testing.T) {
 	if got := vmJailerID("devbox"); got != "yeet-devbox" {
@@ -69,11 +36,9 @@ func TestVMJailerIDIsStableSafeAndBounded(t *testing.T) {
 
 func TestVMRuntimeIdentityUsesExistingAccount(t *testing.T) {
 	oldLookup := vmRuntimeUserLookup
-	oldRun := vmRuntimeUserAdd
 	oldNSSLookup := vmRuntimeNSSLookup
 	t.Cleanup(func() {
 		vmRuntimeUserLookup = oldLookup
-		vmRuntimeUserAdd = oldRun
 		vmRuntimeNSSLookup = oldNSSLookup
 	})
 	vmRuntimeUserLookup = func(name string) (*user.User, error) {
@@ -81,10 +46,6 @@ func TestVMRuntimeIdentityUsesExistingAccount(t *testing.T) {
 			t.Fatalf("lookup name = %q, want %q", name, vmRuntimeUser)
 		}
 		return &user.User{Uid: "812", Gid: "813", Username: name}, nil
-	}
-	vmRuntimeUserAdd = func(args []string) error {
-		t.Fatalf("useradd unexpectedly called with %#v", args)
-		return nil
 	}
 	var nssCalls []string
 	vmRuntimeNSSLookup = stubVMRuntimeNSSLookup(t, validVMRuntimeNSS("812", "813"), &nssCalls)
@@ -102,46 +63,6 @@ func TestVMRuntimeIdentityUsesExistingAccount(t *testing.T) {
 	}
 }
 
-func TestVMRuntimeIdentityCreatesMissingAccountOnce(t *testing.T) {
-	oldLookup := vmRuntimeUserLookup
-	oldRun := vmRuntimeUserAdd
-	oldNSSLookup := vmRuntimeNSSLookup
-	t.Cleanup(func() {
-		vmRuntimeUserLookup = oldLookup
-		vmRuntimeUserAdd = oldRun
-		vmRuntimeNSSLookup = oldNSSLookup
-	})
-	lookups := 0
-	vmRuntimeUserLookup = func(name string) (*user.User, error) {
-		lookups++
-		if lookups == 1 {
-			return nil, user.UnknownUserError(name)
-		}
-		return &user.User{Uid: "914", Gid: "915", Username: name}, nil
-	}
-	var gotArgs []string
-	vmRuntimeUserAdd = func(args []string) error {
-		gotArgs = append([]string(nil), args...)
-		return nil
-	}
-	vmRuntimeNSSLookup = stubVMRuntimeNSSLookup(t, validVMRuntimeNSS("914", "915"), nil)
-
-	identity, err := ensureVMRuntimeIdentity()
-	if err != nil {
-		t.Fatalf("ensure identity: %v", err)
-	}
-	if identity != (vmRuntimeIdentity{UID: 914, GID: 915}) {
-		t.Fatalf("identity = %#v", identity)
-	}
-	wantArgs := []string{"--system", "--user-group", "--home-dir", "/nonexistent", "--no-create-home", "--shell", "/usr/sbin/nologin", vmRuntimeUser}
-	if !reflect.DeepEqual(gotArgs, wantArgs) {
-		t.Fatalf("useradd args = %#v, want %#v", gotArgs, wantArgs)
-	}
-	if lookups != 2 {
-		t.Fatalf("lookups = %d, want 2", lookups)
-	}
-}
-
 func TestVMRuntimeIdentityRejectsWrongHome(t *testing.T) {
 	stubExistingVMRuntimeUser(t, &user.User{Uid: "812", Gid: "813", Username: vmRuntimeUser})
 	records := validVMRuntimeNSS("812", "813")
@@ -154,14 +75,11 @@ func TestVMRuntimeIdentityRejectsWrongHome(t *testing.T) {
 
 func TestVMRuntimeIdentityRejectsRootAndInvalidIDs(t *testing.T) {
 	oldLookup := vmRuntimeUserLookup
-	oldRun := vmRuntimeUserAdd
 	oldNSSLookup := vmRuntimeNSSLookup
 	t.Cleanup(func() {
 		vmRuntimeUserLookup = oldLookup
-		vmRuntimeUserAdd = oldRun
 		vmRuntimeNSSLookup = oldNSSLookup
 	})
-	vmRuntimeUserAdd = func([]string) error { return nil }
 	vmRuntimeNSSLookup = stubVMRuntimeNSSLookup(t, validVMRuntimeNSS("812", "813"), nil)
 
 	for _, account := range []*user.User{
@@ -302,11 +220,9 @@ func TestValidateVMRuntimePasswdEnumerationRejectsUnsafeLookupResults(t *testing
 func stubExistingVMRuntimeUser(t *testing.T, account *user.User) {
 	t.Helper()
 	oldLookup := vmRuntimeUserLookup
-	oldRun := vmRuntimeUserAdd
 	oldNSSLookup := vmRuntimeNSSLookup
 	t.Cleanup(func() {
 		vmRuntimeUserLookup = oldLookup
-		vmRuntimeUserAdd = oldRun
 		vmRuntimeNSSLookup = oldNSSLookup
 	})
 	vmRuntimeUserLookup = func(name string) (*user.User, error) {
@@ -314,10 +230,6 @@ func stubExistingVMRuntimeUser(t *testing.T, account *user.User) {
 			t.Fatalf("lookup name = %q, want %q", name, vmRuntimeUser)
 		}
 		return account, nil
-	}
-	vmRuntimeUserAdd = func(args []string) error {
-		t.Fatalf("useradd unexpectedly called with %#v", args)
-		return nil
 	}
 }
 

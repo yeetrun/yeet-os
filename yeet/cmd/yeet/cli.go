@@ -94,6 +94,8 @@ func buildGroupHandlers() map[string]yargs.Group {
 			Description: "Manage VM-specific commands",
 			Commands: map[string]yargs.SubcommandHandler{
 				"console": handleVMGroup,
+				"attach":  handleVMGroup,
+				"eject":   handleVMGroup,
 				"set":     handleVMGroup,
 				"memory":  handleVMGroup,
 				"images":  handleVMGroup,

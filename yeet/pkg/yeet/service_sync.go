@@ -389,7 +389,7 @@ func serviceEntryFromSyncInfo(target serviceSyncTarget, info catchrpc.ServiceInf
 		entry.PayloadKind = serviceTypeVM
 		if info.VM != nil {
 			entry.Payload = strings.TrimSpace(info.VM.Image)
-			entry.Args = serviceSyncVMArgs(info.VM)
+			entry.Args = appendRunDraftVMArgs(serviceSyncVMArgs(info.VM), RunDraftVM{Options: info.VM.Hardware})
 		}
 	}
 	if info.Identity != nil {

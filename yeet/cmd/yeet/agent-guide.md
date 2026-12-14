@@ -64,6 +64,7 @@ history. Use the configuration paths and payload already present in the project.
 | Dockerfile | `yeet --host=home-lab run web ./Dockerfile` |
 | Native binary or script | `yeet --host=home-lab run worker ./bin/worker -- --jobs=2` |
 | Scheduled native job | `yeet --host=home-lab run report ./report --cron="0 9 * * *"` |
+| Full VM with nested KVM | `yeet --host=home-lab run worker vm://ubuntu/26.04 --nested-kvm --memory=4g` |
 | VM image | `yeet --host=home-lab run guest vm://ubuntu/26.04` |
 
 - Pick the payload type that matches the project. Use an existing Compose
@@ -78,6 +79,12 @@ history. Use the configuration paths and payload already present in the project.
   before publishing ports, using the host network, or adding a Tailscale
   identity. Use `yeet vm set` for VM settings. Use `yeet service set` for
   supported settings on an existing non-VM service.
+- VMs need x86-64 Yeet OS. Use Firecracker for managed Linux by default.
+  Choose QEMU for a whole disk, display, installation media or nested KVM.
+  Stop QEMU before a snapshot, restore or media change. Keep existing
+  owners offline when importing a machine identity. Host VMM updates ship
+  with the OS. The dashboard requires manage and SSH for VM creation
+  and display. CLI media changes require manage.
 - Reuse the workspace's saved deployment to redeploy a service when it
   contains the payload and settings you intend to apply. For Compose image
   maintenance, `yeet docker outdated` checks images, `yeet docker pull` fetches

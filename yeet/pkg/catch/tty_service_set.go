@@ -1001,15 +1001,19 @@ func (s *Server) executeServiceRootMigrationPlan(oldService *db.Service, plan se
 		return err
 	}
 	if err := s.applyServiceRootMigrationRuntimeChangesForConfigsWithDeps(
-		context.Background(), s.cfg, s.cfg, *oldService, *updatedService, w, s.runtimeReconcileDependencies().descriptor,
+		context.Background(), s.cfg, s.cfg, *oldService, *updatedService, w,
 	); err != nil {
 		return err
 	}
 	if err := s.updateMigratedServiceRoot(plan, updatedService); err != nil {
 		return err
 	}
-	if updatedService.VM != nil && updatedService.VM.Components != nil {
-		if err := s.runtimeReconcileDependencies().units.systemctl("daemon-reload"); err != nil {
+	if updatedService.VM != nil {
+		systemctl := vmProvisionSystemctlFunc
+		if systemctl == nil {
+			systemctl = runVMSystemctl
+		}
+		if err := systemctl("daemon-reload"); err != nil {
 			return fmt.Errorf("reload systemd after VM service-root migration: %w", err)
 		}
 	}

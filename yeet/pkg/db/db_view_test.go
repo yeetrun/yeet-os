@@ -205,7 +205,7 @@ func TestVMComponentsView(t *testing.T) {
 			"devbox": {
 				Name:        "devbox",
 				ServiceType: ServiceTypeVM,
-				VM:          &VMConfig{Runtime: "firecracker", Components: components},
+				VM:          &VMConfig{Engine: "firecracker", Components: components},
 			},
 		},
 	}
@@ -507,7 +507,7 @@ func TestViewJSONRoundTripAndInitializationRules(t *testing.T) {
 		{
 			name:      "vm config",
 			newView:   func() jsonView { return &VMConfigView{} },
-			validView: func() jsonView { v := (&VMConfig{Runtime: "firecracker"}).View(); return &v },
+			validView: func() jsonView { v := (&VMConfig{Engine: "firecracker"}).View(); return &v },
 			json:      `{"Runtime":"firecracker"}`,
 		},
 		{
@@ -667,7 +667,7 @@ func TestVMGeneratedViewAccessorsAndClones(t *testing.T) {
 		ProtectedRuntimeIDs: []string{"runtime-previous"},
 	}
 	vm := &VMConfig{
-		Runtime: "firecracker",
+		Engine: "firecracker",
 		Image: VMImageConfig{
 			Payload:         "vm://ubuntu/26.04",
 			Version:         "v29",
@@ -735,7 +735,7 @@ func assertViewClone(t *testing.T, name string, want, got any) {
 }
 
 func visitVMConfigView(view VMConfigView) {
-	_ = view.Runtime()
+	_ = view.Engine()
 	imageConfig := view.Image()
 	image := imageConfig.View()
 	_ = image.Payload()

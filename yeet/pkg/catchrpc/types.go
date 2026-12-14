@@ -4,7 +4,10 @@
 
 package catchrpc
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"github.com/yeetrun/yeet/pkg/vm"
+)
 
 type Request struct {
 	JSONRPC string          `json:"jsonrpc"`
@@ -176,19 +179,22 @@ type ZFSServiceRootCandidatesResponse struct {
 }
 
 type VMDefaultsRequest struct {
-	Service     string `json:"service,omitempty"`
-	ServiceRoot string `json:"serviceRoot,omitempty"`
-	ZFS         bool   `json:"zfs,omitempty"`
+	CapabilitiesOnly bool   `json:"capabilitiesOnly,omitempty"`
+	Service          string `json:"service,omitempty"`
+	ServiceRoot      string `json:"serviceRoot,omitempty"`
+	ZFS              bool   `json:"zfs,omitempty"`
 }
 
 type VMDefaultsResponse struct {
-	CPUs        int      `json:"cpus,omitempty"`
-	Memory      string   `json:"memory,omitempty"`
-	MemoryBytes int64    `json:"memoryBytes,omitempty"`
-	Disk        string   `json:"disk,omitempty"`
-	DiskBytes   int64    `json:"diskBytes,omitempty"`
-	DiskBackend string   `json:"diskBackend,omitempty"`
-	Warnings    []string `json:"warnings,omitempty"`
+	VMProtocol   int              `json:"vmProtocol,omitempty"`
+	Capabilities *vm.Capabilities `json:"capabilities,omitempty"`
+	CPUs         int              `json:"cpus,omitempty"`
+	Memory       string           `json:"memory,omitempty"`
+	MemoryBytes  int64            `json:"memoryBytes,omitempty"`
+	Disk         string           `json:"disk,omitempty"`
+	DiskBytes    int64            `json:"diskBytes,omitempty"`
+	DiskBackend  string           `json:"diskBackend,omitempty"`
+	Warnings     []string         `json:"warnings,omitempty"`
 }
 
 const RPCMethodServiceRootDefaults = "catch.ServiceRootDefaults"
@@ -450,6 +456,14 @@ type ServiceIdentity struct {
 }
 
 type ServiceVM struct {
+	UUID           string     `json:"uuid,omitempty"`
+	Hardware       vm.Options `json:"hardware,omitempty"`
+	RunningVersion string     `json:"runningVersion,omitempty"`
+	NextVersion    string     `json:"nextVersion,omitempty"`
+	Installer      bool       `json:"installer,omitempty"`
+	DataDisks      []int64    `json:"dataDisks,omitempty"`
+	Managed        bool       `json:"managed,omitempty"`
+
 	Runtime      string             `json:"runtime,omitempty"`
 	VMMIsolation string             `json:"vmmIsolation,omitempty"`
 	Image        string             `json:"image,omitempty"`

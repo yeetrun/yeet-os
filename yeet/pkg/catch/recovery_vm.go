@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/yeetrun/yeet/pkg/cli"
 	"github.com/yeetrun/yeet/pkg/cmdutil"
 	"github.com/yeetrun/yeet/pkg/db"
@@ -145,6 +146,9 @@ func confirmVMRestore(service *db.Service, point recoveryPoint, flags cli.Snapsh
 func validateVMRecoveryPoint(service *db.Service, point recoveryPoint) error {
 	if service == nil || service.ServiceType != db.ServiceTypeVM || service.VM == nil {
 		return fmt.Errorf("service %q is not a VM service", point.Service)
+	}
+	if isFullMachine(service) {
+		return fmt.Errorf("cannot clone QEMU machine identity or restore a single disk")
 	}
 	if point.StorageKind != recoveryStorageVMZVOL || point.ServiceType != string(db.ServiceTypeVM) {
 		return fmt.Errorf("recovery point %s is not a VM zvol recovery point", point.ShortName)
@@ -611,6 +615,7 @@ func cloneVMRecoveryService(source *db.Service, newServiceName string, targetDat
 	cloned.TSNet = nil
 	cloned.ServiceRoot = replaceOrClearServiceSegment(cloned.ServiceRoot, source.Name, newServiceName)
 	cloned.ServiceRootZFS = replaceOrClearServiceSegment(cloned.ServiceRootZFS, source.Name, newServiceName)
+	cloned.VM.UUID = uuid.NewString()
 	cloned.VM.Disk.Path = "/dev/zvol/" + targetDataset
 	cloned.VM.Console.SocketPath = replaceOrClearServiceSegment(cloned.VM.Console.SocketPath, source.Name, newServiceName)
 	cloned.VM.Console.LogPath = replaceOrClearServiceSegment(cloned.VM.Console.LogPath, source.Name, newServiceName)

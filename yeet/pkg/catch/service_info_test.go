@@ -576,7 +576,8 @@ func TestServiceInfoSnapshotServiceOverridePrecedence(t *testing.T) {
 func TestServiceInfoIncludesVMConfig(t *testing.T) {
 	server := newTestServer(t)
 	serviceRoot := t.TempDir()
-	if err := markVMJailerReady(serviceRoot); err != nil {
+	marker := filepath.Join(serviceRunDirForRoot(serviceRoot), "vmm-isolation")
+	if err := writeVMFileAtomic(marker, []byte("pending"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	oldListIPv4Addrs := listIPv4AddrsFn
@@ -599,7 +600,7 @@ func TestServiceInfoIncludesVMConfig(t *testing.T) {
 			ServiceType: db.ServiceTypeVM,
 			ServiceRoot: serviceRoot,
 			VM: &db.VMConfig{
-				Runtime:     "firecracker",
+				Engine:      "firecracker",
 				Image:       db.VMImageConfig{Payload: testUbuntuVMPayload, Version: "ubuntu-26.04-amd64-v1"},
 				CPUs:        4,
 				MemoryBytes: 4 << 30,
@@ -644,8 +645,8 @@ func TestServiceInfoIncludesVMConfig(t *testing.T) {
 	if vm.Runtime != "firecracker" || vm.Image != testUbuntuVMPayload || vm.ImageVersion != "ubuntu-26.04-amd64-v1" {
 		t.Fatalf("VM image/runtime = %#v", vm)
 	}
-	if vm.VMMIsolation != string(vmJailerReady) {
-		t.Fatalf("VM VMM isolation = %q, want %q", vm.VMMIsolation, vmJailerReady)
+	if vm.VMMIsolation != "jailer" {
+		t.Fatalf("VM VMM isolation = %q, want jailer", vm.VMMIsolation)
 	}
 	if vm.CPUs != 4 || vm.MemoryBytes != 4<<30 || vm.DiskBytes != 128<<30 || vm.DiskBackend != "zvol" || vm.DiskPath != "flash/yeet/vms/devbox/root" {
 		t.Fatalf("VM resources/disk = %#v", vm)
@@ -671,14 +672,14 @@ func TestServiceInfoIncludesVMConfig(t *testing.T) {
 	if vm.SetupState != "ready" {
 		t.Fatalf("VM setup state = %q", vm.SetupState)
 	}
-	if err := os.Remove(vmJailerReadinessMarkerPath(serviceRoot)); err != nil {
+	if err := os.Remove(marker); err != nil {
 		t.Fatal(err)
 	}
 	pendingResp, err := server.serviceInfo("devbox")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := pendingResp.Info.VM.VMMIsolation; got != string(vmJailerPendingRestart) {
+	if got := pendingResp.Info.VM.VMMIsolation; got != "jailer" {
 		t.Fatalf("pending VMM isolation = %q", got)
 	}
 }
@@ -1108,7 +1109,7 @@ func TestServiceIPListUsesOnlyPersistedISOEndpoints(t *testing.T) {
 
 	vm := (&db.Service{Name: "devbox", ServiceType: db.ServiceTypeVM, ISO: &db.ISOAllocation{
 		Kind: "vm", PeerIP: netip.MustParseAddr("172.30.0.2"),
-	}, VM: &db.VMConfig{Runtime: vmRuntimeFirecracker}}).View()
+	}, VM: &db.VMConfig{Engine: vmRuntimeFirecracker}}).View()
 	ips, err = server.serviceIPListWithContext(context.Background(), "devbox", vm)
 	if err != nil {
 		t.Fatal(err)

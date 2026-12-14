@@ -2346,6 +2346,47 @@ header:has(#minimized button) {
   height: 22px;
 }
 
+.machine-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 15px 18px;
+  padding: 20px;
+  overflow-y: auto;
+  max-height: 100%;
+}
+.machine-form .wide, .machine-status { grid-column: 1 / -1; margin: 0; }
+.machine-form label:not([hidden]) { display: grid; gap: 7px; color: var(--soft); }
+.machine-form input, .machine-form select, .machine-form button {
+  color: var(--ink);
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 9px;
+  min-width: 0;
+  font: inherit;
+}
+.machine-form input[type=checkbox] { justify-self: start; accent-color: var(--green); }
+.machine-form small { line-height: 1.55; color: var(--soft); }
+.machine-form button.machine-submit { background: var(--green); color: var(--bg); font-weight: 600; }
+.machine-form :disabled { opacity: .55; }
+.machine-status { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--cyan); }
+.machine-status:empty { display: none; }
+.vm-screen {
+  min-height: 0;
+  min-width: 0;
+  background: #101114;
+  overflow: hidden;
+}
+.vm-screen-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding-block: 8px;
+}
+.vm-screen-tools span {
+  margin-right: auto;
+}
 .service-output > .ssh-pane {
   display: flex;
   min-height: 0;

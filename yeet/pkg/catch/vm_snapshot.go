@@ -70,6 +70,9 @@ func (s *Server) newVMSnapshotPlan(name string, flags cli.SnapshotsCreateFlags) 
 	if err != nil {
 		return vmSnapshotPlan{}, err
 	}
+	if vm.QEMU != nil || vm.Engine == "qemu" {
+		return vmSnapshotPlan{}, fmt.Errorf("QEMU snapshots require the entire stopped machine")
+	}
 	dataset, err := vmSnapshotDataset(vm.Disk)
 	if err != nil {
 		return vmSnapshotPlan{}, err
@@ -218,69 +221,6 @@ func (s *Server) createPausedVMSnapshot(ctx context.Context, service *db.Service
 		return vmSnapshotResult{}, err
 	}
 	return vmSnapshotResult{Name: name}, nil
-}
-
-// createVMRuntimeUpgradeRecoveryPoint creates a disk-only recovery point
-// independently of the service snapshot policy. It is born protected so a
-// concurrent retention pass cannot prune it before the runtime trial finishes.
-func (s *Server) createVMRuntimeUpgradeRecoveryPoint(ctx context.Context, service *db.Service, w io.Writer) (string, error) {
-	if service == nil || service.VM == nil {
-		return "", fmt.Errorf("VM runtime upgrade requires a VM service")
-	}
-	if service.VM.Disk.Backend != vmDiskBackendZVOL {
-		writeSnapshotWarning(w, "warning: VM %q uses a raw disk; only launcher rollback is available for this runtime trial\n", service.Name)
-		return "", nil
-	}
-	dataset, err := vmSnapshotDataset(service.VM.Disk)
-	if err != nil {
-		return "", err
-	}
-	running, err := currentVMSnapshotRunning(s, service.Name)
-	if err != nil {
-		return "", err
-	}
-	socket := strings.TrimSpace(service.VM.Sockets.APISocketPath)
-	if running && socket == "" {
-		return "", fmt.Errorf("service %q has no Firecracker API socket", service.Name)
-	}
-	create := func(snapshotCtx context.Context) (string, error) {
-		return createServiceSnapshot(snapshotCtx, s.zfsRunner, snapshotCreateRequest{
-			Service: service.Name, Dataset: dataset, Event: snapshotEventVMRuntimeUpgrade,
-			Now: time.Now(), Checkpoint: recoveryModeDisk, Protected: true,
-		})
-	}
-	if !running {
-		return create(ctx)
-	}
-	return createPausedVMRuntimeUpgradeRecoveryPoint(ctx, service.Name, socket, service.VM.Disk.Path, create)
-}
-
-func createPausedVMRuntimeUpgradeRecoveryPoint(ctx context.Context, serviceName, socket, diskPath string, create func(context.Context) (string, error)) (string, error) {
-	controller := currentVMSnapshotController()
-	if err := controller.Pause(ctx, socket); err != nil {
-		return "", fmt.Errorf("pause VM %q before runtime upgrade recovery point: %w", serviceName, err)
-	}
-	flushErr := currentVMSnapshotDiskFlusher()(diskPath)
-	var name string
-	var snapshotErr error
-	if flushErr != nil {
-		snapshotErr = fmt.Errorf("flush VM %q disk before runtime upgrade recovery point: %w", serviceName, flushErr)
-	} else {
-		name, snapshotErr = create(ctx)
-	}
-	resumeCtx, cancel := vmSnapshotRecoveryContext(ctx)
-	defer cancel()
-	resumeErr := controller.Resume(resumeCtx, socket)
-	if resumeErr != nil && snapshotErr != nil {
-		return "", fmt.Errorf("%v; additionally failed to resume VM %q: %w", snapshotErr, serviceName, resumeErr)
-	}
-	if resumeErr != nil {
-		return "", fmt.Errorf("created protected VM runtime recovery point %s but failed to resume VM %q: %w", name, serviceName, resumeErr)
-	}
-	if snapshotErr != nil {
-		return "", snapshotErr
-	}
-	return name, nil
 }
 
 func vmSnapshotShortName(name string) string {

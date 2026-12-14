@@ -7,7 +7,6 @@ package catch
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -24,6 +23,7 @@ import (
 	"github.com/yeetrun/yeet/pkg/cli"
 	"github.com/yeetrun/yeet/pkg/db"
 	"github.com/yeetrun/yeet/pkg/iso"
+	"github.com/yeetrun/yeet/pkg/vm"
 )
 
 func TestRunVMStagesDBAfterArtifacts(t *testing.T) {
@@ -33,7 +33,7 @@ func TestRunVMStagesDBAfterArtifacts(t *testing.T) {
 		return vmImageAsset{}, fmt.Errorf("image manifest missing kernel")
 	}
 
-	err := execer.runVM(cli.RunFlags{Net: "svc", CPUs: 2, Memory: "2g", Disk: "16g", Restart: false}, testUbuntuVMPayload)
+	err := execer.provisionVM(cli.RunFlags{Net: "svc", CPUs: 2, Memory: "2g", Disk: "16g", Restart: false}, testUbuntuVMPayload)
 	if err == nil || !strings.Contains(err.Error(), "image manifest") {
 		t.Fatalf("runVM error = %v, want image manifest failure", err)
 	}
@@ -53,9 +53,8 @@ func TestProvisionVMComponentComposition(t *testing.T) {
 		}
 		return artifacts, nil
 	}
-	vmProvisionRuntimeDescriptorDeps = vmRuntimeDescriptorFileDeps{uid: uint32(os.Geteuid()), gid: uint32(os.Getegid())}
 
-	if err := execer.runVM(cli.RunFlags{Net: "svc", Restart: false}, testUbuntuVMPayload); err != nil {
+	if err := execer.provisionVM(cli.RunFlags{Net: "svc", Restart: false}, testUbuntuVMPayload); err != nil {
 		t.Fatalf("runVM: %v", err)
 	}
 	service := getTestService(t, server, "devbox")
@@ -68,25 +67,18 @@ func TestProvisionVMComponentComposition(t *testing.T) {
 	if got := service.VM.Components.Kernel; got.ID != artifacts.Kernel.ID || got.ManifestSHA256 != artifacts.Kernel.ManifestSHA256 || got.Path != artifacts.Kernel.Path {
 		t.Fatalf("kernel lock = %#v, want %#v", got, artifacts.Kernel)
 	}
-	if got := service.VM.Components.Runtime.Configured; got != artifacts.Runtime {
-		t.Fatalf("runtime lock = %#v, want %#v", got, artifacts.Runtime)
-	}
 	if service.VM.Image.Version != artifacts.Image.Manifest.Version || service.VM.Image.Kernel != artifacts.Kernel.Path || service.VM.Image.RootFS != artifacts.Image.Paths.RootFSPath {
 		t.Fatalf("compatibility image = %#v", service.VM.Image)
 	}
 	if got, err := os.ReadFile(artifacts.Kernel.Path); err != nil || string(got) != "component-kernel" {
 		t.Fatalf("service kernel = %q, %v", got, err)
 	}
-	descriptorPath := filepath.Join(serviceDataDirForRoot(root), vmRuntimeDescriptorFileName)
-	if descriptor, err := readVMRuntimeDescriptorWithOwner(descriptorPath, "devbox", uint32(os.Geteuid()), uint32(os.Getegid())); err != nil || descriptor.Configured != artifacts.Runtime {
-		t.Fatalf("runtime descriptor = %#v, %v", descriptor, err)
-	}
 	unit, err := os.ReadFile(filepath.Join(systemdDir, vmSystemdUnitName("devbox")))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(unit), "--runtime-descriptor") || strings.Contains(string(unit), "--firecracker ") {
-		t.Fatalf("unit is not descriptor-managed:\n%s", unit)
+	if !strings.Contains(string(unit), "vm-boot devbox") || strings.Contains(string(unit), "--firecracker ") {
+		t.Fatalf("unit must delegate to the host boot command:\n%s", unit)
 	}
 	staging, err := filepath.Glob(filepath.Join(serviceDataDirForRoot(root), ".guest-rootfs-*.ext4"))
 	if err != nil {
@@ -109,7 +101,7 @@ func TestProvisionVMComponentFailureAtomic(t *testing.T) {
 		return vmProvisionArtifacts{}, errors.New("kernel manifest verification failed")
 	}
 
-	err := execer.runVM(cli.RunFlags{Net: "svc", Restart: false}, testUbuntuVMPayload)
+	err := execer.provisionVM(cli.RunFlags{Net: "svc", Restart: false}, testUbuntuVMPayload)
 	if err == nil || !strings.Contains(err.Error(), "kernel manifest verification failed") {
 		t.Fatalf("runVM error = %v", err)
 	}
@@ -131,236 +123,22 @@ func TestProvisionVMComponentCompositionExplicitImmutableSelection(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	runtimeCatalog := validVMRuntimeCatalog()
 	guest := guestCatalog.GuestBases[0]
 	kernel := kernelCatalog.Kernels[0]
-	runtimeRef := runtimeCatalog.Architectures["amd64"].Runtimes[0]
 	selection := vmProvisionComponentSelection{
 		GuestBaseID: guest.GuestBaseID, GuestBaseManifestSHA256: guest.ManifestSHA256,
 		KernelID: kernel.KernelID, KernelManifestSHA256: kernel.ManifestSHA256,
-		RuntimeID: runtimeRef.RuntimeID, RuntimeManifestSHA256: runtimeRef.ManifestSHA,
 	}
-	refs, err := resolveVMProvisionComponentRefs(
-		vmImageCatalogImage{Payload: "vm://ubuntu/26.04", Architecture: "amd64"},
-		vmComponentCatalogSet{GuestBases: guestCatalog, Kernels: kernelCatalog, Runtimes: runtimeCatalog},
-		selection, "stable",
-	)
-	if err != nil {
-		t.Fatal(err)
+	if got, err := resolveVMProvisionGuestRef(guestCatalog, "ubuntu-26.04-amd64", selection); err != nil || got != guest {
+		t.Fatalf("guest = %#v, %v", got, err)
 	}
-	if refs.GuestBase != guest || refs.Kernel != kernel || refs.Runtime != runtimeRef {
-		t.Fatalf("resolved refs = %#v", refs)
+	if got, err := resolveVMProvisionKernelRef(kernelCatalog, "amd64", selection, "stable"); err != nil || got != kernel {
+		t.Fatalf("kernel = %#v, %v", got, err)
 	}
-}
-
-func TestProvisionVMLegacyMonolithicPersistsAdoptedComposition(t *testing.T) {
-	server := newTestServer(t)
-	execer, root, systemdDir, _ := newVMProvisionTestExecer(t, server, "legacy")
-	imageDir := t.TempDir()
-	paths := vmImagePaths{
-		Manifest: filepath.Join(imageDir, "manifest.json"), Dir: imageDir,
-		KernelPath: filepath.Join(imageDir, "vmlinux"), RootFSPath: filepath.Join(imageDir, "rootfs.ext4"),
-		FirecrackerPath: filepath.Join(imageDir, "firecracker"), JailerPath: filepath.Join(imageDir, "jailer"),
+	selection.KernelManifestSHA256 = strings.Repeat("0", 64)
+	if _, err := resolveVMProvisionKernelRef(kernelCatalog, "amd64", selection, "stable"); err == nil {
+		t.Fatal("accepted mismatched kernel manifest")
 	}
-	for path, contents := range map[string]string{
-		paths.KernelPath: "legacy-kernel", paths.RootFSPath: "legacy-rootfs",
-	} {
-		if err := os.WriteFile(path, []byte(contents), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	versionScript := "#!/bin/sh\ncase \"$0\" in\n  *firecracker) echo 'Firecracker v1.16.1' ;;\n  *) echo 'jailer v1.16.1' ;;\nesac\n"
-	for _, path := range []string{paths.FirecrackerPath, paths.JailerPath} {
-		if err := os.WriteFile(path, []byte(versionScript), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	checksums := map[string]string{}
-	for name, path := range map[string]string{
-		"vmlinux": paths.KernelPath, "rootfs.ext4": paths.RootFSPath,
-		"firecracker": paths.FirecrackerPath, "jailer": paths.JailerPath,
-	} {
-		digest, err := sha256File(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		checksums[name] = digest
-	}
-	manifest := vmImageManifest{
-		Name: "ubuntu", Version: "ubuntu-26.04-amd64-v29", Architecture: "x86_64",
-		Distro: "ubuntu", DistroVersion: "26.04", DefaultUser: "ubuntu", MetadataDriver: "ubuntu",
-		Kernel: "vmlinux", RootFS: "rootfs.ext4", Firecracker: "firecracker", Jailer: "jailer",
-		RootFSSize: int64(len("legacy-rootfs")), KernelVersion: "7.1.1", Checksums: checksums,
-	}
-	raw, err := json.Marshal(manifest)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(paths.Manifest, raw, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	image := vmImageAsset{Paths: paths, PreparedRootFSPath: paths.RootFSPath, Manifest: manifest}
-	vmProvisionInspectRuntimePair = func(_ context.Context, firecracker, jailer string) (string, error) {
-		if firecracker != paths.FirecrackerPath || jailer != paths.JailerPath {
-			t.Fatalf("runtime pair = %q %q", firecracker, jailer)
-		}
-		return "1.16.1", nil
-	}
-	artifacts, err := execer.materializeVMLegacyProvisionArtifacts(context.Background(), image)
-	if err != nil {
-		t.Fatalf("derive legacy components: %v", err)
-	}
-	if artifacts.Legacy == nil || artifacts.GuestBase.ID == "" || artifacts.Kernel.ID == "" || artifacts.Runtime.ID == "" {
-		t.Fatalf("legacy artifacts = %#v", artifacts)
-	}
-	if artifacts.Runtime.Firecracker != paths.FirecrackerPath || artifacts.Runtime.Jailer != paths.JailerPath {
-		t.Fatalf("legacy runtime paths = %#v", artifacts.Runtime)
-	}
-	vmProvisionArtifactsResolver = func(*ttyExecer, context.Context, cli.RunFlags, string, ProgressUI, resolvedServiceRoot) (vmProvisionArtifacts, error) {
-		return artifacts, nil
-	}
-	vmProvisionRuntimeDescriptorDeps = vmRuntimeDescriptorFileDeps{uid: uint32(os.Geteuid()), gid: uint32(os.Getegid())}
-	if err := execer.runVM(cli.RunFlags{Net: "svc", Restart: false}, testUbuntuVMPayload); err != nil {
-		t.Fatalf("run legacy VM: %v", err)
-	}
-	service := getTestService(t, server, "legacy")
-	if service.VM.Components == nil || service.VM.Components.Runtime.Configured.ID != artifacts.Runtime.ID {
-		t.Fatalf("persisted legacy components = %#v", service.VM.Components)
-	}
-	if runtime := service.VM.Components.Runtime; runtime.Policy != "manual" || runtime.Channel != "stable" {
-		t.Fatalf("persisted legacy runtime policy = %q/%q, want manual/stable", runtime.Policy, runtime.Channel)
-	}
-	unit, err := os.ReadFile(filepath.Join(systemdDir, vmSystemdUnitName("legacy")))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(unit), "--runtime-descriptor") {
-		t.Fatalf("legacy unit is not descriptor-managed:\n%s", unit)
-	}
-	if _, err := os.Stat(filepath.Join(serviceDataDirForRoot(root), vmRuntimeDescriptorFileName)); err != nil {
-		t.Fatalf("legacy descriptor: %v", err)
-	}
-}
-
-func TestResolveVMProvisionArtifactsDefaultFallsBackToMonolithicWithoutPromotion(t *testing.T) {
-	server := newTestServer(t)
-	execer, serviceRoot, _, _ := newVMProvisionTestExecer(t, server, "legacy-fallback")
-	image := newVMLegacyProvisionTestAsset(t, t.TempDir())
-	stubVMImageCatalogFetch(t, vmImageTestCatalog())
-	vmImageEnsureFunc = func(context.Context, vmImageCache, string, ProgressUI) (vmImageAsset, error) {
-		return image, nil
-	}
-	vmProvisionInspectRuntimePair = func(context.Context, string, string) (string, error) { return "1.16.1", nil }
-
-	artifacts, err := resolveVMProvisionArtifactsDefault(
-		execer, context.Background(), cli.RunFlags{}, testUbuntuVMPayload, nil,
-		resolvedServiceRoot{Root: serviceRoot},
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if artifacts.Legacy == nil || artifacts.GuestBase.ID == "" || artifacts.Kernel.ID == "" || artifacts.Runtime.ID == "" {
-		t.Fatalf("monolithic fallback artifacts = %#v", artifacts)
-	}
-}
-
-func TestResolveVMProvisionArtifactsDefaultRejectsUntrustedComponentCatalogs(t *testing.T) {
-	server := newTestServer(t)
-	execer, serviceRoot, _, _ := newVMProvisionTestExecer(t, server, "component-catalogs")
-	catalog := vmImageTestCatalog()
-	catalog.ComponentCatalogs = &vmImageComponentCatalogs{
-		GuestBases: "http://127.0.0.1/guest-catalog.json",
-		Kernels:    "http://127.0.0.1/kernel-catalog.json",
-		Runtimes:   "http://127.0.0.1/runtime-catalog.json",
-	}
-	stubVMImageCatalogFetch(t, catalog)
-
-	_, err := resolveVMProvisionArtifactsDefault(
-		execer, context.Background(), cli.RunFlags{}, testUbuntuVMPayload, nil,
-		resolvedServiceRoot{Root: serviceRoot},
-	)
-	if err == nil || !strings.Contains(err.Error(), "untrusted VM image component catalog") {
-		t.Fatalf("component catalog error = %v", err)
-	}
-}
-
-func TestMaterializeVMLegacyProvisionArtifactsUsesMeasuredLocalFallbacks(t *testing.T) {
-	server := newTestServer(t)
-	execer, _, _, _ := newVMProvisionTestExecer(t, server, "local-legacy")
-	localDir := filepath.Join(server.cfg.RootDir, "vm-images", "local", "lab", "blob")
-	image := newVMLegacyProvisionTestAsset(t, localDir)
-	prepared := filepath.Join(t.TempDir(), "prepared-rootfs.ext4")
-	if err := os.WriteFile(prepared, []byte("legacy-rootfs"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	image.PreparedRootFSPath = prepared
-	image.Manifest.Name = ""
-	image.Manifest.Distro = "ubuntu"
-	image.Manifest.KernelVersion = ""
-	image.Manifest.Kernel = "manifest-kernel-name-does-not-bind"
-	image.Manifest.Firecracker = "manifest-firecracker-name-does-not-bind"
-	image.Manifest.Jailer = "manifest-jailer-name-does-not-bind"
-	image.Paths.Manifest = filepath.Join(localDir, "missing-manifest.json")
-	vmProvisionInspectRuntimePair = func(context.Context, string, string) (string, error) { return "1.16.1", nil }
-
-	artifacts, err := execer.materializeVMLegacyProvisionArtifacts(context.Background(), image)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if artifacts.GuestBase.Source != string(vmRuntimeAdoptionLocalLegacy) || artifacts.Kernel.Source != string(vmRuntimeAdoptionLocalLegacy) || artifacts.Runtime.Source != string(vmRuntimeAdoptionLocalLegacy) {
-		t.Fatalf("local legacy sources = %#v %#v %#v", artifacts.GuestBase, artifacts.Kernel, artifacts.Runtime)
-	}
-	if artifacts.GuestBase.ManifestSHA256 != artifacts.GuestBase.RootFSProvenance || artifacts.Kernel.ManifestSHA256 != artifacts.GuestBase.RootFSProvenance || artifacts.Runtime.ManifestSHA256 != artifacts.GuestBase.RootFSProvenance {
-		t.Fatalf("measured fallback digests = %#v %#v %#v", artifacts.GuestBase, artifacts.Kernel, artifacts.Runtime)
-	}
-}
-
-func newVMLegacyProvisionTestAsset(t *testing.T, dir string) vmImageAsset {
-	t.Helper()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	paths := vmImagePaths{
-		Manifest: filepath.Join(dir, "manifest.json"), Dir: dir,
-		KernelPath: filepath.Join(dir, "vmlinux"), RootFSPath: filepath.Join(dir, "rootfs.ext4"),
-		FirecrackerPath: filepath.Join(dir, "firecracker"), JailerPath: filepath.Join(dir, "jailer"),
-	}
-	for path, contents := range map[string]string{
-		paths.KernelPath: "legacy-kernel", paths.RootFSPath: "legacy-rootfs",
-		paths.FirecrackerPath: "legacy-firecracker", paths.JailerPath: "legacy-jailer",
-	} {
-		mode := os.FileMode(0o644)
-		if path == paths.FirecrackerPath || path == paths.JailerPath {
-			mode = 0o755
-		}
-		if err := os.WriteFile(path, []byte(contents), mode); err != nil {
-			t.Fatal(err)
-		}
-	}
-	checksums := map[string]string{}
-	for name, path := range map[string]string{
-		"vmlinux": paths.KernelPath, "rootfs.ext4": paths.RootFSPath,
-		"firecracker": paths.FirecrackerPath, "jailer": paths.JailerPath,
-	} {
-		digest, err := sha256File(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		checksums[name] = digest
-	}
-	manifest := vmImageManifest{
-		Name: "ubuntu", Version: "ubuntu-26.04-amd64-v29", Architecture: "amd64", Distro: "ubuntu",
-		Kernel: "vmlinux", RootFS: "rootfs.ext4", Firecracker: "firecracker", Jailer: "jailer",
-		KernelVersion: "linux-7.1.4-yeet", RootFSSize: int64(len("legacy-rootfs")), Checksums: checksums,
-	}
-	raw, err := json.Marshal(manifest)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(paths.Manifest, raw, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	return vmImageAsset{Paths: paths, PreparedRootFSPath: paths.RootFSPath, Manifest: manifest}
 }
 
 func TestRunVMDoesNotCommitReadyOnArtifactFailure(t *testing.T) {
@@ -370,7 +148,7 @@ func TestRunVMDoesNotCommitReadyOnArtifactFailure(t *testing.T) {
 		return errors.New("disk failed")
 	}
 
-	err := execer.runVM(cli.RunFlags{Net: "svc", CPUs: 2, Memory: "2g", Disk: "16g"}, testUbuntuVMPayload)
+	err := execer.provisionVM(cli.RunFlags{Net: "svc", CPUs: 2, Memory: "2g", Disk: "16g"}, testUbuntuVMPayload)
 	if err == nil || !strings.Contains(err.Error(), "disk failed") {
 		t.Fatalf("runVM error = %v, want disk failure", err)
 	}
@@ -380,7 +158,7 @@ func TestRunVMDoesNotCommitReadyOnArtifactFailure(t *testing.T) {
 func TestRunVMProvisionPersistsAndRendersDefaultBalloon(t *testing.T) {
 	server := newTestServer(t)
 	execer, root, _, _ := newVMProvisionTestExecer(t, server, "devbox")
-	if err := execer.runVM(cli.RunFlags{Net: "svc", Memory: "4g", Restart: false}, testUbuntuVMPayload); err != nil {
+	if err := execer.provisionVM(cli.RunFlags{Net: "svc", Memory: "4g", Restart: false}, testUbuntuVMPayload); err != nil {
 		t.Fatalf("runVM: %v", err)
 	}
 	svc := getTestService(t, server, "devbox")
@@ -409,7 +187,7 @@ func TestRunVMProvisionPersistsAndRendersDefaultBalloon(t *testing.T) {
 func TestRunVMProvisionBalloonOffOmitsBalloonDevice(t *testing.T) {
 	server := newTestServer(t)
 	execer, root, _, _ := newVMProvisionTestExecer(t, server, "devbox")
-	if err := execer.runVM(cli.RunFlags{Net: "svc", Memory: "4g", Balloon: "off", Restart: false}, testUbuntuVMPayload); err != nil {
+	if err := execer.provisionVM(cli.RunFlags{Net: "svc", Memory: "4g", Balloon: "off", Restart: false}, testUbuntuVMPayload); err != nil {
 		t.Fatalf("runVM: %v", err)
 	}
 	svc := getTestService(t, server, "devbox")
@@ -431,7 +209,7 @@ func TestRunVMBalancedPolicyAllowsMaxOvercommitWhenFloorsFit(t *testing.T) {
 		d.VMHost = &db.VMHostConfig{MemoryPolicy: "balanced"}
 		d.Services = map[string]*db.Service{
 			"existing": {Name: "existing", ServiceType: db.ServiceTypeVM, VM: &db.VMConfig{
-				Runtime: vmRuntimeFirecracker, MemoryBytes: 12 << 30,
+				Engine: vmRuntimeFirecracker, MemoryBytes: 12 << 30,
 				Balloon: db.VMBalloonConfig{Mode: vmBalloonModeAuto, MinBytes: 3 << 30},
 			}},
 		}
@@ -445,7 +223,7 @@ func TestRunVMBalancedPolicyAllowsMaxOvercommitWhenFloorsFit(t *testing.T) {
 		return vmHostProfile{Arch: "amd64", HasKVM: true, LogicalCPUs: 16, MemoryBytes: 16 << 30, StorageBytes: 128 << 30, RunningVMBytes: runningMaxBytes, RunningVMMinBytes: 3 << 30}, nil
 	}
 	t.Cleanup(func() { vmProvisionHostProfileFunc = nil })
-	if err := execer.runVM(cli.RunFlags{Net: "svc", Memory: "4g", MemoryMin: "1g", Restart: false}, testUbuntuVMPayload); err != nil {
+	if err := execer.provisionVM(cli.RunFlags{Net: "svc", Memory: "4g", MemoryMin: "1g", Restart: false}, testUbuntuVMPayload); err != nil {
 		t.Fatalf("runVM balanced overcommit: %v", err)
 	}
 }
@@ -460,7 +238,7 @@ func TestRunVMRemovesNewServiceRootOnArtifactFailure(t *testing.T) {
 		return errors.New("disk failed")
 	}
 
-	err := execer.runVM(cli.RunFlags{Net: "svc", CPUs: 2, Memory: "2g", Disk: "16g"}, testUbuntuVMPayload)
+	err := execer.provisionVM(cli.RunFlags{Net: "svc", CPUs: 2, Memory: "2g", Disk: "16g"}, testUbuntuVMPayload)
 	if err == nil || !strings.Contains(err.Error(), "disk failed") {
 		t.Fatalf("runVM error = %v, want disk failure", err)
 	}
@@ -504,7 +282,7 @@ func TestRunVMRejectsExistingVMKeepsExistingServiceRoot(t *testing.T) {
 		return nil
 	}
 
-	err := execer.runVM(cli.RunFlags{Net: "svc", CPUs: 2, Memory: "2g", Disk: "16g"}, testUbuntuVMPayload)
+	err := execer.provisionVM(cli.RunFlags{Net: "svc", CPUs: 2, Memory: "2g", Disk: "16g"}, testUbuntuVMPayload)
 	if err == nil || !strings.Contains(err.Error(), `VM "svc" already exists`) || !strings.Contains(err.Error(), "yeet vm set") {
 		t.Fatalf("runVM error = %v, want existing VM guidance", err)
 	}
@@ -538,7 +316,7 @@ func TestRunVMRejectsExistingVMBeforeProvisionWork(t *testing.T) {
 		return nil
 	}
 
-	err := execer.runVM(cli.RunFlags{Net: "svc", CPUs: 2, Memory: "2g", Disk: "16g"}, testUbuntuVMPayload)
+	err := execer.provisionVM(cli.RunFlags{Net: "svc", CPUs: 2, Memory: "2g", Disk: "16g"}, testUbuntuVMPayload)
 	if err == nil || !strings.Contains(err.Error(), `VM "svc" already exists`) || !strings.Contains(err.Error(), "yeet vm set") {
 		t.Fatalf("runVM error = %v, want existing VM guidance", err)
 	}
@@ -580,7 +358,7 @@ func TestRunVMRejectsInvalidNetworkBeforeImageSelection(t *testing.T) {
 		return fakeVMImageAsset(t)
 	}
 
-	err := execer.runVM(cli.RunFlags{Net: "ts"}, testUbuntuVMPayload)
+	err := execer.provisionVM(cli.RunFlags{Net: "ts"}, testUbuntuVMPayload)
 	if err == nil || !strings.Contains(err.Error(), `unsupported VM network mode "ts"`) {
 		t.Fatalf("runVM error = %v, want unsupported network mode", err)
 	}
@@ -623,7 +401,7 @@ func TestRunVMRejectsMacvlanFlagsWithoutLANBeforeImageSelection(t *testing.T) {
 		return fakeVMImageAsset(t)
 	}
 
-	err := execer.runVM(cli.RunFlags{MacvlanParent: "vmbr0"}, testUbuntuVMPayload)
+	err := execer.provisionVM(cli.RunFlags{MacvlanParent: "vmbr0"}, testUbuntuVMPayload)
 	if err == nil || !strings.Contains(err.Error(), `--macvlan-* settings require VM LAN networking`) {
 		t.Fatalf("runVM error = %v, want macvlan LAN requirement", err)
 	}
@@ -657,7 +435,7 @@ func TestRunVMLANBridgePrepRequiredBeforeServiceArtifacts(t *testing.T) {
 		return vmImageCacheState{}, vmImageManifest{}, nil
 	}
 
-	err := execer.runVM(cli.RunFlags{Net: "svc,lan", CPUs: 2, Memory: "2g", Disk: "16g"}, testUbuntuVMPayload)
+	err := execer.provisionVM(cli.RunFlags{Net: "svc,lan", CPUs: 2, Memory: "2g", Disk: "16g"}, testUbuntuVMPayload)
 	if !errors.Is(err, errVMLANBridgePreparationRequired) {
 		t.Fatalf("runVM error = %v, want errVMLANBridgePreparationRequired", err)
 	}
@@ -760,7 +538,7 @@ func TestRunVMProvisionSuccessWritesArtifactsAndDB(t *testing.T) {
 		return nil
 	}
 
-	if err := execer.runVM(cli.RunFlags{Net: "svc", CPUs: 2, Memory: "2g", Disk: "16g", Restart: false}, testUbuntuVMPayload); err != nil {
+	if err := execer.provisionVM(cli.RunFlags{Net: "svc", CPUs: 2, Memory: "2g", Disk: "16g", Restart: false}, testUbuntuVMPayload); err != nil {
 		t.Fatalf("runVM: %v", err)
 	}
 
@@ -775,7 +553,7 @@ func TestRunVMProvisionSuccessWritesArtifactsAndDB(t *testing.T) {
 	if vm.SetupState != "ready" {
 		t.Fatalf("SetupState = %q, want ready", vm.SetupState)
 	}
-	if vm.Runtime != vmRuntimeFirecracker || vm.Image.Payload != testUbuntuVMPayload || vm.Image.Version != fastImageVersion {
+	if vm.Engine != vmRuntimeFirecracker || vm.Image.Payload != testUbuntuVMPayload || vm.Image.Version != fastImageVersion {
 		t.Fatalf("VM image/runtime = %#v", vm)
 	}
 	if vm.CPUs != 2 || vm.MemoryBytes != 2<<30 || vm.Disk.Bytes != 16<<30 || vm.Disk.Backend != vmDiskBackendRaw {
@@ -831,19 +609,13 @@ func TestRunVMProvisionSuccessWritesArtifactsAndDB(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read generated VM unit: %v", err)
 	}
-	assertJailerOnlyVMUnit(t, string(generatedUnit))
-	assertFileContains(t, generatedUnitPath, "-services-root "+server.cfg.ServicesRoot+" vm-network-ensure svc")
-	assertFileContains(t, generatedUnitPath, "--jailer "+filepath.Join(filepath.Dir(vm.Image.RootFS), "jailer"))
-	assertFileContains(t, generatedUnitPath, "--jailer-base "+vmJailerBaseForDataRoot(server.cfg.RootDir))
+	assertMachineUnit(t, string(generatedUnit))
+	assertFileContains(t, generatedUnitPath, "-services-root "+server.cfg.ServicesRoot+" vm-boot svc --prepare-network")
 	installedUnit, err := os.ReadFile(filepath.Join(systemdDir, vmSystemdUnitName("svc")))
 	if err != nil {
 		t.Fatalf("read installed VM unit: %v", err)
 	}
-	assertJailerOnlyVMUnit(t, string(installedUnit))
-	if !strings.Contains(string(installedUnit), "--api-sock") {
-		t.Fatalf("installed VM unit missing API socket argument:\n%s", installedUnit)
-	}
-	assertFileContains(t, vmJailerReadinessMarkerPath(serviceRoot), string(vmJailerReady))
+	assertMachineUnit(t, string(installedUnit))
 
 	wantSystemctl := [][]string{
 		{"daemon-reload"},
@@ -851,54 +623,6 @@ func TestRunVMProvisionSuccessWritesArtifactsAndDB(t *testing.T) {
 	}
 	if !reflect.DeepEqual(*systemctlCalls, wantSystemctl) {
 		t.Fatalf("systemctl calls = %#v, want %#v", *systemctlCalls, wantSystemctl)
-	}
-}
-
-func TestWriteVMProvisionConfigArtifactsMarksJailerReady(t *testing.T) {
-	serviceRoot := t.TempDir()
-	plan := vmProvisionPlan{
-		ServiceRoot:           resolvedServiceRoot{Root: serviceRoot},
-		FirecrackerConfigPath: filepath.Join(serviceRunDirForRoot(serviceRoot), "firecracker.json"),
-		FirecrackerConfig:     []byte("{}\n"),
-	}
-
-	if err := writeVMProvisionConfigArtifacts(plan); err != nil {
-		t.Fatalf("write VM provisioning config artifacts: %v", err)
-	}
-	readiness, err := vmJailerReadinessForRoot(serviceRoot)
-	if err != nil {
-		t.Fatalf("read VM jailer readiness: %v", err)
-	}
-	if readiness != vmJailerReady {
-		t.Fatalf("VM jailer readiness = %q, want %q", readiness, vmJailerReady)
-	}
-}
-
-func TestWriteVMProvisionConfigArtifactsFailureLeavesJailerPending(t *testing.T) {
-	serviceRoot := t.TempDir()
-	blockedParent := filepath.Join(serviceRoot, "blocked")
-	if err := os.WriteFile(blockedParent, []byte("not a directory"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	plan := vmProvisionPlan{
-		ServiceRoot:           resolvedServiceRoot{Root: serviceRoot},
-		FirecrackerConfigPath: filepath.Join(blockedParent, "firecracker.json"),
-		FirecrackerConfig:     []byte("{}\n"),
-	}
-
-	err := writeVMProvisionConfigArtifacts(plan)
-	if err == nil || !strings.Contains(err.Error(), "write Firecracker config") {
-		t.Fatalf("write VM provisioning config artifacts error = %v, want Firecracker config failure", err)
-	}
-	if _, statErr := os.Stat(vmJailerReadinessMarkerPath(serviceRoot)); !os.IsNotExist(statErr) {
-		t.Fatalf("VM jailer readiness marker stat error = %v, want absent", statErr)
-	}
-	readiness, readinessErr := vmJailerReadinessForRoot(serviceRoot)
-	if readinessErr != nil {
-		t.Fatalf("read VM jailer readiness: %v", readinessErr)
-	}
-	if readiness != vmJailerPendingRestart {
-		t.Fatalf("VM jailer readiness = %q, want %q", readiness, vmJailerPendingRestart)
 	}
 }
 
@@ -963,9 +687,8 @@ func TestRunVMConfiguresVsockRuntimeMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read generated VM unit: %v", err)
 	}
-	assertJailerOnlyVMUnit(t, string(unitRaw))
-	assertFileContains(t, unitPath, svc.VM.Sockets.VsockSocketPath)
-	assertFileContains(t, unitPath, "ExecStartPre=/bin/rm -f")
+	assertMachineUnit(t, string(unitRaw))
+	assertFileContains(t, unitPath, "vm-boot devbox")
 }
 
 func TestRunVMPersistsSnapshotPolicyFlags(t *testing.T) {
@@ -1246,6 +969,25 @@ func TestVMZVOLBaseDatasetUsesTargetPoolForDifferentServiceRoot(t *testing.T) {
 	}
 }
 
+func TestNewVMRefusesLeftoverDefaultDisk(t *testing.T) {
+	s := newTestServer(t)
+	e := &ttyExecer{s: s, sn: "demo", user: "root"}
+	root := s.defaultServiceRootDir(e.sn)
+	path := filepath.Join(root, "data", "root.raw")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.prepareVMServiceRoot(cli.RunFlags{}); err == nil {
+		t.Fatal("reused data from a removed guest")
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != "keep" {
+		t.Fatal("changed previous disk")
+	}
+}
+
 func TestCleanupFailedNewVMProvisionRootKeepsExistingZFSDatasetContents(t *testing.T) {
 	server := newTestServer(t)
 	execer := &ttyExecer{s: server}
@@ -1358,9 +1100,9 @@ func TestRunVMZVOLProvisionUsesDevicePathForFirecracker(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read generated ZFS VM unit: %v", err)
 	}
-	assertJailerOnlyVMUnit(t, string(unitRaw))
-	if !strings.Contains(string(unitRaw), "--disk-path "+wantDevice) {
-		t.Fatalf("generated ZFS VM unit missing stored device path %q:\n%s", wantDevice, unitRaw)
+	assertMachineUnit(t, string(unitRaw))
+	if strings.Contains(string(unitRaw), "--disk-path") {
+		t.Fatalf("generated ZFS VM unit must resolve stored device path at boot %q:\n%s", wantDevice, unitRaw)
 	}
 	foundClone := false
 	for _, command := range diskCommands {
@@ -2656,6 +2398,12 @@ func TestRunVMLocalImportedImage(t *testing.T) {
 
 func newVMProvisionTestExecer(t *testing.T, server *Server, service string) (*ttyExecer, string, string, *[][]string) {
 	t.Helper()
+	oldCaps := vmProvisionCapabilities
+	vmProvisionCapabilities = func() vm.Capabilities { return vm.Capabilities{Engines: []vm.Engine{vm.Firecracker}, LAN: true} }
+	t.Cleanup(func() { vmProvisionCapabilities = oldCaps })
+	oldMemTotal := linuxMemTotalBytesFunc
+	linuxMemTotalBytesFunc = func() int64 { return 16 << 30 }
+	t.Cleanup(func() { linuxMemTotalBytesFunc = oldMemTotal })
 	serviceRoot := filepath.Join(t.TempDir(), "services", service)
 	systemdDir := filepath.Join(t.TempDir(), "systemd")
 	if err := os.MkdirAll(filepath.Dir(serviceRoot), 0o755); err != nil {
@@ -2679,8 +2427,6 @@ func newVMProvisionTestExecer(t *testing.T, server *Server, service string) (*tt
 	oldGuestReadyWait := vmProvisionGuestReadyWaitFunc
 	oldRuntimeIdentity := vmProvisionEnsureRuntimeIdentity
 	oldArtifactsResolver := vmProvisionArtifactsResolver
-	oldDescriptorDeps := vmProvisionRuntimeDescriptorDeps
-	oldInspectRuntimePair := vmProvisionInspectRuntimePair
 	t.Cleanup(func() {
 		vmProvisionHostProfileFunc = oldHostProfile
 		vmImageInspectFunc = oldImageInspect
@@ -2698,8 +2444,6 @@ func newVMProvisionTestExecer(t *testing.T, server *Server, service string) (*tt
 		vmProvisionGuestReadyWaitFunc = oldGuestReadyWait
 		vmProvisionEnsureRuntimeIdentity = oldRuntimeIdentity
 		vmProvisionArtifactsResolver = oldArtifactsResolver
-		vmProvisionRuntimeDescriptorDeps = oldDescriptorDeps
-		vmProvisionInspectRuntimePair = oldInspectRuntimePair
 	})
 	vmProvisionHostProfileFunc = func(_ *ttyExecer, resolved resolvedServiceRoot, runningVMBytes int64) (vmHostProfile, error) {
 		if resolved.Root != serviceRoot {
@@ -2729,7 +2473,7 @@ func newVMProvisionTestExecer(t *testing.T, server *Server, service string) (*tt
 	}
 	vmProvisionArtifactsResolver = func(e *ttyExecer, ctx context.Context, flags cli.RunFlags, payload string, ui ProgressUI, _ resolvedServiceRoot) (vmProvisionArtifacts, error) {
 		image, err := e.selectVMProvisionImage(ctx, flags, payload, ui)
-		return vmProvisionArtifacts{Image: image, Legacy: &image}, err
+		return vmProvisionArtifacts{Image: image}, err
 	}
 	prepareVMRootFSFunc = func(_ context.Context, source string) (string, error) {
 		return strings.TrimSuffix(source, ".zst"), nil
@@ -2826,22 +2570,16 @@ func vmProvisionComponentTestArtifacts(t *testing.T, serviceRoot string) vmProvi
 	}
 	guestDigest := strings.Repeat("a", 64)
 	kernelManifestDigest := strings.Repeat("b", 64)
-	runtimeManifestDigest := strings.Repeat("c", 64)
 	kernelTarget := filepath.Join(serviceDataDirForRoot(serviceRoot), "kernels", "kernel-linux-7.1.1-yeet-v1", kernelManifestDigest, "vmlinux")
 	configTarget := filepath.Join(filepath.Dir(kernelTarget), "kernel.config")
 	guest := db.VMGuestBaseConfig{ID: "guest-ubuntu-26.04-amd64-v1", ManifestSHA256: guestDigest, Source: "official", RootFSProvenance: strings.Repeat("d", 64)}
 	kernel := db.VMKernelArtifactConfig{ID: "kernel-linux-7.1.1-yeet-v1", ManifestSHA256: kernelManifestDigest, SHA256: vmRuntimeSHA256Bytes([]byte("component-kernel")), Path: kernelTarget, Source: "official"}
-	runtimeArtifact := db.VMRuntimeArtifactConfig{
-		ID: "firecracker-v1.16.1-yeet-v1", ManifestSHA256: runtimeManifestDigest,
-		FirecrackerSHA256: vmRuntimeSHA256Bytes([]byte("component-firecracker")), JailerSHA256: vmRuntimeSHA256Bytes([]byte("component-jailer")),
-		Firecracker: firecracker, Jailer: jailer, Source: "official",
-	}
 	return vmProvisionArtifacts{
 		Image: vmImageAsset{
 			Paths:    vmImagePaths{Manifest: filepath.Join(cacheRoot, "guest-manifest.json"), Dir: cacheRoot, KernelPath: kernelTarget, RootFSPath: rootFS, FirecrackerPath: firecracker, JailerPath: jailer},
 			Manifest: vmImageManifest{Name: "Ubuntu 26.04", Version: guest.ID, Architecture: "amd64", Distro: "ubuntu", DistroVersion: "26.04", DefaultUser: "ubuntu", GuestInit: vmGuestInitPath, MetadataDriver: "ubuntu", Kernel: "vmlinux", RootFS: "rootfs.ext4.zst", Firecracker: "firecracker", Jailer: "jailer", RootFSSize: int64(len("component-rootfs"))},
 		},
-		GuestBase: guest, Kernel: kernel, Runtime: runtimeArtifact,
+		GuestBase: guest, Kernel: kernel,
 		KernelSourcePath: kernelSource, KernelConfigSourcePath: configSource, KernelConfigTargetPath: configTarget,
 		KernelConfigSHA256: vmRuntimeSHA256Bytes([]byte("CONFIG_VIRTIO=y\n")),
 	}
@@ -2893,9 +2631,9 @@ func vmProvisionImageTestManifest(version string, contents map[string][]byte) vm
 	return manifest
 }
 
-func assertJailerOnlyVMUnit(t *testing.T, unit string) {
+func assertMachineUnit(t *testing.T, unit string) {
 	t.Helper()
-	for _, want := range []string{" vm-run ", " --jailer ", " --jailer-base "} {
+	for _, want := range []string{" vm-boot ", " --prepare-network"} {
 		if !strings.Contains(unit, want) {
 			t.Fatalf("unit missing %q:\n%s", want, unit)
 		}

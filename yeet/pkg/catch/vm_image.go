@@ -123,10 +123,6 @@ type vmProvisionArtifacts struct {
 	Image                  vmImageAsset
 	GuestBase              db.VMGuestBaseConfig
 	Kernel                 db.VMKernelArtifactConfig
-	Runtime                db.VMRuntimeArtifactConfig
-	RuntimePolicy          string
-	RuntimeChannel         string
-	Legacy                 *vmImageAsset
 	KernelSourcePath       string
 	KernelConfigSourcePath string
 	KernelConfigTargetPath string
@@ -134,17 +130,12 @@ type vmProvisionArtifacts struct {
 }
 
 func (a vmProvisionArtifacts) Components() *db.VMComponentsConfig {
-	if a.GuestBase.ID == "" && a.Kernel.ID == "" && a.Runtime.ID == "" {
+	if a.GuestBase.ID == "" && a.Kernel.ID == "" {
 		return nil
 	}
 	return &db.VMComponentsConfig{
 		GuestBase: a.GuestBase,
 		Kernel:    a.Kernel,
-		Runtime: db.VMRuntimeLifecycleConfig{
-			Policy:     a.RuntimePolicy,
-			Channel:    a.RuntimeChannel,
-			Configured: a.Runtime,
-		},
 	}
 }
 
@@ -153,40 +144,11 @@ type vmProvisionComponentSelection struct {
 	GuestBaseManifestSHA256 string
 	KernelID                string
 	KernelManifestSHA256    string
-	RuntimeID               string
-	RuntimeManifestSHA256   string
 }
 
 type vmProvisionComponentRefs struct {
 	GuestBase vmGuestBaseCatalogRef
 	Kernel    vmKernelCatalogRef
-	Runtime   vmRuntimeCatalogRef
-}
-
-func resolveVMProvisionComponentRefs(image vmImageCatalogImage, catalogs vmComponentCatalogSet, selection vmProvisionComponentSelection, runtimeChannel string) (vmProvisionComponentRefs, error) {
-	family, err := vmProvisionGuestFamily(image)
-	if err != nil {
-		return vmProvisionComponentRefs{}, err
-	}
-	guest, err := resolveVMProvisionGuestRef(catalogs.GuestBases, family, selection)
-	if err != nil {
-		return vmProvisionComponentRefs{}, err
-	}
-	if got := guest.OS + "-" + guest.OSVersion + "-" + guest.Architecture; got != family {
-		return vmProvisionComponentRefs{}, fmt.Errorf("selected VM guest base %s does not match payload family %s", guest.GuestBaseID, family)
-	}
-	kernel, err := resolveVMProvisionKernelRef(catalogs.Kernels, guest.Architecture, selection, "stable")
-	if err != nil {
-		return vmProvisionComponentRefs{}, err
-	}
-	if runtimeChannel == "" {
-		runtimeChannel = "stable"
-	}
-	runtimeRef, err := resolveVMProvisionRuntimeRef(catalogs.Runtimes, guest.Architecture, selection, runtimeChannel)
-	if err != nil {
-		return vmProvisionComponentRefs{}, err
-	}
-	return vmProvisionComponentRefs{GuestBase: guest, Kernel: kernel, Runtime: runtimeRef}, nil
 }
 
 func vmProvisionGuestFamily(image vmImageCatalogImage) (string, error) {
@@ -231,23 +193,6 @@ func resolveVMProvisionKernelRef(catalog vmKernelCatalog, architecture string, s
 	ref, ok := catalog.KernelByID(selection.KernelID)
 	if !ok || ref.ManifestSHA256 != selection.KernelManifestSHA256 || ref.Architecture != architecture {
 		return vmKernelCatalogRef{}, fmt.Errorf("explicit VM kernel selection does not resolve to one immutable catalog entry")
-	}
-	return ref, nil
-}
-
-func resolveVMProvisionRuntimeRef(catalog vmRuntimeCatalog, architecture string, selection vmProvisionComponentSelection, channel string) (vmRuntimeCatalogRef, error) {
-	if selection.RuntimeID == "" && selection.RuntimeManifestSHA256 == "" {
-		if ref, ok := catalog.RuntimeForChannel(architecture, channel); ok {
-			return ref, nil
-		}
-		return vmRuntimeCatalogRef{}, fmt.Errorf("VM runtime catalog has no promoted %s entry for %s", channel, architecture)
-	}
-	if selection.RuntimeID == "" || selection.RuntimeManifestSHA256 == "" {
-		return vmRuntimeCatalogRef{}, fmt.Errorf("explicit VM runtime selection requires both immutable ID and manifest SHA-256")
-	}
-	ref, ok := catalog.RuntimeByID(architecture, selection.RuntimeID)
-	if !ok || ref.ManifestSHA != selection.RuntimeManifestSHA256 {
-		return vmRuntimeCatalogRef{}, fmt.Errorf("explicit VM runtime selection does not resolve to one immutable catalog entry")
 	}
 	return ref, nil
 }

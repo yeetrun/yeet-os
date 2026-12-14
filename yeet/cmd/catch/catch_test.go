@@ -647,106 +647,18 @@ func TestRunCatchProcessReturnsRuntimeValidationError(t *testing.T) {
 	}
 }
 
-func TestHandleSpecialCommandVMRun(t *testing.T) {
-	oldRun := runVMConsoleProxy
-	defer func() { runVMConsoleProxy = oldRun }()
-
-	var got catch.VMConsoleProxyConfig
-	runVMConsoleProxy = func(_ context.Context, cfg catch.VMConsoleProxyConfig) error {
-		got = cfg
-		return nil
+func TestVMBootRefusesPendingConversion(t *testing.T) {
+	old := *legacyDataDir
+	*legacyDataDir = t.TempDir()
+	defer func() { *legacyDataDir = old }()
+	if err := os.WriteFile(filepath.Join(*legacyDataDir, "vm-conversion.pending"), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
 	}
-
-	handled, err := handleSpecialCommand([]string{
-		"vm-run",
-		"--service", "devbox",
-		"--service-root", "/srv/vms/devbox",
-		"--disk-path", "/srv/vms/devbox/rootfs.ext4",
-		"--firecracker", "/srv/firecracker",
-		"--jailer", "/srv/jailer",
-		"--jailer-base", "/run/yeet/vm-jailer",
-		"--api-sock", "/run/fc.sock",
-		"--config-file", "/run/fc.json",
-		"--console-sock", "/run/serial.sock",
-	}, io.Discard)
-	if err != nil {
-		t.Fatalf("handleSpecialCommand: %v", err)
+	if err := handleVMBoot([]string{"vm-boot", "demo"}); err == nil || !strings.Contains(err.Error(), "pending") {
+		t.Fatalf("boot during conversion: %v", err)
 	}
-	if !handled {
-		t.Fatal("vm-run was not handled")
-	}
-	want := catch.VMConsoleProxyConfig{
-		Service:         "devbox",
-		ServiceRoot:     "/srv/vms/devbox",
-		DiskPath:        "/srv/vms/devbox/rootfs.ext4",
-		Firecracker:     "/srv/firecracker",
-		Jailer:          "/srv/jailer",
-		RuntimeDataRoot: *legacyDataDir,
-		ServicesRoot:    resolveVMRunServicesRoot(*legacyDataDir, *servicesRoot),
-		JailerBase:      "/run/yeet/vm-jailer",
-		APISocket:       "/run/fc.sock",
-		ConfigFile:      "/run/fc.json",
-		ConsoleSocket:   "/run/serial.sock",
-	}
-	if got.OnGuestReboot == nil {
-		t.Fatal("OnGuestReboot is nil, want automatic guest kernel sync hook")
-	}
-	got.OnGuestReboot = nil
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("config = %#v, want %#v", got, want)
-	}
-}
-
-func TestHandleSpecialCommandVMRunUsesRuntimeDescriptor(t *testing.T) {
-	oldRun := runVMConsoleProxy
-	t.Cleanup(func() {
-		runVMConsoleProxy = oldRun
-	})
-
-	var got catch.VMConsoleProxyConfig
-	runVMConsoleProxy = func(_ context.Context, cfg catch.VMConsoleProxyConfig) error {
-		got = cfg
-		return nil
-	}
-	handled, err := handleSpecialCommand([]string{
-		"vm-run",
-		"--service", "devbox",
-		"--service-root", "/srv/vms/devbox",
-		"--disk-path", "/srv/vms/devbox/rootfs.ext4",
-		"--runtime-descriptor", "/srv/vms/devbox/data/vmm-runtime.json",
-		"--runtime-running-marker", "/srv/vms/devbox/run/vmm-runtime-running.json",
-		"--runtime-trial-result", "/srv/vms/devbox/run/vmm-runtime-trial-result.json",
-		"--jailer-base", "/run/yeet/vm-jailer",
-		"--api-sock", "/run/fc.sock",
-		"--config-file", "/run/fc.json",
-		"--console-sock", "/run/serial.sock",
-	}, io.Discard)
-	if err != nil {
-		t.Fatalf("handleSpecialCommand: %v", err)
-	}
-	if !handled {
-		t.Fatal("vm-run was not handled")
-	}
-	want := catch.VMConsoleProxyConfig{
-		Service:              "devbox",
-		ServiceRoot:          "/srv/vms/devbox",
-		DiskPath:             "/srv/vms/devbox/rootfs.ext4",
-		RuntimeDescriptor:    "/srv/vms/devbox/data/vmm-runtime.json",
-		RuntimeRunningMarker: "/srv/vms/devbox/run/vmm-runtime-running.json",
-		RuntimeTrialResult:   "/srv/vms/devbox/run/vmm-runtime-trial-result.json",
-		RuntimeDataRoot:      *legacyDataDir,
-		ServicesRoot:         resolveVMRunServicesRoot(*legacyDataDir, *servicesRoot),
-		JailerBase:           "/run/yeet/vm-jailer",
-		APISocket:            "/run/fc.sock",
-		ConfigFile:           "/run/fc.json",
-		ConsoleSocket:        "/run/serial.sock",
-	}
-	if got.OnGuestReboot == nil {
-		t.Fatal("OnGuestReboot is nil")
-	}
-	got.OnGuestReboot = nil
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("config = %#v, want %#v", got, want)
+	if handleVMBoot([]string{"vm-boot", "demo", "--ignore-recovery"}) == nil {
+		t.Fatal("accepted unknown boot flag")
 	}
 }
 
@@ -757,182 +669,6 @@ func TestResolveVMRunServicesRootSupportsCustomAndDefaultRoots(t *testing.T) {
 	if got := resolveVMRunServicesRoot("/var/lib/custom-yeet", "/zfs/yeet-services"); got != "/zfs/yeet-services" {
 		t.Fatalf("custom services root = %q", got)
 	}
-}
-
-func TestHandleVMRunCommandRejectsMixedOrPartialRuntimeMode(t *testing.T) {
-	oldRun := runVMConsoleProxy
-	t.Cleanup(func() {
-		runVMConsoleProxy = oldRun
-	})
-	runVMConsoleProxy = func(context.Context, catch.VMConsoleProxyConfig) error {
-		t.Fatal("runVMConsoleProxy called")
-		return nil
-	}
-	base := []string{"--service", "devbox", "--jailer-base", "/jails", "--api-sock", "/api", "--config-file", "/cfg", "--console-sock", "/console"}
-	for _, tt := range []struct {
-		name string
-		args []string
-	}{
-		{name: "partial descriptor", args: []string{"--runtime-descriptor", "/descriptor"}},
-		{name: "mixed", args: []string{
-			"--runtime-descriptor", "/descriptor", "--runtime-running-marker", "/running", "--runtime-trial-result", "/trial",
-			"--firecracker", "/fc", "--jailer", "/jailer",
-		}},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			args := append(append([]string(nil), base...), tt.args...)
-			if err := handleVMRunCommand(args); err == nil || !strings.Contains(err.Error(), "runtime mode") {
-				t.Fatalf("handleVMRunCommand error = %v, want runtime mode", err)
-			}
-		})
-	}
-}
-
-func TestHandleVMRunCommandDefersRuntimeDescriptorReadToSupervisor(t *testing.T) {
-	oldRun := runVMConsoleProxy
-	t.Cleanup(func() {
-		runVMConsoleProxy = oldRun
-	})
-	descriptorErr := errors.New("untrusted descriptor")
-	runVMConsoleProxy = func(_ context.Context, cfg catch.VMConsoleProxyConfig) error {
-		if cfg.Firecracker != "" || cfg.Jailer != "" || cfg.RuntimeDescriptor != "/srv/vms/devbox/data/vmm-runtime.json" {
-			t.Fatalf("descriptor-mode config = %#v", cfg)
-		}
-		return descriptorErr
-	}
-	err := handleVMRunCommand([]string{
-		"--service", "devbox", "--service-root", "/srv/vms/devbox",
-		"--runtime-descriptor", "/srv/vms/devbox/data/vmm-runtime.json",
-		"--runtime-running-marker", "/srv/vms/devbox/run/vmm-runtime-running.json",
-		"--runtime-trial-result", "/srv/vms/devbox/run/vmm-runtime-trial-result.json",
-		"--jailer-base", "/jails", "--api-sock", "/api", "--config-file", "/cfg", "--console-sock", "/console",
-	})
-	if !errors.Is(err, descriptorErr) {
-		t.Fatalf("handleVMRunCommand error = %v, want %v", err, descriptorErr)
-	}
-}
-
-func TestHandleVMRunCommandRejectsRuntimeDescriptorPathMismatch(t *testing.T) {
-	oldRun := runVMConsoleProxy
-	t.Cleanup(func() {
-		runVMConsoleProxy = oldRun
-	})
-	runVMConsoleProxy = func(context.Context, catch.VMConsoleProxyConfig) error {
-		t.Fatal("runVMConsoleProxy called")
-		return nil
-	}
-	root := "/srv/vms/devbox"
-	exactDescriptor := root + "/data/vmm-runtime.json"
-	exactRunning := root + "/run/vmm-runtime-running.json"
-	exactTrial := root + "/run/vmm-runtime-trial-result.json"
-	for _, tt := range []struct {
-		name, serviceRoot, descriptor, running, trial string
-	}{
-		{name: "relative service root", serviceRoot: "srv/vms/devbox", descriptor: exactDescriptor, running: exactRunning, trial: exactTrial},
-		{name: "descriptor", serviceRoot: root, descriptor: root + "/data/other.json", running: exactRunning, trial: exactTrial},
-		{name: "running", serviceRoot: root, descriptor: exactDescriptor, running: root + "/run/other.json", trial: exactTrial},
-		{name: "trial", serviceRoot: root, descriptor: exactDescriptor, running: exactRunning, trial: root + "/run/other.json"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			err := handleVMRunCommand([]string{
-				"--service", "devbox", "--service-root", tt.serviceRoot,
-				"--runtime-descriptor", tt.descriptor, "--runtime-running-marker", tt.running, "--runtime-trial-result", tt.trial,
-				"--jailer-base", "/jails", "--api-sock", "/api", "--config-file", "/cfg", "--console-sock", "/console",
-			})
-			if err == nil || !strings.Contains(err.Error(), "runtime") {
-				t.Fatalf("handleVMRunCommand error = %v, want runtime path refusal", err)
-			}
-		})
-	}
-}
-
-func TestHandleVMRunCommandRequiresJailerFlags(t *testing.T) {
-	oldRun := runVMConsoleProxy
-	t.Cleanup(func() { runVMConsoleProxy = oldRun })
-	called := false
-	runVMConsoleProxy = func(context.Context, catch.VMConsoleProxyConfig) error {
-		called = true
-		return nil
-	}
-
-	for _, tt := range []struct {
-		name    string
-		args    []string
-		wantErr string
-	}{
-		{name: "jailer", args: []string{"--jailer-base", "/run/yeet/vm-jailer"}, wantErr: "vm-run requires --jailer"},
-		{name: "jailer base", args: []string{"--jailer", "/srv/jailer"}, wantErr: "vm-run requires --jailer-base"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			called = false
-			err := handleVMRunCommand(tt.args)
-			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
-				t.Fatalf("error = %v, want containing %q", err, tt.wantErr)
-			}
-			if called {
-				t.Fatal("runVMConsoleProxy called with missing jailer inputs")
-			}
-		})
-	}
-}
-
-func TestHandleSpecialCommandVMRunExitsWithRebootCode(t *testing.T) {
-	oldRun := runVMConsoleProxy
-	oldExit := exitProcess
-	t.Cleanup(func() {
-		runVMConsoleProxy = oldRun
-		exitProcess = oldExit
-	})
-
-	var exitCode int
-	runVMConsoleProxy = func(context.Context, catch.VMConsoleProxyConfig) error {
-		return catch.ErrVMGuestReboot
-	}
-	exitProcess = func(code int) {
-		exitCode = code
-		panic("exit intercepted")
-	}
-
-	defer func() {
-		recovered := recover()
-		if recovered == nil {
-			t.Fatal("expected intercepted exit")
-		}
-		if recovered != "exit intercepted" {
-			t.Fatalf("panic = %#v, want exit intercepted", recovered)
-		}
-		if exitCode != catch.VMGuestRebootExitCode {
-			t.Fatalf("exit code = %d, want %d", exitCode, catch.VMGuestRebootExitCode)
-		}
-	}()
-
-	_, _ = handleSpecialCommand([]string{"vm-run", "--firecracker", "/fc", "--jailer", "/jailer", "--jailer-base", "/jails", "--api-sock", "/api", "--config-file", "/cfg", "--console-sock", "/serial"}, io.Discard)
-}
-
-func TestHandleSpecialCommandVMRunExitsWithNoFallbackCode(t *testing.T) {
-	oldRun := runVMConsoleProxy
-	oldExit := exitProcess
-	t.Cleanup(func() {
-		runVMConsoleProxy = oldRun
-		exitProcess = oldExit
-	})
-	var exitCode int
-	runVMConsoleProxy = func(context.Context, catch.VMConsoleProxyConfig) error {
-		return catch.ErrVMRuntimeNoFallback
-	}
-	exitProcess = func(code int) {
-		exitCode = code
-		panic("exit intercepted")
-	}
-	defer func() {
-		if recovered := recover(); recovered != "exit intercepted" {
-			t.Fatalf("panic = %#v", recovered)
-		}
-		if exitCode != catch.VMRuntimeNoFallbackExitCode {
-			t.Fatalf("exit code = %d, want %d", exitCode, catch.VMRuntimeNoFallbackExitCode)
-		}
-	}()
-	_, _ = handleSpecialCommand([]string{"vm-run", "--firecracker", "/fc", "--jailer", "/jailer", "--jailer-base", "/jails", "--api-sock", "/api", "--config-file", "/cfg", "--console-sock", "/serial"}, io.Discard)
 }
 
 func TestLoopbackAndTSNetServerConfig(t *testing.T) {
@@ -1747,409 +1483,6 @@ func TestCatchFileInstallerConfigOmitsDerivedServicesRoot(t *testing.T) {
 	}
 }
 
-func TestDoInstallOrdersRuntimeAdoptionAroundCatchInstall(t *testing.T) {
-	var got []string
-	ts := &fakeInstallTSNet{}
-	inst := &fakeCatchInstaller{rollbackAvailable: true, closeHook: func() { got = append(got, "install-catch") }}
-	deps := successfulCatchInstallDeps(ts, inst)
-	deps.inspectVMRuntimeAdoption = func(context.Context, *catch.Config) (catch.VMRuntimeAdoptionSummary, error) {
-		got = append(got, "inspect-vms")
-		return changedVMRuntimeAdoptionSummary("alpha"), nil
-	}
-	deps.prepareVMRuntimeAdoption = func(context.Context, *catch.Config) (catchVMRuntimeAdoption, error) {
-		got = append(got, "prepare-vm-units")
-		return &fakeCatchVMRuntimeAdoption{commit: func() error {
-			got = append(got, "commit-vm-units")
-			return nil
-		}, summary: changedVMRuntimeAdoptionSummary("alpha")}, nil
-	}
-
-	if err := doInstallWith(&catch.Config{}, t.TempDir(), deps); err != nil {
-		t.Fatalf("doInstallWith: %v", err)
-	}
-	want := []string{"inspect-vms", "install-catch", "prepare-vm-units", "commit-vm-units"}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("order = %v, want %v", got, want)
-	}
-}
-
-func TestDoInstallBootstrapsPreJailerVMsBeforeRuntimeAdoption(t *testing.T) {
-	var got []string
-	inst := &fakeCatchInstaller{rollbackAvailable: true, closeHook: func() { got = append(got, "install-catch") }}
-	deps := successfulCatchInstallDeps(&fakeInstallTSNet{}, inst)
-	deps.prepareLegacyVMJailerUpgrade = func(context.Context, *catch.Config) (catchVMLegacyJailerUpgrade, error) {
-		got = append(got, "prepare-legacy-jailer")
-		return &fakeCatchVMLegacyJailerUpgrade{
-			commit: func() error {
-				got = append(got, "commit-legacy-jailer")
-				return nil
-			},
-			close: func() error {
-				got = append(got, "close-legacy-jailer")
-				return nil
-			},
-			summary: catch.VMJailerUpgradeSummary{PendingRestart: []string{"alpha"}},
-		}, nil
-	}
-	deps.inspectVMRuntimeAdoption = func(context.Context, *catch.Config) (catch.VMRuntimeAdoptionSummary, error) {
-		got = append(got, "inspect-vms")
-		return catch.VMRuntimeAdoptionSummary{Blocked: []string{"alpha"}}, nil
-	}
-	deps.prepareVMRuntimeAdoption = func(context.Context, *catch.Config) (catchVMRuntimeAdoption, error) {
-		got = append(got, "prepare-vm-adoption")
-		return &fakeCatchVMRuntimeAdoption{
-			commit: func() error {
-				got = append(got, "commit-vm-adoption")
-				return nil
-			},
-			summary: changedVMRuntimeAdoptionSummary("alpha"),
-		}, nil
-	}
-
-	if err := doInstallWith(&catch.Config{}, t.TempDir(), deps); err != nil {
-		t.Fatalf("doInstallWith: %v", err)
-	}
-	want := []string{
-		"inspect-vms",
-		"prepare-legacy-jailer",
-		"install-catch",
-		"commit-legacy-jailer",
-		"close-legacy-jailer",
-		"prepare-vm-adoption",
-		"commit-vm-adoption",
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("order = %v, want %v", got, want)
-	}
-}
-
-func TestLogCatchRuntimeAdoptionReportsBlockedReasons(t *testing.T) {
-	var got []string
-	deps := catchInstallDeps{logf: func(format string, args ...any) {
-		got = append(got, fmt.Sprintf(format, args...))
-	}}
-	logCatchRuntimeAdoption(catch.VMRuntimeAdoptionSummary{
-		Blocked:        []string{"legacy-vm"},
-		BlockedReasons: map[string]string{"legacy-vm": "loaded unit has no matching jailer"},
-	}, deps)
-
-	want := []string{
-		"VM runtime adoption: 0 ready, 0 pending restart, 0 adopting, 1 blocked",
-		"warning: VM runtime adoption blocked for legacy-vm: loaded unit has no matching jailer",
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("adoption logs = %#v, want %#v", got, want)
-	}
-}
-
-func TestDoInstallAdoptionFailureAfterLegacyBootstrapKeepsNewCatch(t *testing.T) {
-	commitErr := errors.New("commit runtime adoption")
-	rollbackCalls := 0
-	inst := &fakeCatchInstaller{rollbackAvailable: true, rollbackHook: func() error {
-		rollbackCalls++
-		return nil
-	}}
-	deps := successfulCatchInstallDeps(&fakeInstallTSNet{}, inst)
-	deps.prepareLegacyVMJailerUpgrade = func(context.Context, *catch.Config) (catchVMLegacyJailerUpgrade, error) {
-		return &fakeCatchVMLegacyJailerUpgrade{
-			summary: catch.VMJailerUpgradeSummary{PendingRestart: []string{"legacy-vm"}},
-		}, nil
-	}
-	deps.prepareVMRuntimeAdoption = func(context.Context, *catch.Config) (catchVMRuntimeAdoption, error) {
-		return &fakeCatchVMRuntimeAdoption{
-			commit:       func() error { return commitErr },
-			summary:      changedVMRuntimeAdoptionSummary("legacy-vm"),
-			rollbackSafe: true,
-		}, nil
-	}
-
-	err := doInstallWith(&catch.Config{}, t.TempDir(), deps)
-	if !errors.Is(err, commitErr) {
-		t.Fatalf("doInstallWith error = %v, want %v", err, commitErr)
-	}
-	if rollbackCalls != 0 {
-		t.Fatalf("Catch generation rollback calls = %d, want 0 after legacy units require the new Catch", rollbackCalls)
-	}
-}
-
-func TestDoInstallLegacyBootstrapUncertainCommitFailureKeepsNewCatch(t *testing.T) {
-	rollbackCalls := 0
-	inst := &fakeCatchInstaller{rollbackAvailable: true, rollbackHook: func() error {
-		rollbackCalls++
-		return nil
-	}}
-	deps := successfulCatchInstallDeps(&fakeInstallTSNet{}, inst)
-	deps.prepareLegacyVMJailerUpgrade = func(context.Context, *catch.Config) (catchVMLegacyJailerUpgrade, error) {
-		return &fakeCatchVMLegacyJailerUpgrade{
-			commit:  func() error { return catch.ErrVMUnitRestorationUncertain },
-			summary: catch.VMJailerUpgradeSummary{PendingRestart: []string{"legacy-vm"}},
-		}, nil
-	}
-
-	err := doInstallWith(&catch.Config{}, t.TempDir(), deps)
-	if !errors.Is(err, catch.ErrVMUnitRestorationUncertain) {
-		t.Fatalf("doInstallWith error = %v, want ErrVMUnitRestorationUncertain", err)
-	}
-	if rollbackCalls != 0 {
-		t.Fatalf("Catch generation rollback calls = %d, want 0 when VM unit restoration is uncertain", rollbackCalls)
-	}
-}
-
-func TestDoInstallRuntimeAdoptionInspectionFailureLeavesCatchUntouched(t *testing.T) {
-	inspectErr := errors.New("inventory unavailable")
-	installerCalls := 0
-	prepareCalls := 0
-	deps := successfulCatchInstallDeps(&fakeInstallTSNet{}, &fakeCatchInstaller{})
-	deps.inspectVMRuntimeAdoption = func(context.Context, *catch.Config) (catch.VMRuntimeAdoptionSummary, error) {
-		return catch.VMRuntimeAdoptionSummary{}, inspectErr
-	}
-	deps.newInstaller = func(*catch.Config, catch.FileInstallerCfg) (catchServiceInstaller, error) {
-		installerCalls++
-		return &fakeCatchInstaller{}, nil
-	}
-	deps.prepareVMRuntimeAdoption = func(context.Context, *catch.Config) (catchVMRuntimeAdoption, error) {
-		prepareCalls++
-		return &fakeCatchVMRuntimeAdoption{}, nil
-	}
-
-	err := runCatchInstallTransaction(&catch.Config{}, t.TempDir(), deps)
-	if !errors.Is(err, inspectErr) {
-		t.Fatalf("runCatchInstallTransaction error = %v, want %v", err, inspectErr)
-	}
-	if installerCalls != 0 || prepareCalls != 0 {
-		t.Fatalf("installer/prepare calls = %d/%d, want 0/0", installerCalls, prepareCalls)
-	}
-}
-
-func TestDoInstallRuntimeAdoptionDriftWithoutRollbackKeepsNewCatch(t *testing.T) {
-	installCalls := 0
-	commitCalls := 0
-	closeCalls := 0
-	rollbackCalls := 0
-	installer := &fakeCatchInstaller{
-		closeHook: func() { installCalls++ },
-		rollbackHook: func() error {
-			rollbackCalls++
-			return nil
-		},
-	}
-	deps := successfulCatchInstallDeps(&fakeInstallTSNet{}, installer)
-	deps.prepareVMRuntimeAdoption = func(context.Context, *catch.Config) (catchVMRuntimeAdoption, error) {
-		return &fakeCatchVMRuntimeAdoption{
-			commit:  func() error { commitCalls++; return nil },
-			close:   func() error { closeCalls++; return nil },
-			summary: changedVMRuntimeAdoptionSummary("alpha"),
-		}, nil
-	}
-
-	err := doInstallWith(&catch.Config{}, t.TempDir(), deps)
-	if err == nil || !strings.Contains(err.Error(), "keeping the new Catch generation") {
-		t.Fatalf("doInstallWith error = %v, want keep-new-generation drift error", err)
-	}
-	if installCalls != 1 || commitCalls != 0 || closeCalls != 1 || rollbackCalls != 0 {
-		t.Fatalf("install/commit/close/rollback calls = %d/%d/%d/%d, want 1/0/1/0", installCalls, commitCalls, closeCalls, rollbackCalls)
-	}
-}
-
-func TestDoInstallRuntimeAdoptionPreparationFailureKeepsInstalledCatch(t *testing.T) {
-	prepareErr := errors.New("ensure VM runtime identity")
-	installerCalls := 0
-	inst := &fakeCatchInstaller{}
-	deps := successfulCatchInstallDeps(&fakeInstallTSNet{}, inst)
-	deps.prepareVMRuntimeAdoption = func(context.Context, *catch.Config) (catchVMRuntimeAdoption, error) {
-		return nil, prepareErr
-	}
-	deps.newInstaller = func(*catch.Config, catch.FileInstallerCfg) (catchServiceInstaller, error) {
-		installerCalls++
-		return inst, nil
-	}
-
-	err := runCatchInstallTransaction(&catch.Config{}, t.TempDir(), deps)
-	if !errors.Is(err, prepareErr) {
-		t.Fatalf("runCatchInstallTransaction error = %v, want %v", err, prepareErr)
-	}
-	if installerCalls != 1 {
-		t.Fatalf("Catch installer creation calls = %d, want 1", installerCalls)
-	}
-	if inst.closeCalls != 1 || inst.Len() == 0 {
-		t.Fatalf("Catch installer state after preparation failure = close calls %d, bytes %d; want installed generation", inst.closeCalls, inst.Len())
-	}
-}
-
-func TestDoInstallRuntimeAdoptionSafeCommitFailureRollsBackCatchGeneration(t *testing.T) {
-	commitErr := errors.New("replace VM unit")
-	rollbackErr := errors.New("restore Catch generation")
-	var order []string
-	rollbackCalls := 0
-	inst := &fakeCatchInstaller{rollbackAvailable: true, rollbackHook: func() error {
-		rollbackCalls++
-		order = append(order, "rollback-catch")
-		return rollbackErr
-	}}
-	upgradeCloseCalls := 0
-	deps := successfulCatchInstallDeps(&fakeInstallTSNet{}, inst)
-	deps.prepareVMRuntimeAdoption = func(context.Context, *catch.Config) (catchVMRuntimeAdoption, error) {
-		return &fakeCatchVMRuntimeAdoption{
-			commit: func() error {
-				order = append(order, "restore-vm-units")
-				return commitErr
-			},
-			close: func() error {
-				upgradeCloseCalls++
-				return nil
-			},
-			summary:      changedVMRuntimeAdoptionSummary("alpha"),
-			rollbackSafe: true,
-		}, nil
-	}
-
-	err := doInstallWith(&catch.Config{}, t.TempDir(), deps)
-	if !errors.Is(err, commitErr) || !errors.Is(err, rollbackErr) {
-		t.Fatalf("doInstallWith error = %v, want commit and rollback errors", err)
-	}
-	if rollbackCalls != 1 {
-		t.Fatalf("Catch generation rollback calls = %d, want 1", rollbackCalls)
-	}
-	if upgradeCloseCalls != 1 {
-		t.Fatalf("upgrade Close calls = %d, want 1", upgradeCloseCalls)
-	}
-	if !reflect.DeepEqual(order, []string{"restore-vm-units", "rollback-catch"}) {
-		t.Fatalf("rollback order = %v, want VM units before Catch", order)
-	}
-}
-
-func TestDoInstallRuntimeAdoptionUncertainCommitFailureKeepsCatchGeneration(t *testing.T) {
-	commitErr := errors.New("runtime adoption requires recovery")
-	rollbackCalls := 0
-	inst := &fakeCatchInstaller{rollbackAvailable: true, rollbackHook: func() error {
-		rollbackCalls++
-		return nil
-	}}
-	deps := successfulCatchInstallDeps(&fakeInstallTSNet{}, inst)
-	deps.prepareVMRuntimeAdoption = func(context.Context, *catch.Config) (catchVMRuntimeAdoption, error) {
-		return &fakeCatchVMRuntimeAdoption{
-			commit:  func() error { return commitErr },
-			summary: changedVMRuntimeAdoptionSummary("alpha"),
-		}, nil
-	}
-
-	err := doInstallWith(&catch.Config{}, t.TempDir(), deps)
-	if !errors.Is(err, commitErr) {
-		t.Fatalf("doInstallWith error = %v, want %v", err, commitErr)
-	}
-	if rollbackCalls != 0 {
-		t.Fatalf("Catch generation rollback calls = %d, want 0", rollbackCalls)
-	}
-}
-
-func TestDoInstallCatchInstallFailureDoesNotPrepareRuntimeAdoption(t *testing.T) {
-	staged := filepath.Join(t.TempDir(), "vm-unit.staged")
-	if err := os.WriteFile(staged, []byte("unit"), 0o644); err != nil {
-		t.Fatalf("WriteFile staged unit: %v", err)
-	}
-	installErr := errors.New("install Catch")
-	commitCalls := 0
-	closeCalls := 0
-	installer := &fakeCatchInstaller{rollbackAvailable: true, closeErr: installErr}
-	deps := successfulCatchInstallDeps(&fakeInstallTSNet{}, installer)
-	deps.prepareVMRuntimeAdoption = func(context.Context, *catch.Config) (catchVMRuntimeAdoption, error) {
-		return &fakeCatchVMRuntimeAdoption{
-			commit: func() error {
-				commitCalls++
-				return nil
-			},
-			close: func() error {
-				closeCalls++
-				return os.Remove(staged)
-			},
-			summary: changedVMRuntimeAdoptionSummary("alpha"),
-		}, nil
-	}
-
-	err := doInstallWith(&catch.Config{}, t.TempDir(), deps)
-	if !errors.Is(err, installErr) {
-		t.Fatalf("doInstallWith error = %v, want %v", err, installErr)
-	}
-	if commitCalls != 0 {
-		t.Fatalf("VM unit Commit calls = %d, want 0", commitCalls)
-	}
-	if closeCalls != 0 {
-		t.Fatalf("VM runtime adoption Close calls = %d, want 0", closeCalls)
-	}
-	if installer.closeCalls != 1 {
-		t.Fatalf("Catch installer Close calls = %d, want one install attempt", installer.closeCalls)
-	}
-	if _, statErr := os.Stat(staged); statErr != nil {
-		t.Fatalf("unprepared adoption fixture changed after Catch install failure: %v", statErr)
-	}
-}
-
-func TestDoInstallJoinsRuntimeAdoptionCommitAndCleanupErrors(t *testing.T) {
-	commitErr := errors.New("commit VM runtime adoption")
-	cleanupErr := errors.New("remove staged VM units")
-	tsCloseErr := errors.New("close install tsnet")
-	deps := successfulCatchInstallDeps(&fakeInstallTSNet{closeErr: tsCloseErr}, &fakeCatchInstaller{rollbackAvailable: true})
-	deps.prepareVMRuntimeAdoption = func(context.Context, *catch.Config) (catchVMRuntimeAdoption, error) {
-		return &fakeCatchVMRuntimeAdoption{
-			commit:  func() error { return commitErr },
-			close:   func() error { return cleanupErr },
-			summary: changedVMRuntimeAdoptionSummary("alpha"),
-		}, nil
-	}
-
-	err := doInstallWith(&catch.Config{}, t.TempDir(), deps)
-	if !errors.Is(err, commitErr) || !errors.Is(err, cleanupErr) || !errors.Is(err, tsCloseErr) {
-		t.Fatalf("doInstallWith error = %v, want commit and all cleanup errors", err)
-	}
-}
-
-func TestDoInstallChangedRuntimeAdoptionRequiresCatchRollbackGeneration(t *testing.T) {
-	installCalls := 0
-	commitCalls := 0
-	installer := &fakeCatchInstaller{closeHook: func() { installCalls++ }}
-	deps := successfulCatchInstallDeps(&fakeInstallTSNet{}, installer)
-	deps.inspectVMRuntimeAdoption = func(context.Context, *catch.Config) (catch.VMRuntimeAdoptionSummary, error) {
-		return changedVMRuntimeAdoptionSummary("alpha"), nil
-	}
-	deps.prepareVMRuntimeAdoption = func(context.Context, *catch.Config) (catchVMRuntimeAdoption, error) {
-		return &fakeCatchVMRuntimeAdoption{
-			commit: func() error {
-				commitCalls++
-				return nil
-			},
-			summary: changedVMRuntimeAdoptionSummary("alpha"),
-		}, nil
-	}
-
-	err := doInstallWith(&catch.Config{}, t.TempDir(), deps)
-	if err == nil || !strings.Contains(err.Error(), "no previous Catch generation") {
-		t.Fatalf("doInstallWith error = %v, want rollback availability failure", err)
-	}
-	if installCalls != 0 {
-		t.Fatalf("Catch install calls = %d, want 0", installCalls)
-	}
-	if commitCalls != 0 {
-		t.Fatalf("VM unit commit calls = %d, want 0", commitCalls)
-	}
-	if !installer.failed || installer.closeCalls != 1 {
-		t.Fatalf("installer failed/closeCalls = %t/%d, want failed cleanup close once", installer.failed, installer.closeCalls)
-	}
-}
-
-func TestDoInstallEmptyRuntimeAdoptionAllowsInitialCatchInstall(t *testing.T) {
-	installCalls := 0
-	installer := &fakeCatchInstaller{closeHook: func() { installCalls++ }}
-	deps := successfulCatchInstallDeps(&fakeInstallTSNet{}, installer)
-	deps.prepareVMRuntimeAdoption = emptyCatchVMRuntimeAdoption
-
-	if err := doInstallWith(&catch.Config{}, t.TempDir(), deps); err != nil {
-		t.Fatalf("doInstallWith: %v", err)
-	}
-	if installCalls != 1 {
-		t.Fatalf("Catch install calls = %d, want 1", installCalls)
-	}
-}
-
 func TestCatchInstallEnsuresServiceAccount(t *testing.T) {
 	t.Run("before installing Catch unit", func(t *testing.T) {
 		var order []string
@@ -2191,45 +1524,6 @@ func TestCatchInstallEnsuresServiceAccount(t *testing.T) {
 			t.Fatalf("newInstaller calls = %d, want 0", installerCalls)
 		}
 	})
-}
-
-func TestDoInstallHoldsInstallLockThroughRuntimeAdoptionClose(t *testing.T) {
-	var order []string
-	installer := &fakeCatchInstaller{rollbackAvailable: true, closeHook: func() { order = append(order, "install-catch") }}
-	deps := successfulCatchInstallDeps(&fakeInstallTSNet{}, installer)
-	deps.acquireInstallLock = func(context.Context, string) (io.Closer, error) {
-		order = append(order, "acquire-install-lock")
-		return closeFunc(func() error {
-			order = append(order, "release-install-lock")
-			return nil
-		}), nil
-	}
-	deps.prepareVMRuntimeAdoption = func(context.Context, *catch.Config) (catchVMRuntimeAdoption, error) {
-		order = append(order, "prepare-vm-units")
-		return &fakeCatchVMRuntimeAdoption{
-			commit: func() error {
-				order = append(order, "commit-vm-units")
-				return nil
-			},
-			close: func() error {
-				order = append(order, "close-vm-upgrade")
-				return nil
-			},
-			summary: changedVMRuntimeAdoptionSummary("alpha"),
-		}, nil
-	}
-	deps.reconcileVMRuntimePolicy = func(context.Context, *catch.Config) (catch.VMRuntimePolicyReconcileSummary, error) {
-		order = append(order, "reconcile-runtime-policy")
-		return catch.VMRuntimePolicyReconcileSummary{}, nil
-	}
-
-	if err := doInstallWith(&catch.Config{}, t.TempDir(), deps); err != nil {
-		t.Fatalf("doInstallWith: %v", err)
-	}
-	want := []string{"acquire-install-lock", "install-catch", "prepare-vm-units", "commit-vm-units", "close-vm-upgrade", "reconcile-runtime-policy", "release-install-lock"}
-	if !reflect.DeepEqual(order, want) {
-		t.Fatalf("order = %v, want %v", order, want)
-	}
 }
 
 func TestCatchInstallBubblewrapGateRunsInsideInstallTransaction(t *testing.T) {
@@ -2338,35 +1632,6 @@ func TestCatchAlreadyInstalledRequiresActiveCatchGeneration(t *testing.T) {
 	}
 }
 
-func TestCatchUpgradeDoesNotRestartVMsWhileReconcilingRuntimePolicy(t *testing.T) {
-	var order []string
-	deps := successfulCatchInstallDeps(&fakeInstallTSNet{}, &fakeCatchInstaller{rollbackAvailable: true})
-	deps.prepareVMRuntimeAdoption = func(context.Context, *catch.Config) (catchVMRuntimeAdoption, error) {
-		return &fakeCatchVMRuntimeAdoption{
-			commit:  func() error { order = append(order, "adoption-commit"); return nil },
-			close:   func() error { order = append(order, "adoption-close"); return nil },
-			summary: changedVMRuntimeAdoptionSummary("devbox"),
-		}, nil
-	}
-	deps.reconcileVMRuntimePolicy = func(context.Context, *catch.Config) (catch.VMRuntimePolicyReconcileSummary, error) {
-		order = append(order, "policy-stage-only")
-		// The install dependency deliberately has no VM Start, Stop, or Restart
-		// capability. Policy reconciliation can only publish staged selection.
-		return catch.VMRuntimePolicyReconcileSummary{Staged: []string{"devbox"}, Warnings: []string{"catalog refresh deferred for other VM"}}, nil
-	}
-	var logs []string
-	deps.logf = func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) }
-	if err := doInstallWith(&catch.Config{}, t.TempDir(), deps); err != nil {
-		t.Fatal(err)
-	}
-	if want := []string{"adoption-commit", "adoption-close", "policy-stage-only"}; !reflect.DeepEqual(order, want) {
-		t.Fatalf("Catch upgrade order = %v, want %v", order, want)
-	}
-	if !strings.Contains(strings.Join(logs, "\n"), "catalog refresh deferred") {
-		t.Fatalf("Catch upgrade warnings = %v", logs)
-	}
-}
-
 func TestAcquireCatchInstallLockSerializesAndHonorsCancellation(t *testing.T) {
 	dataDir := t.TempDir()
 	uid := uint32(os.Geteuid())
@@ -2442,16 +1707,10 @@ func successfulCatchInstallDeps(ts installTSNet, inst catchServiceInstaller) cat
 		newInstaller: func(*catch.Config, catch.FileInstallerCfg) (catchServiceInstaller, error) {
 			return inst, nil
 		},
-		executable:                   func() (string, error) { return "/tmp/catch-bin", nil },
-		readFile:                     func(string) ([]byte, error) { return []byte("binary"), nil },
-		logf:                         func(string, ...any) {},
-		tsnetHost:                    func() string { return "catch-test" },
-		prepareLegacyVMJailerUpgrade: emptyCatchVMLegacyJailerUpgrade,
-		inspectVMRuntimeAdoption:     emptyCatchVMRuntimeInspection,
-		prepareVMRuntimeAdoption:     emptyCatchVMRuntimeAdoption,
-		reconcileVMRuntimePolicy: func(context.Context, *catch.Config) (catch.VMRuntimePolicyReconcileSummary, error) {
-			return catch.VMRuntimePolicyReconcileSummary{}, nil
-		},
+		executable: func() (string, error) { return "/tmp/catch-bin", nil },
+		readFile:   func(string) ([]byte, error) { return []byte("binary"), nil },
+		logf:       func(string, ...any) {},
+		tsnetHost:  func() string { return "catch-test" },
 		acquireInstallLock: func(context.Context, string) (io.Closer, error) {
 			return closeFunc(func() error { return nil }), nil
 		},
@@ -2499,9 +1758,6 @@ func TestDoInstallWritesCurrentExecutableWithGeneratedServiceConfig(t *testing.T
 		tsnetHost: func() string {
 			return "catch-test"
 		},
-		prepareLegacyVMJailerUpgrade: emptyCatchVMLegacyJailerUpgrade,
-		inspectVMRuntimeAdoption:     emptyCatchVMRuntimeInspection,
-		prepareVMRuntimeAdoption:     emptyCatchVMRuntimeAdoption,
 		acquireInstallLock: func(context.Context, string) (io.Closer, error) {
 			return closeFunc(func() error { return nil }), nil
 		},
@@ -2560,11 +1816,8 @@ func TestDoInstallExecutableErrorFailsInstaller(t *testing.T) {
 			t.Fatalf("readFile should not be called after executable error")
 			return nil, nil
 		},
-		logf:                         func(string, ...any) {},
-		tsnetHost:                    func() string { return "catch-test" },
-		prepareLegacyVMJailerUpgrade: emptyCatchVMLegacyJailerUpgrade,
-		inspectVMRuntimeAdoption:     emptyCatchVMRuntimeInspection,
-		prepareVMRuntimeAdoption:     emptyCatchVMRuntimeAdoption,
+		logf:      func(string, ...any) {},
+		tsnetHost: func() string { return "catch-test" },
 		acquireInstallLock: func(context.Context, string) (io.Closer, error) {
 			return closeFunc(func() error { return nil }), nil
 		},
@@ -2598,13 +1851,10 @@ func TestDoInstallRequiresTSNet(t *testing.T) {
 			newInstallerCalled = true
 			return nil, nil
 		},
-		executable:                   func() (string, error) { return "/tmp/catch-bin", nil },
-		readFile:                     func(string) ([]byte, error) { return []byte("binary"), nil },
-		logf:                         func(string, ...any) {},
-		tsnetHost:                    func() string { return "catch-test" },
-		prepareLegacyVMJailerUpgrade: emptyCatchVMLegacyJailerUpgrade,
-		inspectVMRuntimeAdoption:     emptyCatchVMRuntimeInspection,
-		prepareVMRuntimeAdoption:     emptyCatchVMRuntimeAdoption,
+		executable: func() (string, error) { return "/tmp/catch-bin", nil },
+		readFile:   func(string) ([]byte, error) { return []byte("binary"), nil },
+		logf:       func(string, ...any) {},
+		tsnetHost:  func() string { return "catch-test" },
 		acquireInstallLock: func(context.Context, string) (io.Closer, error) {
 			return closeFunc(func() error { return nil }), nil
 		},
@@ -2636,13 +1886,10 @@ func TestDoInstallValidationAndInstallerErrors(t *testing.T) {
 		newInstaller: func(*catch.Config, catch.FileInstallerCfg) (catchServiceInstaller, error) {
 			return nil, wantErr
 		},
-		executable:                   func() (string, error) { return "/tmp/catch-bin", nil },
-		readFile:                     func(string) ([]byte, error) { return []byte("binary"), nil },
-		logf:                         func(string, ...any) {},
-		tsnetHost:                    func() string { return "catch-test" },
-		prepareLegacyVMJailerUpgrade: emptyCatchVMLegacyJailerUpgrade,
-		inspectVMRuntimeAdoption:     emptyCatchVMRuntimeInspection,
-		prepareVMRuntimeAdoption:     emptyCatchVMRuntimeAdoption,
+		executable: func() (string, error) { return "/tmp/catch-bin", nil },
+		readFile:   func(string) ([]byte, error) { return []byte("binary"), nil },
+		logf:       func(string, ...any) {},
+		tsnetHost:  func() string { return "catch-test" },
 		acquireInstallLock: func(context.Context, string) (io.Closer, error) {
 			return closeFunc(func() error { return nil }), nil
 		},
@@ -2766,85 +2013,6 @@ func (f *fakeCatchInstaller) RollbackInstalledGeneration() error {
 
 func (f *fakeCatchInstaller) Fail() {
 	f.failed = true
-}
-
-type fakeCatchVMRuntimeAdoption struct {
-	commit       func() error
-	close        func() error
-	summary      catch.VMRuntimeAdoptionSummary
-	rollbackSafe bool
-}
-
-type fakeCatchVMLegacyJailerUpgrade struct {
-	commit  func() error
-	close   func() error
-	summary catch.VMJailerUpgradeSummary
-	closed  bool
-}
-
-func (f *fakeCatchVMLegacyJailerUpgrade) Commit() error {
-	if f.commit == nil {
-		return nil
-	}
-	return f.commit()
-}
-
-func (f *fakeCatchVMLegacyJailerUpgrade) Close() error {
-	if f.closed {
-		return nil
-	}
-	f.closed = true
-	if f.close == nil {
-		return nil
-	}
-	return f.close()
-}
-
-func (f *fakeCatchVMLegacyJailerUpgrade) Summary() catch.VMJailerUpgradeSummary {
-	return f.summary
-}
-
-func emptyCatchVMLegacyJailerUpgrade(context.Context, *catch.Config) (catchVMLegacyJailerUpgrade, error) {
-	return &fakeCatchVMLegacyJailerUpgrade{}, nil
-}
-
-func (f *fakeCatchVMRuntimeAdoption) Commit() error {
-	if f.commit == nil {
-		return nil
-	}
-	return f.commit()
-}
-
-func (f *fakeCatchVMRuntimeAdoption) Close() error {
-	if f.close == nil {
-		return nil
-	}
-	return f.close()
-}
-
-func (f *fakeCatchVMRuntimeAdoption) Summary() catch.VMRuntimeAdoptionSummary {
-	return f.summary
-}
-
-func (f *fakeCatchVMRuntimeAdoption) CatchRollbackSafe() bool {
-	return f.rollbackSafe
-}
-
-func emptyCatchVMRuntimeAdoption(context.Context, *catch.Config) (catchVMRuntimeAdoption, error) {
-	return &fakeCatchVMRuntimeAdoption{rollbackSafe: true}, nil
-}
-
-func emptyCatchVMRuntimeInspection(context.Context, *catch.Config) (catch.VMRuntimeAdoptionSummary, error) {
-	return catch.VMRuntimeAdoptionSummary{}, nil
-}
-
-func changedVMRuntimeAdoptionSummary(services ...string) catch.VMRuntimeAdoptionSummary {
-	return catch.VMRuntimeAdoptionSummary{
-		Ready:                      append([]string(nil), services...),
-		Adopting:                   append([]string(nil), services...),
-		HasChanges:                 len(services) != 0,
-		RequiresRollbackGeneration: len(services) != 0,
-	}
 }
 
 type closeFunc func() error

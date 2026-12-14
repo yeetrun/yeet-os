@@ -19,6 +19,24 @@ from system_build import FACTS, build_system
 
 
 class UpdateTests(unittest.TestCase):
+    def test_vm_rollback_fences_older_database_writers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            profile = root / "system"
+            profile.symlink_to("system-7-link")
+            marker = Path("etc/yeet-os/vm-data-dir")
+            for n in (2, 7):
+                (root / f"system-{n}-link" / marker.parent).mkdir(parents=True)
+            (profile / marker).write_text(str(root))
+            (root / "db.json").write_text('{"DataVersion":16}')
+            with self.assertRaisesRegex(ValueError, "matching Catch"):
+                update.check_vm_rollback(profile)
+            (root / "system-2-link" / marker).write_text(str(root))
+            update.check_vm_rollback(profile)
+            (root / "vm-restore.pending").touch()
+            with self.assertRaisesRegex(ValueError, "Finish VM recovery"):
+                update.check_vm_rollback(profile)
+
     def test_release_model_only_receives_public_titles_and_manual_additions(self):
         script = Path(update.__file__).resolve().parents[1] / "tools/prepare-release"
         tool = runpy.run_path(str(script))

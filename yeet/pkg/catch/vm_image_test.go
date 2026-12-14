@@ -1503,7 +1503,7 @@ func TestPrepareVMComponentRootFSStagesVerifiedGuestDisk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !vmProvisionPathWithin(serviceDataDirForRoot(serviceRoot), target) {
+	if filepath.Dir(target) != serviceDataDirForRoot(serviceRoot) {
 		t.Fatalf("component rootfs target %q is outside service data", target)
 	}
 	if got, err := os.ReadFile(target); err != nil || string(got) != "rootfs" {

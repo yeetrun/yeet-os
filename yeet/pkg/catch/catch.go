@@ -70,6 +70,7 @@ var reconcileDockerNetNSPortForwards = dnet.ReconcilePortForwards
 // Server hosts the RPC handlers that manage services and exec commands.
 type Server struct {
 	vmTerminals vmTerminalPairs
+	displays    displayTickets
 	cfg         Config
 	registry    *containerRegistry
 	waitGroup   sync.WaitGroup
@@ -99,19 +100,8 @@ type Server struct {
 	hostStorageMutationBlock           error
 	hostStorageRecovery                *hostStorageTransaction
 	newISORemoveSteps                  func(string, RemoveOptions, *RemoveReport, string) (isoRemoveSteps, error)
-	recoverVMRuntimeState              func(context.Context, *Config) error
-	acquireCatchInstallLock            func(context.Context, string) (io.Closer, error)
-	vmRuntimeCommandDeps               *vmRuntimeCommandDeps
-	vmRuntimePruneDeps                 *vmRuntimePruneDeps
-	vmRuntimeReconcileDeps             *vmRuntimeReconcileDeps
-	vmRuntimeTrialDeps                 *vmRuntimeTrialConsumerDeps
-	vmRuntimeRestartDeps               *vmRuntimeRestartDeps
-	vmRuntimeRestartLocks              sync.Map
-}
 
-type vmRuntimeRecoveryBarrier struct {
-	done chan struct{}
-	err  error
+	acquireCatchInstallLock func(context.Context, string) (io.Closer, error)
 }
 
 type EventListener struct {
@@ -229,10 +219,8 @@ func NewUnstartedServer(config *Config) *Server {
 			svc.WithTailscaleGuardRunner(s.catchRunnerPath()),
 		)
 	}
-	s.recoverVMRuntimeState = s.recoverVMRuntimeAdoptions
-	s.acquireCatchInstallLock = func(ctx context.Context, dataRoot string) (io.Closer, error) {
-		return AcquireCatchInstallTransactionLock(ctx, dataRoot, uint32(os.Geteuid()))
-	}
+
+	s.acquireCatchInstallLock = lockMachineStartup
 	return s
 }
 
@@ -275,29 +263,10 @@ func (s *Server) Start() {
 		panic("server already started")
 	}
 	s.ctx, s.cancel = context.WithCancel(context.Background())
-	if s.recoverVMRuntimeState == nil {
-		s.recoverVMRuntimeState = s.recoverVMRuntimeAdoptions
-	}
-	if s.acquireCatchInstallLock == nil {
-		s.acquireCatchInstallLock = func(ctx context.Context, dataRoot string) (io.Closer, error) {
-			return AcquireCatchInstallTransactionLock(ctx, dataRoot, uint32(os.Geteuid()))
-		}
-	}
-	runtimeRecovery := &vmRuntimeRecoveryBarrier{done: make(chan struct{})}
-	s.waitGroup.Go(func() {
-		defer close(runtimeRecovery.done)
-		runtimeRecovery.err = s.recoverVMRuntimeStateAfterInstall(s.ctx)
-		logRuntimeReconcileError("VM runtime adoption recovery failed", runtimeRecovery.err)
-	})
 	s.waitGroup.Go(s.monitorSystemd)
 	s.waitGroup.Go(s.monitorDocker)
 	s.waitGroup.Go(s.heartbeat)
-	s.waitGroup.Go(func() {
-		if !runtimeRecovery.Wait(s.ctx) {
-			return
-		}
-		s.runVMBalloonController(s.ctx)
-	})
+	s.waitGroup.Go(func() { s.runVMBalloonController(s.ctx) })
 	if err := s.checkTailscaleResolverMutationAllowed(); err != nil {
 		log.Printf("network runtime startup reconciliation blocked: %v", err)
 	} else if err := s.prepareNetworkRuntime(s.ctx); err != nil {
@@ -307,14 +276,7 @@ func (s *Server) Start() {
 		"tailscale resolver isolation startup migration failed",
 		s.reconcileTailscaleResolverStartup(s.ctx),
 	)
-	s.waitGroup.Go(func() {
-		if !runtimeRecovery.Wait(s.ctx) {
-			return
-		}
-		logRuntimeReconcileError("VM runtime trial-result startup reconciliation failed", s.consumeVMRuntimeTrialResults(s.ctx))
-		s.reconcileRuntimeState()
-		s.runVMRuntimeTrialWatcher(s.ctx)
-	})
+	s.waitGroup.Go(s.reconcileRuntimeState)
 }
 
 func (s *Server) prepareNetworkRuntime(ctx context.Context) error {
@@ -415,44 +377,12 @@ func waitForISODockerRetry(ctx context.Context, retry <-chan time.Time) error {
 	}
 }
 
-func (s *Server) recoverVMRuntimeStateAfterInstall(ctx context.Context) (retErr error) {
-	if err := s.checkTailscaleResolverMutationAllowed(); err != nil {
-		return err
-	}
-	installLock, err := s.acquireCatchInstallLock(ctx, s.cfg.RootDir)
-	if err != nil {
-		return err
-	}
-	defer func() { retErr = errors.Join(retErr, installLock.Close()) }()
-	if err := s.checkTailscaleResolverMutationAllowed(); err != nil {
-		return err
-	}
-	return s.recoverVMRuntimeState(ctx, &s.cfg)
-}
-
-func (s *Server) recoverVMRuntimeAdoptions(ctx context.Context, cfg *Config) error {
-	return recoverVMRuntimeAdoptionsWithMutationGuard(
-		ctx,
-		cfg,
-		s.withTailscaleResolverMutationGuard,
-	)
-}
-
-func (b *vmRuntimeRecoveryBarrier) Wait(ctx context.Context) bool {
-	select {
-	case <-ctx.Done():
-		return false
-	case <-b.done:
-		return ctx.Err() == nil && b.err == nil
-	}
-}
-
 func (s *Server) reconcileRuntimeState() {
 	if err := s.checkTailscaleResolverMutationAllowed(); err != nil {
 		logRuntimeReconcileError("runtime state reconciliation blocked", err)
 		return
 	}
-	logRuntimeReconcileError("VM runtime state reconciliation failed", s.reconcileVMRuntimeState(s.ctx))
+
 	logRuntimeReconcileError("tailscale DNS config reconciliation failed", s.reconcileTailscaleDNSConfigs(s.ctx))
 	logRuntimeReconcileError("netns reconciliation failed", s.reconcileNetNSBackedDockerServices(s.ctx))
 	logRuntimeReconcileError("tailscale sidecar verification failed", s.reconcileTailscaleResolverMounts(s.ctx))
@@ -1565,55 +1495,16 @@ func (s *Server) cleanupVMJailForRemoval(report *RemoveReport, name string) {
 	if service.ServiceType != db.ServiceTypeVM || service.VM == nil {
 		return
 	}
-	root := serviceRootFromConfig(s.cfg, *service)
-	firecracker, err := vmRemovalFirecrackerPathForRoot(service, root, 0, 0)
-	if err != nil {
-		report.addWarning(fmt.Errorf("failed to resolve VM runtime for jail cleanup for %q: %w", name, err))
+	if service.VM.QEMU != nil {
 		return
 	}
-	if firecracker == "" {
-		return
-	}
-	plan := newVMJailCleanupPlan(name, firecracker, vmJailerBaseForDataRoot(s.cfg.RootDir), []string{
+	plan := newVMJailCleanupPlan(name, "firecracker", vmJailerBaseForDataRoot(s.cfg.RootDir), []string{
 		service.VM.Sockets.APISocketPath,
 		service.VM.Sockets.VsockSocketPath,
 	})
 	if err := vmRemovalJailCleanup(plan); err != nil {
 		report.addWarning(fmt.Errorf("failed to clean up VM jail for %q: %w", name, err))
 	}
-}
-
-func vmRemovalFirecrackerPath(service *db.Service) (string, error) {
-	if service == nil || service.VM == nil {
-		return "", fmt.Errorf("VM configuration is missing")
-	}
-	if service.VM.Components == nil {
-		return "", nil
-	}
-	configured := service.VM.Components.Runtime.Configured
-	if err := validateVMRuntimeArtifact(configured, "configured"); err != nil {
-		return "", err
-	}
-	return configured.Firecracker, nil
-}
-
-func vmRemovalFirecrackerPathForRoot(service *db.Service, serviceRoot string, uid, gid uint32) (string, error) {
-	if service == nil || service.VM == nil {
-		return "", fmt.Errorf("VM configuration is missing")
-	}
-	if service.VM.Components == nil {
-		return "", nil
-	}
-	markerPath := filepath.Join(serviceRunDirForRoot(serviceRoot), vmRuntimeRunningMarkerFileName)
-	if marker, err := readTrustedVMRuntimeRunningMarker(markerPath, service.Name, uid, gid); err == nil {
-		if artifact, _, ok := matchVMRuntimeRunningMarker(marker, service.VM.Components.Runtime); ok {
-			if err := validateVMRuntimeArtifact(artifact, "running"); err != nil {
-				return "", err
-			}
-			return artifact.Firecracker, nil
-		}
-	}
-	return vmRemovalFirecrackerPath(service)
 }
 
 func removeTrace(opts RemoveOptions, format string, args ...any) {

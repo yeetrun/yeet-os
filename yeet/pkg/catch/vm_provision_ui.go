@@ -186,10 +186,7 @@ func vmProvisionSuccessBlockLines(s vmProvisionSuccess) []string {
 	if service == "" {
 		service = strings.TrimSpace(strings.Split(s.ServiceLabel, "@")[0])
 	}
-	status := "ready"
-	if !s.Started {
-		status = "created"
-	}
+	status := s.machineStatus()
 	lines := []string{
 		fmt.Sprintf("✔ VM %s in %s", status, formatRunUIElapsed(s.Elapsed)),
 		"",
@@ -197,6 +194,15 @@ func vmProvisionSuccessBlockLines(s vmProvisionSuccess) []string {
 		"Image    " + vmProvisionImageDisplayName(s.Plan, s.Payload),
 		"Shape    " + vmProvisionShapeLine(s.Plan.Shape),
 		"Network  " + formatVMProvisionNetwork(s.Plan.Network),
+	}
+	if q := s.Plan.QEMU; q != nil {
+		lines = append(lines, "Engine   qemu "+q.Machine+" "+q.Firmware)
+		if q.Display {
+			lines = append(lines, "Display  Dashboard → "+service+" → Display")
+		}
+		if !q.Managed && s.Started {
+			return append(lines, "Console  yeet vm console "+service)
+		}
 	}
 	if s.Ready.IP.IsValid() {
 		lines = append(lines, "IP       "+s.Ready.IP.String())
@@ -253,4 +259,15 @@ func vmProvisionShapeLine(shape vmShape) string {
 		line += fmt.Sprintf(" (%s floor)", formatVMProvisionBytes(shape.MinMemoryBytes))
 	}
 	return line
+}
+
+func (s vmProvisionSuccess) machineStatus() string {
+	status := "ready"
+	if s.Plan.QEMU != nil && !s.Plan.QEMU.Managed {
+		status = "running"
+	}
+	if !s.Started {
+		status = "created"
+	}
+	return status
 }

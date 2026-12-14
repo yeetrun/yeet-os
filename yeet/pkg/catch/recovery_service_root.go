@@ -790,5 +790,12 @@ func recoveryCloneServiceMatchesTarget(service *db.Service, targetDataset string
 	if service.VM == nil {
 		return false
 	}
+	if q := service.VM.QEMU; q != nil {
+		for _, disk := range q.DataDisks {
+			if disk.Path == "/dev/zvol/"+targetDataset {
+				return true
+			}
+		}
+	}
 	return strings.TrimPrefix(service.VM.Disk.Path, "/dev/zvol/") == targetDataset
 }

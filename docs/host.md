@@ -9,7 +9,7 @@ nix --extra-experimental-features 'nix-command flakes' build .#image
 ls -lh result/yeet-os.qcow2
 ```
 
-The output is a UEFI QCOW2 disk. The flake also exports the Yeet client and host binaries as `packages.<system>.yeet` for x86-64 and ARM64 Linux. Firecracker VM payloads require x86-64 and access to KVM and TUN in the host.
+The output is a UEFI QCOW2 disk. The flake also exports the Yeet client and host binaries as `packages.<system>.yeet` for x86-64 and ARM64 Linux. Firecracker and QEMU VM payloads require x86-64 and access to KVM and TUN in the host.
 
 On Proxmox, copy the QCOW2 to the hypervisor, then run the following as root. Choose an unused VM ID, a disk storage, the LAN bridge, and the public key you will use to sign in. The example provisions 6 GiB of RAM and a 40 GiB workload disk. Size both for the payloads you intend to run.
 
@@ -241,27 +241,110 @@ Run the Go suite with `cd yeet && mise exec -- go test ./...`. The [first-run pl
 
 To time a real deploy, run `CATCH_HOST=apps python3 tests/benchmark-run.py > timings.csv` on your workstation. The benchmark times a fresh script and an updated script with the regular CLI. It discards two warm-up pairs, verifies the running payload after each deploy and removes each temporary service.
 
-## Run a guest that needs KVM
+## Create a full VM
 
-Yeet-managed microVMs mask the CPU’s nested virtualization extensions. For a
-CI runner that starts its own VMs, you can run an Ubuntu guest under QEMU/KVM
-on the Yeet OS host. Manage this guest with libvirt. It has its own disk and
-boot policy and does not appear in `yeet status`.
+```bash
+yeet run worker vm://ubuntu/26.04 --engine=qemu --memory=4g --vcpus=2 --disk=32g
+yeet run runner vm://ubuntu/26.04 --nested-kvm --memory=6g --vcpus=4 --disk=64g
+```
 
-Enable libvirt in `/etc/nixos/local/default.nix`:
+Ubuntu offers both engines. NixOS currently offers Firecracker. The default
+for both managed images is Firecracker. QEMU hardware options imply QEMU,
+and conflicting choices fail before creation. A machine keeps its engine
+and disk across restarts. To move between engines, create another service
+and migrate the workload.
 
-```nix
-{ pkgs, ... }: {
-  virtualisation.libvirtd.enable = true;
-  environment.systemPackages = [ pkgs.virt-manager ];
+Managed QEMU Ubuntu boots via UEFI with a private variable store. Cloud-init
+sets up networking and the SSH key on first boot. Use `--display` for graphical
+access. QEMU reserves its full memory allocation. Omit `--memory-min` and
+balloon settings. Enable nested KVM only for trusted guests and test
+`/dev/kvm` inside the VM before starting a build.
+
+## Boot your own disk or installer
+
+```bash
+yeet vm images import lab/server ./server.qcow2 --firmware=bios
+yeet run server vm://lab/server --net=lan --disk=64g --display
+yeet run desktop --iso=./linux.iso --net=lan --memory=4g --disk=40g
+```
+
+Use a self-contained raw or QCOW2 disk. Select firmware that matches
+the installed boot loader. The target disk must fit the virtual size.
+Imports and installers require an explicit LAN connection to a host
+bridge. They supply their own users, networking and SSH configuration.
+A successful launch alone does not establish that these guests are ready.
+
+In the dashboard on the VM host, select **New VM** to review the image,
+hardware and network before creation. Use the display on the service page
+for installation. Access requires management and SSH permissions. A new
+connection needs a fresh ticket. The installer boots once. Shut down the
+installed system, eject the ISO and start it from disk.
+
+```bash
+yeet stop desktop
+yeet vm eject desktop
+yeet start desktop
+```
+
+For recovery, import a compatible ISO with `yeet vm images import lab/rescue ./rescue.iso`
+and run `yeet vm attach desktop lab/rescue` while stopped. A graceful stop
+requests guest shutdown. Use `yeet stop desktop --force` only if prepared
+to lose unwritten data.
+
+## Move a stopped Q35 machine
+
+Choose this path when the guest depends on a second disk, disk serials, a
+seed CD, its original UUID or its LAN MAC address. Export the inactive
+configuration first. Confirm the guest boots with virtio disks, a virtio
+NIC and the selected firmware. A UEFI import receives fresh variables.
+Guests that depend on custom firmware keys or NVRAM entries need additional
+preparation. Disable the old autostart and shut down before copying any disk.
+
+Keep a private directory with the self-contained files and `machine.json`.
+Use the source machine's actual identifiers and disk order. The first disk
+is the boot disk. Omit the seed field if there is no seed CD.
+
+```json
+{
+  "schema": 1,
+  "uuid": "d341e927-31d5-49e8-91ab-eb76508744c6",
+  "machine": "pc-q35-10.2",
+  "firmware": "bios",
+  "mac": "52:54:00:00:01:02",
+  "disks": [
+    {"file": "root.qcow2", "format": "qcow2"},
+    {"file": "data.qcow2", "format": "qcow2", "serial": "DATA"}
+  ],
+  "seed": {"file": "seed.iso", "format": "iso"}
 }
 ```
 
-Merge these options into your existing module and run `sudo yeet-os rebuild`.
-Use the system connection (`sudo virsh -c qemu:///system list --all`). When
-creating the guest with `virt-install`, select KVM and `--cpu host-passthrough`.
-Check that the physical CPU, firmware and KVM module allow nesting. In the
-guest, verify access to `/dev/kvm` and boot a small VM with the runner’s
-hypervisor before accepting jobs. Use `sudo virsh autostart GUEST` to bring
-the runner back after a host reboot. Back up its disk and domain definition
-separately from Yeet workloads. [Linux KVM nesting guide](https://docs.kernel.org/virt/kvm/x86/running-nested-guests.html)
+```bash
+yeet vm images import lab/build --disk-format=machine ./machine.json
+yeet run build vm://lab/build --net=lan --nested-kvm --vcpus=4 --memory=6g --disk=64g
+```
+
+Allow space for both the imported image and the private disks. Check the
+guest's filesystem mounts, network, SSH host key and nested KVM before
+accepting jobs. Keep an offline copy until backup and recovery are verified.
+To revert, stop the Yeet guest and disable its autostart before starting
+the original. Reconcile any writes made since the import first.
+
+## Host and guest updates
+
+**Upgrading a host with existing Firecracker VMs from 0.12.x requires
+an [offline conversion](release.md#convert-a-db-15-host-with-vms).** Hosts
+without VMs can upgrade normally. Standalone Catch supports containers.
+VM hosting requires the Yeet OS runtime.
+
+Update Yeet OS to change the host Firecracker and jailer pair, QEMU or
+firmware. A running machine pins its launcher and runtime until it stops.
+The next cold start picks up the selected generation. Guest package
+updates happen inside the guest. Firecracker uses a separate boot kernel
+selected with `yeet vm kernel sync <vm>`. QEMU boots the kernel on its disk.
+
+Firecracker runs under the packaged jailer and the non-login `yeet-vm`
+account. QEMU runs with a dedicated numeric identity and private filesystem,
+monitor and display sockets. Neither engine accepts arbitrary host arguments.
+The host needs `/dev/kvm`, `/dev/net/tun` and executable storage for transient
+Firecracker jails. Yeet OS supplies the required host tools.

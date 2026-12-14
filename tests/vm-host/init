@@ -1,0 +1,31 @@
+#!/bin/sh
+set -eu
+export PATH=/bin
+/bin/busybox --install -s /bin
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+if test -d /sys/firmware/efi; then echo firmware=uefi; fi
+if test -f /drivers; then
+    . /drivers
+    if grep -qwE 'vmx|svm' /proc/cpuinfo; then echo nested=on; else echo nested=off; fi
+    net=2
+    disks="vda vdb"
+else
+    net=1
+    disks=vda
+fi
+for disk in $disks; do
+    while ! test -b "/dev/$disk"; do sleep 0.1; done
+    previous=$(dd if="/dev/$disk" bs=16 count=1 2>/dev/null | tr -d '\000')
+    echo "disk $disk previous=$previous"
+    printf "%s" "saved-$disk" | dd of="/dev/$disk" 2>/dev/null
+done
+sync
+ip link set eth0 up
+ip addr add "192.0.$net.2/24" dev eth0
+ping -c 1 -W 3 "192.0.$net.1"
+echo "ready $(cat /proc/sys/kernel/random/boot_id)"
+# The host adds this address once it has observed both guests.
+until ping -c 1 -W 1 "192.0.$net.3" >/dev/null; do sleep 1; done
+poweroff -f

@@ -77,12 +77,6 @@ type vmKernelCatalog struct {
 	Channels      map[string]vmKernelCatalogChannels `json:"channels"`
 }
 
-type vmComponentCatalogSet struct {
-	GuestBases vmGuestBaseCatalog
-	Kernels    vmKernelCatalog
-	Runtimes   vmRuntimeCatalog
-}
-
 type vmImageGuestKernelCatalogs struct {
 	GuestBases vmGuestBaseCatalog
 	Kernels    vmKernelCatalog
@@ -436,33 +430,6 @@ func (c vmKernelCatalog) KernelForChannel(architecture, channel string) (vmKerne
 	}
 	ref, ok := c.KernelByID(identity.KernelID)
 	return ref, ok && ref.ManifestSHA256 == identity.ManifestSHA256
-}
-
-func fetchVMComponentCatalogs(ctx context.Context, client *http.Client, refs vmImageComponentCatalogs, requireTrustedURL bool) (vmComponentCatalogSet, error) {
-	if err := refs.validate(requireTrustedURL); err != nil {
-		return vmComponentCatalogSet{}, err
-	}
-	guestRaw, err := fetchVMComponentCatalogRaw(ctx, client, refs.GuestBases, "guest-base", requireTrustedURL)
-	if err != nil {
-		return vmComponentCatalogSet{}, err
-	}
-	guest, err := decodeVMGuestBaseCatalog(guestRaw, requireTrustedURL)
-	if err != nil {
-		return vmComponentCatalogSet{}, err
-	}
-	kernelRaw, err := fetchVMComponentCatalogRaw(ctx, client, refs.Kernels, "kernel", requireTrustedURL)
-	if err != nil {
-		return vmComponentCatalogSet{}, err
-	}
-	kernel, err := decodeVMKernelCatalog(kernelRaw, requireTrustedURL)
-	if err != nil {
-		return vmComponentCatalogSet{}, err
-	}
-	runtimes, err := fetchVMRuntimeCatalogFromURL(ctx, client, refs.Runtimes, requireTrustedURL)
-	if err != nil {
-		return vmComponentCatalogSet{}, err
-	}
-	return vmComponentCatalogSet{GuestBases: guest, Kernels: kernel, Runtimes: runtimes}, nil
 }
 
 func fetchVMImageGuestKernelCatalogs(ctx context.Context, client *http.Client, refs *vmImageComponentCatalogs, requireTrustedURL bool) (vmImageGuestKernelCatalogs, error) {

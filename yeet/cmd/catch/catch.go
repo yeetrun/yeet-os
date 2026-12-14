@@ -64,7 +64,6 @@ var (
 )
 
 var (
-	runVMConsoleProxy     = catch.RunVMConsoleProxy
 	runDNSFn              = catch.RunDNSServer
 	runISODNSFn           = catch.RunISODNSServer
 	notifyISODNSContextFn = func(parent context.Context) (context.Context, context.CancelFunc) {
@@ -312,6 +311,13 @@ func runCatchProcess(args []string, out io.Writer, hostMarker string) error {
 			return adaptHostUnit(os.Stdin, out)
 		case "vm-recovery-unit":
 			return writeVMRecoveryUnit(args, os.Stdin, out)
+		case "vm-resume-restore":
+			return catch.ResumeVMRestore(context.Background(), *legacyDataDir, resolveVMRunServicesRoot(*legacyDataDir, *servicesRoot))
+		case "vm-check-generation":
+			if len(args) != 2 {
+				return errors.New("vm-check-generation requires a VM host manifest")
+			}
+			return catch.CheckVMGeneration(*legacyDataDir, args[1])
 		case "install":
 			return errors.New("install Yeet OS from https://github.com/yeetrun/yeet-os/releases/latest or update an installed host with sudo yeet-os upgrade")
 		}
@@ -420,8 +426,9 @@ func handleSpecialCommand(args []string, out io.Writer) (bool, error) {
 		return true, catch.RunTailscaleResolverExec(args[1:])
 	case "netns-firewall":
 		return true, handleNetNSFirewallCommand(args[1:])
-	case "vm-run":
-		return true, handleVMRunCommand(args[1:])
+	case "vm-boot":
+		return true, handleVMBoot(args)
+
 	default:
 		return false, nil
 	}
@@ -466,100 +473,11 @@ func writeVMRecoveryUnit(args []string, in io.Reader, out io.Writer) error {
 	return err
 }
 
-func handleVMRunCommand(args []string) error {
-	fs := flag.NewFlagSet("vm-run", flag.ContinueOnError)
-	service := fs.String("service", "", "VM service name")
-	serviceRoot := fs.String("service-root", "", "VM service root path")
-	diskPath := fs.String("disk-path", "", "VM rootfs disk path")
-	firecracker := fs.String("firecracker", "", "firecracker binary path")
-	jailer := fs.String("jailer", "", "matching Firecracker jailer binary path")
-	runtimeDescriptor := fs.String("runtime-descriptor", "", "VM runtime descriptor path")
-	runtimeRunningMarker := fs.String("runtime-running-marker", "", "VM runtime running marker path")
-	runtimeTrialResult := fs.String("runtime-trial-result", "", "VM runtime trial result path")
-	jailerBase := fs.String("jailer-base", "", "Firecracker jailer base directory")
-	apiSock := fs.String("api-sock", "", "firecracker API socket path")
-	configFile := fs.String("config-file", "", "firecracker config file path")
-	consoleSock := fs.String("console-sock", "", "VM serial console socket path")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if strings.TrimSpace(*jailerBase) == "" {
-		return fmt.Errorf("vm-run requires --jailer-base")
-	}
-	resolvedFirecracker, resolvedJailer, err := resolveVMRunRuntimeMode(
-		*service, *serviceRoot, *firecracker, *jailer,
-		*runtimeDescriptor, *runtimeRunningMarker, *runtimeTrialResult,
-	)
-	if err != nil {
-		return err
-	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	err = runVMConsoleProxy(ctx, catch.VMConsoleProxyConfig{
-		Service:              *service,
-		ServiceRoot:          *serviceRoot,
-		DiskPath:             *diskPath,
-		Firecracker:          resolvedFirecracker,
-		Jailer:               resolvedJailer,
-		RuntimeDescriptor:    *runtimeDescriptor,
-		RuntimeRunningMarker: *runtimeRunningMarker,
-		RuntimeTrialResult:   *runtimeTrialResult,
-		RuntimeDataRoot:      *legacyDataDir,
-		ServicesRoot:         resolveVMRunServicesRoot(*legacyDataDir, *servicesRoot),
-		JailerBase:           *jailerBase,
-		APISocket:            *apiSock,
-		ConfigFile:           *configFile,
-		ConsoleSocket:        *consoleSock,
-		OnGuestReboot:        catch.AutoSyncVMGuestKernelOnReboot,
-	})
-	if errors.Is(err, catch.ErrVMGuestReboot) {
-		exitProcess(catch.VMGuestRebootExitCode)
-		return nil
-	}
-	if errors.Is(err, catch.ErrVMRuntimeNoFallback) {
-		exitProcess(catch.VMRuntimeNoFallbackExitCode)
-		return nil
-	}
-	return err
-}
-
 func resolveVMRunServicesRoot(dataRoot, configured string) string {
 	if configured = strings.TrimSpace(configured); configured != "" {
 		return configured
 	}
 	return filepath.Join(dataRoot, "services")
-}
-
-func resolveVMRunRuntimeMode(service, serviceRoot, firecracker, jailer, descriptor, runningMarker, trialResult string) (string, string, error) {
-	explicitCount := nonEmptyVMRunValues(firecracker, jailer)
-	descriptorCount := nonEmptyVMRunValues(descriptor, runningMarker, trialResult)
-	if descriptorCount == 3 && explicitCount == 0 {
-		return resolveDescriptorVMRunRuntime(service, serviceRoot, descriptor, runningMarker, trialResult)
-	}
-	if descriptorCount == 0 && explicitCount == 2 {
-		return firecracker, jailer, nil
-	}
-	if descriptorCount == 0 && (explicitCount == 0 || strings.TrimSpace(jailer) == "") {
-		return "", "", fmt.Errorf("vm-run requires --jailer")
-	}
-	return "", "", fmt.Errorf("vm-run runtime mode requires both --firecracker and --jailer or all three runtime descriptor paths, without mixing modes")
-}
-
-func resolveDescriptorVMRunRuntime(service, serviceRoot, descriptor, runningMarker, trialResult string) (string, string, error) {
-	if err := catch.ValidateVMRuntimeLaunchPaths(serviceRoot, descriptor, runningMarker, trialResult); err != nil {
-		return "", "", fmt.Errorf("vm-run runtime mode: %w", err)
-	}
-	return "", "", nil
-}
-
-func nonEmptyVMRunValues(values ...string) int {
-	count := 0
-	for _, value := range values {
-		if strings.TrimSpace(value) != "" {
-			count++
-		}
-	}
-	return count
 }
 
 type catchPaths struct {
@@ -1334,35 +1252,18 @@ type catchServiceInstaller interface {
 	RollbackInstalledGeneration() error
 }
 
-type catchVMRuntimeAdoption interface {
-	Commit() error
-	Close() error
-	Summary() catch.VMRuntimeAdoptionSummary
-	CatchRollbackSafe() bool
-}
-
-type catchVMLegacyJailerUpgrade interface {
-	Commit() error
-	Close() error
-	Summary() catch.VMJailerUpgradeSummary
-}
-
 type catchInstallDeps struct {
-	writeInstallMeta             func(string) error
-	initTSNet                    func(string) (installTSNet, error)
-	ensureBubblewrap             func(context.Context) error
-	catchAlreadyInstalled        func(*catch.Config) (bool, error)
-	ensureManagedServiceAccount  func() error
-	newInstaller                 func(*catch.Config, catch.FileInstallerCfg) (catchServiceInstaller, error)
-	executable                   func() (string, error)
-	readFile                     func(string) ([]byte, error)
-	logf                         func(string, ...any)
-	tsnetHost                    func() string
-	prepareLegacyVMJailerUpgrade func(context.Context, *catch.Config) (catchVMLegacyJailerUpgrade, error)
-	inspectVMRuntimeAdoption     func(context.Context, *catch.Config) (catch.VMRuntimeAdoptionSummary, error)
-	prepareVMRuntimeAdoption     func(context.Context, *catch.Config) (catchVMRuntimeAdoption, error)
-	reconcileVMRuntimePolicy     func(context.Context, *catch.Config) (catch.VMRuntimePolicyReconcileSummary, error)
-	acquireInstallLock           func(context.Context, string) (io.Closer, error)
+	writeInstallMeta            func(string) error
+	initTSNet                   func(string) (installTSNet, error)
+	ensureBubblewrap            func(context.Context) error
+	catchAlreadyInstalled       func(*catch.Config) (bool, error)
+	ensureManagedServiceAccount func() error
+	newInstaller                func(*catch.Config, catch.FileInstallerCfg) (catchServiceInstaller, error)
+	executable                  func() (string, error)
+	readFile                    func(string) ([]byte, error)
+	logf                        func(string, ...any)
+	tsnetHost                   func() string
+	acquireInstallLock          func(context.Context, string) (io.Closer, error)
 }
 
 type catchInstallPlan struct {
@@ -1391,14 +1292,6 @@ func defaultCatchInstallDeps() catchInstallDeps {
 		tsnetHost: func() string {
 			return *tsnetHost
 		},
-		prepareLegacyVMJailerUpgrade: func(ctx context.Context, cfg *catch.Config) (catchVMLegacyJailerUpgrade, error) {
-			return catch.PrepareLegacyVMJailerUpgrade(ctx, cfg)
-		},
-		inspectVMRuntimeAdoption: catch.InspectVMRuntimeAdoption,
-		prepareVMRuntimeAdoption: func(ctx context.Context, cfg *catch.Config) (catchVMRuntimeAdoption, error) {
-			return catch.PrepareVMRuntimeAdoption(ctx, cfg)
-		},
-		reconcileVMRuntimePolicy: catch.ReconcileVMRuntimePoliciesOnCatchUpgrade,
 		acquireInstallLock: func(ctx context.Context, dataDir string) (io.Closer, error) {
 			return acquireCatchInstallLock(ctx, dataDir, 0)
 		},
@@ -1450,129 +1343,14 @@ func runCatchInstallTransaction(cfg *catch.Config, dataDir string, deps catchIns
 			return fmt.Errorf("prepare Bubblewrap for first Catch install: %w", err)
 		}
 	}
-	summary, err := installCatchAndAdoptVMRuntimes(cfg, plan, deps)
-	if err != nil {
-		return err
-	}
-	logCatchRuntimeAdoption(summary, deps)
-	return reconcileCatchRuntimePolicy(cfg, summary, deps)
-}
-
-func installCatchAndAdoptVMRuntimes(cfg *catch.Config, plan catchInstallPlan, deps catchInstallDeps) (summary catch.VMRuntimeAdoptionSummary, err error) {
-	preflight, err := deps.inspectVMRuntimeAdoption(context.Background(), cfg)
-	if err != nil {
-		return summary, fmt.Errorf("inspect VM runtime adoption: %w", err)
-	}
-	legacyUpgrade, err := deps.prepareLegacyVMJailerUpgrade(context.Background(), cfg)
-	if err != nil {
-		return summary, fmt.Errorf("prepare legacy VM jailer upgrade: %w", err)
-	}
-	defer func() {
-		err = errors.Join(err, legacyUpgrade.Close())
-	}()
-	legacySummary := legacyUpgrade.Summary()
 	if err := deps.ensureManagedServiceAccount(); err != nil {
-		return summary, fmt.Errorf("prepare managed native service account: %w", err)
+		return fmt.Errorf("prepare managed native service account: %w", err)
 	}
 	inst, err := deps.newInstaller(cfg, catchFileInstallerConfig(plan))
 	if err != nil {
-		return summary, fmt.Errorf("failed to create installer: %w", err)
+		return fmt.Errorf("failed to create installer: %w", err)
 	}
-	if err := requireCatchRollbackForVMUnits(preflight, legacySummary, inst); err != nil {
-		return summary, err
-	}
-	if err := installCurrentCatchExecutable(inst, deps); err != nil {
-		return summary, err
-	}
-	if err := commitCatchLegacyVMJailerUpgrade(legacyUpgrade, inst); err != nil {
-		return summary, err
-	}
-	adoption, err := deps.prepareVMRuntimeAdoption(context.Background(), cfg)
-	if err != nil {
-		return summary, fmt.Errorf("prepare VM runtime adoption after installing Catch: %w", err)
-	}
-	return commitCatchRuntimeAdoption(adoption, inst, !vmJailerUpgradeSummaryHasChanges(legacySummary))
-}
-
-func commitCatchLegacyVMJailerUpgrade(upgrade catchVMLegacyJailerUpgrade, inst catchServiceInstaller) (err error) {
-	defer func() {
-		err = errors.Join(err, upgrade.Close())
-	}()
-	if err := upgrade.Commit(); err != nil {
-		commitErr := fmt.Errorf("commit legacy VM jailer upgrade: %w", err)
-		if errors.Is(err, catch.ErrVMUnitRestorationUncertain) {
-			return commitErr
-		}
-		return errors.Join(commitErr, inst.RollbackInstalledGeneration())
-	}
-	return nil
-}
-
-func commitCatchRuntimeAdoption(adoption catchVMRuntimeAdoption, inst catchServiceInstaller, allowCatchRollback bool) (summary catch.VMRuntimeAdoptionSummary, err error) {
-	adoptionClosed := false
-	defer func() {
-		if !adoptionClosed {
-			err = errors.Join(err, adoption.Close())
-		}
-	}()
-	summary = adoption.Summary()
-	if summary.RequiresRollbackGeneration && !inst.RollbackInstalledGenerationAvailable() {
-		return summary, fmt.Errorf("VM runtime adoption changed after preflight; keeping the new Catch generation because no previous generation is available")
-	}
-	if err := adoption.Commit(); err != nil {
-		if adoption.CatchRollbackSafe() && allowCatchRollback {
-			return summary, errors.Join(err, inst.RollbackInstalledGeneration())
-		}
-		return summary, err
-	}
-	if err := adoption.Close(); err != nil {
-		return summary, err
-	}
-	adoptionClosed = true
-	return summary, nil
-}
-
-func logCatchRuntimeAdoption(summary catch.VMRuntimeAdoptionSummary, deps catchInstallDeps) {
-	deps.logf("VM runtime adoption: %d ready, %d pending restart, %d adopting, %d blocked", len(summary.Ready), len(summary.PendingRestart), len(summary.Adopting), len(summary.Blocked))
-	for _, service := range summary.Blocked {
-		reason := strings.TrimSpace(summary.BlockedReasons[service])
-		if reason == "" {
-			reason = "reason unavailable"
-		}
-		deps.logf("warning: VM runtime adoption blocked for %s: %s", service, reason)
-	}
-}
-
-func reconcileCatchRuntimePolicy(cfg *catch.Config, summary catch.VMRuntimeAdoptionSummary, deps catchInstallDeps) error {
-	if !catchInstallSummaryHasRuntimePolicyVMs(summary) {
-		return nil
-	}
-	policySummary, err := deps.reconcileVMRuntimePolicy(context.Background(), cfg)
-	if err != nil {
-		return fmt.Errorf("reconcile VM runtime policy after Catch upgrade: %w", err)
-	}
-	for _, warning := range policySummary.Warnings {
-		deps.logf("warning: VM runtime policy reconciliation: %s", warning)
-	}
-	deps.logf("VM runtime policy: %d staged, %d unchanged", len(policySummary.Staged), len(policySummary.Skipped))
-	return nil
-}
-
-func catchInstallSummaryHasRuntimePolicyVMs(summary catch.VMRuntimeAdoptionSummary) bool {
-	return len(summary.Ready)+len(summary.PendingRestart)+len(summary.AlreadyAdopted)+len(summary.Adopting) != 0
-}
-
-func requireCatchRollbackForVMUnits(runtimeSummary catch.VMRuntimeAdoptionSummary, legacySummary catch.VMJailerUpgradeSummary, inst catchServiceInstaller) error {
-	if (!runtimeSummary.RequiresRollbackGeneration && !vmJailerUpgradeSummaryHasChanges(legacySummary)) || inst.RollbackInstalledGenerationAvailable() {
-		return nil
-	}
-	inst.Fail()
-	gateErr := fmt.Errorf("cannot transactionally update VM units: no previous Catch generation to restore")
-	return errors.Join(gateErr, inst.Close())
-}
-
-func vmJailerUpgradeSummaryHasChanges(summary catch.VMJailerUpgradeSummary) bool {
-	return len(summary.Ready)+len(summary.PendingRestart) != 0
+	return installCurrentCatchExecutable(inst, deps)
 }
 
 func installCurrentCatchExecutable(inst catchServiceInstaller, deps catchInstallDeps) error {
@@ -1622,18 +1400,6 @@ func normalizeCatchInstallRuntimeDeps(deps, defaults catchInstallDeps) catchInst
 	}
 	if deps.catchAlreadyInstalled == nil {
 		deps.catchAlreadyInstalled = defaults.catchAlreadyInstalled
-	}
-	if deps.prepareLegacyVMJailerUpgrade == nil {
-		deps.prepareLegacyVMJailerUpgrade = defaults.prepareLegacyVMJailerUpgrade
-	}
-	if deps.inspectVMRuntimeAdoption == nil {
-		deps.inspectVMRuntimeAdoption = defaults.inspectVMRuntimeAdoption
-	}
-	if deps.prepareVMRuntimeAdoption == nil {
-		deps.prepareVMRuntimeAdoption = defaults.prepareVMRuntimeAdoption
-	}
-	if deps.reconcileVMRuntimePolicy == nil {
-		deps.reconcileVMRuntimePolicy = defaults.reconcileVMRuntimePolicy
 	}
 	if deps.acquireInstallLock == nil {
 		deps.acquireInstallLock = defaults.acquireInstallLock
@@ -1847,4 +1613,26 @@ func unixSocketAcceptsConnections(path string) bool {
 	}
 	_ = conn.Close()
 	return true
+}
+
+func handleVMBoot(args []string) error {
+	if len(args) != 2 && (len(args) != 3 || args[2] != "--prepare-network") {
+		return errors.New("vm-boot requires a service")
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	services := resolveVMRunServicesRoot(*legacyDataDir, *servicesRoot)
+	if len(args) == 3 {
+		cfg := &catch.Config{RootDir: *legacyDataDir, ServicesRoot: services, DB: cdb.NewStore(filepath.Join(*legacyDataDir, "db.json"), services)}
+		if err := catch.EnsureVMNetwork(ctx, cfg, args[1]); err != nil {
+			return err
+		}
+	}
+	err := catch.BootVM(ctx, *legacyDataDir, services, args[1])
+	if errors.Is(err, catch.ErrVMGuestReboot) {
+		exitProcess(catch.VMGuestRebootExitCode)
+		return nil
+	}
+	return err
+
 }

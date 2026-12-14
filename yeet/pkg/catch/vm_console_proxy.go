@@ -21,21 +21,18 @@ import (
 )
 
 type VMConsoleProxyConfig struct {
-	Firecracker          string
-	Jailer               string
-	RuntimeDescriptor    string
-	RuntimeRunningMarker string
-	RuntimeTrialResult   string
-	RuntimeDataRoot      string
-	ServicesRoot         string
-	JailerBase           string
-	APISocket            string
-	ConfigFile           string
-	ConsoleSocket        string
-	Service              string
-	ServiceRoot          string
-	DiskPath             string
-	OnGuestReboot        func(context.Context, VMConsoleProxyConfig) error
+	Firecracker     string
+	Jailer          string
+	RuntimeDataRoot string
+	ServicesRoot    string
+	JailerBase      string
+	APISocket       string
+	ConfigFile      string
+	ConsoleSocket   string
+	Service         string
+	ServiceRoot     string
+	DiskPath        string
+	OnGuestReboot   func(context.Context, VMConsoleProxyConfig) error
 }
 
 type vmConsoleProcessConstructor func(context.Context, VMConsoleProxyConfig) (*exec.Cmd, func(), error)
@@ -65,9 +62,6 @@ func runVMConsoleProxyWithProcessConstructor(ctx context.Context, cfg VMConsoleP
 		return err
 	}
 	defer func() { _ = listener.Close() }()
-	if cfg.RuntimeDescriptor != "" {
-		return runVMRuntimeConsoleProxy(ctx, cfg, listener, constructProcess)
-	}
 
 	cmd, cleanupProcess, err := constructProcess(ctx, cfg)
 	if err != nil {
@@ -158,11 +152,19 @@ func vmGuestStopError(kind vmGuestStopKind, err error) error {
 }
 
 func validateVMConsoleProxyConfig(cfg VMConsoleProxyConfig) error {
+	if cfg.RuntimeDataRoot != "" {
+		if !filepath.IsAbs(cfg.RuntimeDataRoot) || cfg.JailerBase != vmJailerBaseForDataRoot(cfg.RuntimeDataRoot) {
+			return fmt.Errorf("VM jail must belong to the configured data root")
+		}
+		if cfg.ConfigFile != filepath.Join(serviceRunDirForRoot(cfg.ServiceRoot), "firecracker.json") {
+			return fmt.Errorf("the Firecracker configuration must belong to the service")
+		}
+		if !strings.HasPrefix(cfg.Firecracker, "/nix/store/") || !strings.HasPrefix(cfg.Jailer, "/nix/store/") {
+			return fmt.Errorf("VM runtime must be packaged by Yeet OS")
+		}
+	}
 	if err := validateVMConsoleProxySocketPaths(cfg); err != nil {
 		return err
-	}
-	if cfg.RuntimeDescriptor != "" {
-		return validateVMConsoleProxyDescriptorConfig(cfg)
 	}
 	if cfg.Firecracker == "" {
 		return fmt.Errorf("firecracker path is required")
@@ -185,33 +187,6 @@ func validateVMConsoleProxySocketPaths(cfg VMConsoleProxyConfig) error {
 		if input.value == "" {
 			return fmt.Errorf("%s is required", input.label)
 		}
-	}
-	return nil
-}
-
-func validateVMConsoleProxyDescriptorConfig(cfg VMConsoleProxyConfig) error {
-	if cfg.Firecracker != "" || cfg.Jailer != "" {
-		return fmt.Errorf("descriptor-mode VM runtime must not include explicit Firecracker or jailer paths")
-	}
-	if err := ValidateVMRuntimeLaunchPaths(cfg.ServiceRoot, cfg.RuntimeDescriptor, cfg.RuntimeRunningMarker, cfg.RuntimeTrialResult); err != nil {
-		return err
-	}
-	for _, input := range []struct {
-		label string
-		value string
-	}{
-		{label: "VM service", value: cfg.Service},
-		{label: "VM runtime data root", value: cfg.RuntimeDataRoot},
-		{label: "VM jailer base", value: cfg.JailerBase},
-		{label: "Firecracker API socket", value: cfg.APISocket},
-		{label: "Firecracker config", value: cfg.ConfigFile},
-	} {
-		if strings.TrimSpace(input.value) == "" {
-			return fmt.Errorf("%s is required for VM jail", input.label)
-		}
-	}
-	if !filepath.IsAbs(cfg.RuntimeDataRoot) || filepath.Clean(cfg.RuntimeDataRoot) != cfg.RuntimeDataRoot {
-		return fmt.Errorf("VM runtime data root must be clean and absolute")
 	}
 	return nil
 }

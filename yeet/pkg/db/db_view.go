@@ -9,11 +9,12 @@ import (
 
 	jsonv2 "github.com/go-json-experiment/json"
 	"github.com/go-json-experiment/json/jsontext"
+	"github.com/yeetrun/yeet/pkg/vm"
 	"tailscale.com/tailcfg"
 	"tailscale.com/types/views"
 )
 
-//go:generate go run tailscale.com/cmd/cloner  -clonefunc=false -type=Data,Service,ServiceIdentity,ServiceSandboxStore,ServiceSandboxPolicy,ServiceSandboxExposure,SnapshotPolicy,Volume,ImageRepo,Artifact,DockerNetwork,DockerEndpoint,TailscaleNetwork,EndpointPort,VMConfig,VMImageConfig,VMDiskConfig,VMNetworkConfig,VMSSHConfig,VMConsoleConfig,VMSocketConfig,VMBalloonConfig,VMHostConfig,ISOPool,ISOAllocation,ISOComponent,VMGuestBaseConfig,VMKernelArtifactConfig,VMRuntimeArtifactConfig,VMRuntimeTrialConfig,VMRuntimeLifecycleConfig,VMComponentsConfig,ServiceNetworkConfig
+//go:generate go run tailscale.com/cmd/cloner  -clonefunc=false -type=Data,Service,ServiceIdentity,ServiceSandboxStore,ServiceSandboxPolicy,ServiceSandboxExposure,SnapshotPolicy,Volume,ImageRepo,Artifact,DockerNetwork,DockerEndpoint,TailscaleNetwork,EndpointPort,VMConfig,VMQEMUConfig,VMMediaConfig,VMImageConfig,VMDiskConfig,VMNetworkConfig,VMSSHConfig,VMConsoleConfig,VMSocketConfig,VMBalloonConfig,VMHostConfig,ISOPool,ISOAllocation,ISOComponent,VMGuestBaseConfig,VMKernelArtifactConfig,VMRuntimeArtifactConfig,VMRuntimeTrialConfig,VMRuntimeLifecycleConfig,VMComponentsConfig,ServiceNetworkConfig
 
 // View returns a read-only view of Data.
 func (p *Data) View() DataView {
@@ -1305,7 +1306,9 @@ func (v *VMConfigView) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	return nil
 }
 
-func (v VMConfigView) Runtime() string                        { return v.ж.Runtime }
+func (v VMConfigView) Engine() vm.Engine                      { return v.ж.Engine }
+func (v VMConfigView) UUID() string                           { return v.ж.UUID }
+func (v VMConfigView) QEMU() VMQEMUConfigView                 { return v.ж.QEMU.View() }
 func (v VMConfigView) Image() VMImageConfig                   { return v.ж.Image }
 func (v VMConfigView) Components() VMComponentsConfigView     { return v.ж.Components.View() }
 func (v VMConfigView) CPUs() int                              { return v.ж.CPUs }
@@ -1321,7 +1324,9 @@ func (v VMConfigView) SetupState() string                     { return v.ж.Setu
 
 // A compilation failure here means this code must be regenerated, with the command at the top of this file.
 var _VMConfigViewNeedsRegeneration = VMConfig(struct {
-	Runtime     string
+	Engine      vm.Engine
+	UUID        string
+	QEMU        *VMQEMUConfig
 	Image       VMImageConfig
 	Components  *VMComponentsConfig
 	CPUs        int
@@ -1334,6 +1339,180 @@ var _VMConfigViewNeedsRegeneration = VMConfig(struct {
 	Sockets     VMSocketConfig
 	PIDFile     string
 	SetupState  string
+}{})
+
+// View returns a read-only view of VMQEMUConfig.
+func (p *VMQEMUConfig) View() VMQEMUConfigView {
+	return VMQEMUConfigView{ж: p}
+}
+
+// VMQEMUConfigView provides a read-only view over VMQEMUConfig.
+//
+// Its methods should only be called if `Valid()` returns true.
+type VMQEMUConfigView struct {
+	// ж is the underlying mutable value, named with a hard-to-type
+	// character that looks pointy like a pointer.
+	// It is named distinctively to make you think of how dangerous it is to escape
+	// to callers. You must not let callers be able to mutate it.
+	ж *VMQEMUConfig
+}
+
+// Valid reports whether v's underlying value is non-nil.
+func (v VMQEMUConfigView) Valid() bool { return v.ж != nil }
+
+// AsStruct returns a clone of the underlying value which aliases no memory with
+// the original.
+func (v VMQEMUConfigView) AsStruct() *VMQEMUConfig {
+	if v.ж == nil {
+		return nil
+	}
+	return v.ж.Clone()
+}
+
+// MarshalJSON implements [jsonv1.Marshaler].
+func (v VMQEMUConfigView) MarshalJSON() ([]byte, error) {
+	return jsonv1.Marshal(v.ж)
+}
+
+// MarshalJSONTo implements [jsonv2.MarshalerTo].
+func (v VMQEMUConfigView) MarshalJSONTo(enc *jsontext.Encoder) error {
+	return jsonv2.MarshalEncode(enc, v.ж)
+}
+
+// UnmarshalJSON implements [jsonv1.Unmarshaler].
+func (v *VMQEMUConfigView) UnmarshalJSON(b []byte) error {
+	if v.ж != nil {
+		return errors.New("already initialized")
+	}
+	if len(b) == 0 {
+		return nil
+	}
+	var x VMQEMUConfig
+	if err := jsonv1.Unmarshal(b, &x); err != nil {
+		return err
+	}
+	v.ж = &x
+	return nil
+}
+
+// UnmarshalJSONFrom implements [jsonv2.UnmarshalerFrom].
+func (v *VMQEMUConfigView) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	if v.ж != nil {
+		return errors.New("already initialized")
+	}
+	var x VMQEMUConfig
+	if err := jsonv2.UnmarshalDecode(dec, &x); err != nil {
+		return err
+	}
+	v.ж = &x
+	return nil
+}
+
+func (v VMQEMUConfigView) Machine() string                      { return v.ж.Machine }
+func (v VMQEMUConfigView) Firmware() string                     { return v.ж.Firmware }
+func (v VMQEMUConfigView) FirmwareSHA256() string               { return v.ж.FirmwareSHA256 }
+func (v VMQEMUConfigView) NestedKVM() bool                      { return v.ж.NestedKVM }
+func (v VMQEMUConfigView) Display() bool                        { return v.ж.Display }
+func (v VMQEMUConfigView) Managed() bool                        { return v.ж.Managed }
+func (v VMQEMUConfigView) UID() uint32                          { return v.ж.UID }
+func (v VMQEMUConfigView) Variables() string                    { return v.ж.Variables }
+func (v VMQEMUConfigView) DataDisks() views.Slice[VMDiskConfig] { return views.SliceOf(v.ж.DataDisks) }
+func (v VMQEMUConfigView) Seed() VMMediaConfigView              { return v.ж.Seed.View() }
+func (v VMQEMUConfigView) Installer() VMMediaConfigView         { return v.ж.Installer.View() }
+func (v VMQEMUConfigView) BootInstaller() bool                  { return v.ж.BootInstaller }
+
+// A compilation failure here means this code must be regenerated, with the command at the top of this file.
+var _VMQEMUConfigViewNeedsRegeneration = VMQEMUConfig(struct {
+	Machine        string
+	Firmware       string
+	FirmwareSHA256 string
+	NestedKVM      bool
+	Display        bool
+	Managed        bool
+	UID            uint32
+	Variables      string
+	DataDisks      []VMDiskConfig
+	Seed           *VMMediaConfig
+	Installer      *VMMediaConfig
+	BootInstaller  bool
+}{})
+
+// View returns a read-only view of VMMediaConfig.
+func (p *VMMediaConfig) View() VMMediaConfigView {
+	return VMMediaConfigView{ж: p}
+}
+
+// VMMediaConfigView provides a read-only view over VMMediaConfig.
+//
+// Its methods should only be called if `Valid()` returns true.
+type VMMediaConfigView struct {
+	// ж is the underlying mutable value, named with a hard-to-type
+	// character that looks pointy like a pointer.
+	// It is named distinctively to make you think of how dangerous it is to escape
+	// to callers. You must not let callers be able to mutate it.
+	ж *VMMediaConfig
+}
+
+// Valid reports whether v's underlying value is non-nil.
+func (v VMMediaConfigView) Valid() bool { return v.ж != nil }
+
+// AsStruct returns a clone of the underlying value which aliases no memory with
+// the original.
+func (v VMMediaConfigView) AsStruct() *VMMediaConfig {
+	if v.ж == nil {
+		return nil
+	}
+	return v.ж.Clone()
+}
+
+// MarshalJSON implements [jsonv1.Marshaler].
+func (v VMMediaConfigView) MarshalJSON() ([]byte, error) {
+	return jsonv1.Marshal(v.ж)
+}
+
+// MarshalJSONTo implements [jsonv2.MarshalerTo].
+func (v VMMediaConfigView) MarshalJSONTo(enc *jsontext.Encoder) error {
+	return jsonv2.MarshalEncode(enc, v.ж)
+}
+
+// UnmarshalJSON implements [jsonv1.Unmarshaler].
+func (v *VMMediaConfigView) UnmarshalJSON(b []byte) error {
+	if v.ж != nil {
+		return errors.New("already initialized")
+	}
+	if len(b) == 0 {
+		return nil
+	}
+	var x VMMediaConfig
+	if err := jsonv1.Unmarshal(b, &x); err != nil {
+		return err
+	}
+	v.ж = &x
+	return nil
+}
+
+// UnmarshalJSONFrom implements [jsonv2.UnmarshalerFrom].
+func (v *VMMediaConfigView) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	if v.ж != nil {
+		return errors.New("already initialized")
+	}
+	var x VMMediaConfig
+	if err := jsonv2.UnmarshalDecode(dec, &x); err != nil {
+		return err
+	}
+	v.ж = &x
+	return nil
+}
+
+func (v VMMediaConfigView) Path() string   { return v.ж.Path }
+func (v VMMediaConfigView) SHA256() string { return v.ж.SHA256 }
+func (v VMMediaConfigView) Bytes() int64   { return v.ж.Bytes }
+
+// A compilation failure here means this code must be regenerated, with the command at the top of this file.
+var _VMMediaConfigViewNeedsRegeneration = VMMediaConfig(struct {
+	Path   string
+	SHA256 string
+	Bytes  int64
 }{})
 
 // View returns a read-only view of VMImageConfig.
@@ -1495,15 +1674,19 @@ func (v *VMDiskConfigView) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	return nil
 }
 
-func (v VMDiskConfigView) Backend() string { return v.ж.Backend }
-func (v VMDiskConfigView) Bytes() int64    { return v.ж.Bytes }
-func (v VMDiskConfigView) Path() string    { return v.ж.Path }
+func (v VMDiskConfigView) Serial() string       { return v.ж.Serial }
+func (v VMDiskConfigView) SourceSHA256() string { return v.ж.SourceSHA256 }
+func (v VMDiskConfigView) Backend() string      { return v.ж.Backend }
+func (v VMDiskConfigView) Bytes() int64         { return v.ж.Bytes }
+func (v VMDiskConfigView) Path() string         { return v.ж.Path }
 
 // A compilation failure here means this code must be regenerated, with the command at the top of this file.
 var _VMDiskConfigViewNeedsRegeneration = VMDiskConfig(struct {
-	Backend string
-	Bytes   int64
-	Path    string
+	Serial       string
+	SourceSHA256 string
+	Backend      string
+	Bytes        int64
+	Path         string
 }{})
 
 // View returns a read-only view of VMNetworkConfig.

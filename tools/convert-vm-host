@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+"""One-time offline migration from Catch DB 15 to Yeet OS VM hosts.
+
+Plan by default. Run with the *new* packaged catch and its host manifest.
+The archive lives with the private DB. Preserve independent backups of this
+dataset, service datasets, workspace and OS generation before stopping units.
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import tempfile
+import uuid
+
+
+def require(condition, detail):
+    if not condition:
+        raise ValueError(detail)
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def file_hash(path):
+    with open(path, "rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def sync_dir(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def publish(path, contents, mode):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        stream.write(contents)
+        stream.flush()
+        os.fchmod(stream.fileno(), mode)
+        os.fsync(stream.fileno())
+    os.replace(stream.name, path)
+    sync_dir(path.parent)
+
+
+def require_offline(units):
+    for unit in ["catch.socket", "yeet-dashboard.service", "catch.service",
+                 "yeet-dns.service", "yeet-iso-dns.service", *units]:
+        state = subprocess.check_output(
+            ["systemctl", "show", "-p", "ActiveState", "--value", unit], text=True
+        ).strip()
+        require(state in {"inactive", "failed"}, f"stop and fence {unit} first")
+
+
+def verify_guest(name, root, vm, host):
+    require(vm.get("Runtime") == "firecracker" and not vm.get("Engine"), f"{name} engine mismatch")
+    require(vm.get("SetupState") == "ready", f"{name} setup incomplete")
+    components = vm["Components"]
+    runtime = components["Runtime"]
+    active = runtime["Configured"]
+    trial = runtime.get("Trial") or {}
+    require(not runtime.get("Staged") and (not trial or (
+        trial.get("State") == "healthy" and trial.get("CandidateID") == active["ID"]
+        and not trial.get("RecoveryPoint")
+    )), f"{name} has a pending runtime change")
+    descriptor = json.loads((root / "data/vmm-runtime.json").read_bytes())
+    require(descriptor.get("schemaVersion") == 1 and descriptor["service"] == name
+            and descriptor["configured"] == active and not descriptor.get("trial"),
+            f"{name} runtime descriptor mismatch")
+    require((root / "run/vmm-isolation").read_text().strip() == "jailer",
+            f"{name} jailer transition incomplete")
+    for key, field in (("Firecracker", "binary"), ("Jailer", "jailer")):
+        new = host["firecracker"][field]
+        require(file_hash(active[key]) == active[key + "SHA256"] == host["digests"][new] == file_hash(new),
+                f"{name} {key} differs from host pin")
+    disk = Path(vm["Disk"]["Path"])
+    require(disk.is_block_device() or disk.is_file(), f"{name} missing disk {disk}")
+    kernel = components["Kernel"]
+    config = json.loads((root / "run/firecracker.json").read_bytes())
+    require(config["boot-source"]["kernel_image_path"] == kernel["Path"]
+            and file_hash(kernel["Path"]) == kernel["SHA256"], f"{name} wrong kernel")
+    require([d["path_on_host"] for d in config["drives"] if d["is_root_device"]] == [str(disk)],
+            f"{name} wrong root device")
+
+
+def plan(args):
+    db = args.data / "db.json"
+    original = db.read_bytes()
+    data = json.loads(original)
+    require(data.get("DataVersion") == 15, "expected DB 15")
+    host = json.loads(args.manifest.read_bytes())
+    require(host["schema"] == 1 and host["architecture"] == "amd64", "incompatible host manifest")
+    changes = []
+    units = []
+    for name, service in sorted(data["Services"].items()):
+        if service.get("ServiceType") != "vm" and service.get("VM") is None:
+            continue
+        require(re.fullmatch(r"[a-z0-9][a-z0-9_.-]*", name) and name == service["Name"]
+                and service["ServiceType"] == "vm", "invalid service record")
+        root = Path(service.get("ServiceRoot") or args.services / name)
+        require(root.is_absolute() and root.resolve(strict=True) == root, f"{name} unsafe root")
+        vm = service["VM"]
+        verify_guest(name, root, vm, host)
+        vm["Engine"] = vm.pop("Runtime")
+        vm["UUID"] = str(uuid.uuid5(uuid.NAMESPACE_OID, f"yeet:{root}:{name}"))
+        del vm["Components"]["Runtime"]
+        unit = f"yeet-vm-{name}.service"
+        units.append(unit)
+        text = subprocess.check_output(
+            [args.catch, "vm-recovery-unit", args.data, args.services], input=json.dumps(service).encode()
+        )
+        require(f" vm-boot {name} --prepare-network\n".encode() in text, f"invalid target launcher for {name}")
+        enabled = args.units / "multi-user.target.wants" / unit
+        if os.path.lexists(enabled):
+            require(enabled.is_symlink() and enabled.resolve(strict=True) == (args.units / unit).resolve(),
+                    f"foreign enablement for {unit}")
+        # Some guests have only the authoritative installed unit. Update
+        # a retained provisioning copy if present without creating one.
+        copy = root / "bin" / unit
+        targets = [args.units / unit]
+        if os.path.lexists(copy):
+            targets.append(copy)
+        for path in targets:
+            require(path.is_file() and path.resolve(strict=True) == path, f"invalid launcher {path}")
+            changes.append((path, path.read_bytes(), text))
+        print(name, vm["Engine"], vm["UUID"], vm["Components"]["Kernel"]["ID"],
+              vm["Disk"]["Path"], "autostart" if enabled.exists() else "manual")
+    require(units, "no VMs, automatic DB upgrade applies")
+    for key in ("RuntimePolicy", "RuntimeChannel", "ProtectedRuntimeIDs"):
+        (data.get("VMHost") or {}).pop(key, None)
+    data["DataVersion"] = 16
+    changes.append((db, original, json.dumps(data, indent=2).encode() + b"\n"))
+    return units, changes
+
+
+def save(archive, units, changes):
+    archive.mkdir(mode=0o700)
+    records = []
+    for i, (path, before, after) in enumerate(changes):
+        meta = path.lstat()
+        require(stat.S_ISREG(meta.st_mode) and meta.st_uid == os.geteuid() and meta.st_nlink == 1,
+                f"unsafe target {path}")
+        for label, content in (("before", before), ("after", after)):
+            publish(archive / f"{i}.{label}", content, 0o600)
+        records.append(dict(path=str(path), mode=stat.S_IMODE(meta.st_mode),
+                            before=digest(before), after=digest(after)))
+    publish(archive / "plan.json", json.dumps(dict(units=units, files=records)).encode(), 0o600)
+    sync_dir(archive.parent)
+
+
+def apply(data, archive, rollback):
+    journal = data / "vm-conversion.pending"
+    meta = archive.lstat()
+    require(stat.S_ISDIR(meta.st_mode) and meta.st_uid == os.geteuid() and not meta.st_mode & 0o077,
+            "unsafe migration archive")
+    raw = (archive / "plan.json").read_bytes()
+    record = json.loads(raw)
+    require_offline(record["units"])
+    direction = "before" if rollback else "after"
+    writes = []
+    for i, item in enumerate(record["files"]):
+        path = Path(item["path"])
+        require(path.resolve(strict=True) == path and path.is_file(), f"unsafe target {path}")
+        current = file_hash(path)
+        require(current in (item["before"], item["after"]), f"{path} changed since planning, refusing overwrite")
+        payload = (archive / f"{i}.{direction}").read_bytes()
+        require(digest(payload) == item[direction], f"damaged archive for {path}")
+        if current != item[direction]:
+            writes.append((path, payload, item["mode"]))
+    token = digest(raw).encode()
+    if journal.exists():
+        require(journal.read_bytes() == token, "different conversion is pending")
+    else:
+        publish(journal, token, 0o600)
+    for path, payload, mode in writes:
+        publish(path, payload, mode)
+    publish(archive / "state", direction.encode(), 0o600)
+    journal.unlink()
+    sync_dir(data)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data", type=Path, required=True)
+    parser.add_argument("--services", type=Path, required=True)
+    parser.add_argument("--units", type=Path, default=Path("/var/lib/yeet-systemd/etc/systemd/system"))
+    parser.add_argument("--catch", type=Path, required=True)
+    parser.add_argument("--manifest", type=Path, required=True)
+    parser.add_argument("action", choices=["plan", "apply", "resume", "rollback"], default="plan", nargs="?")
+    args = parser.parse_args()
+    for directory in (args.data, args.services, args.units):
+        require(directory.resolve(strict=True) == directory, f"expected canonical directory {directory}")
+    archive = args.data / "vm-conversion-v15"
+    pending = args.data / "vm-runtime-transactions"
+    require(not pending.is_symlink() and (not pending.exists() or not any(pending.iterdir())),
+            "finish runtime recovery on the old generation first")
+    require(not (args.data / "vm-restore.pending").exists(), "finish VM restore first")
+    if args.action in {"plan", "apply"}:
+        require(not (args.data / "vm-conversion.pending").exists(), "resume or roll back pending conversion")
+        units, changes = plan(args)
+        if args.action == "plan":
+            return
+        require_offline(units)
+        save(archive, units, changes)
+    apply(args.data, archive, args.action == "rollback")
+
+
+if __name__ == "__main__":
+    main()

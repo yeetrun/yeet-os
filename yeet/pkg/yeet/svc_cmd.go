@@ -207,8 +207,13 @@ const (
 )
 
 func handleSvcStop(ctx context.Context, req svcCommandRequest) error {
+	for _, arg := range req.Command.RawArgs {
+		if arg == "--force" {
+			return handleSvcRemote(ctx, req)
+		}
+	}
 	if err := gracefullyStopVMGuest(ctx, Host(), req.Service); err != nil {
-		fmt.Fprintf(os.Stderr, "warning: VM guest did not shut down cleanly; forcing stop: %v\n", err)
+		return fmt.Errorf("guest shutdown failed: %w (use yeet stop %s --force to power off)", err, req.Service)
 	}
 	return handleSvcRemote(ctx, req)
 }
@@ -218,7 +223,7 @@ func gracefullyStopVMGuest(ctx context.Context, host, service string) error {
 	if err != nil {
 		return fmt.Errorf("inspect service before stop: %w", err)
 	}
-	if !runningVMService(resp) {
+	if !runningVMService(resp) || (resp.Info.VM != nil && resp.Info.VM.Runtime == "qemu") {
 		return nil
 	}
 
@@ -478,7 +483,7 @@ func handleVMImagesImportParsed(ctx context.Context, flags cli.VMImagesFlags, re
 		return fmt.Errorf("inspect VM image bundle directory: %w", err)
 	}
 	if !info.IsDir() {
-		return fmt.Errorf("VM image bundle path must be a directory: %s", dir)
+		return uploadVMFile(ctx, flags, name, dir)
 	}
 
 	pr, pw := io.Pipe()
@@ -1386,6 +1391,9 @@ func splitRunPayloadArgs(args []string) (string, []string, error) {
 		break
 	}
 	if payloadIdx == -1 {
+		if parsed, _, err := cli.ParseRun(args); err == nil && parsed.ISO != "" {
+			return "vm://installer", args, nil
+		}
 		return "", nil, fmt.Errorf("run requires a payload")
 	}
 	payload := args[payloadIdx]
@@ -1576,6 +1584,10 @@ func tryRunVMPayloadContextWithOutput(ctx context.Context, stdout io.Writer, pay
 	flagArgs, payloadArgs := splitRunArgsForParsing(args)
 	if len(payloadArgs) != 0 {
 		return true, fmt.Errorf("VM payloads do not accept payload args")
+	}
+	payload, flagArgs, err := prepareGuestRequest(ctx, payload, flagArgs)
+	if err != nil {
+		return true, err
 	}
 	remoteArgs := append([]string{"run"}, flagArgs...)
 	remoteArgs = append(remoteArgs, payload)
@@ -3139,4 +3151,16 @@ func removeRunCronControlFlag(args []string) []string {
 		return flagArgs
 	}
 	return append(append(flagArgs, "--"), payloadArgs...)
+}
+
+func uploadVMFile(ctx context.Context, flags cli.VMImagesFlags, name, dir string) error {
+	if flags.DiskFormat == "machine" {
+		if flags.Firmware != "" || flags.SHA256 != "" {
+			return fmt.Errorf("set firmware and file checksums in the machine description")
+		}
+		return uploadMachine(ctx, name, dir)
+	}
+	_, err := uploadFullImage(ctx, flags, name, dir)
+	return err
+
 }

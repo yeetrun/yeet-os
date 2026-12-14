@@ -349,6 +349,11 @@ func validateTrustedVMJailerPath(path string, ownerUID uint32) error {
 		if stat.Uid != ownerUID && stat.Uid != 0 {
 			return fmt.Errorf("trusted VM runtime input %s is owned by UID %d, want %d", current, stat.Uid, ownerUID)
 		}
+		// Only the store root is writable by nixbld. Its sticky bit
+		// protects root-owned outputs. Check every child as usual.
+		if trustedNixStore(current, stat.Uid, info) {
+			continue
+		}
 		if info.Mode().Perm()&0o022 != 0 {
 			return fmt.Errorf("trusted VM runtime input %s is group or other writable", current)
 		}
@@ -389,6 +394,9 @@ func probeVMRuntimeVersion(ctx context.Context, path string) (string, error) {
 
 func prepareVMJail(plan vmJailPlan) error {
 	if err := prepareVMJailRoot(plan); err != nil {
+		return err
+	}
+	if err := prepareJailParents(plan); err != nil {
 		return err
 	}
 	for _, bind := range plan.Binds {
@@ -717,4 +725,50 @@ func runVMJailCommand(argv []string) error {
 		return fmt.Errorf("run VM jail command %s: %w: %s", formatVMCommandArgv(argv), err, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+func prepareJailParents(plan vmJailPlan) error {
+	// The unit has UMask=0077. Before installing any mounts, allow the
+	// jailed UID to traverse the empty directory skeleton. The host side
+	// of the jail stays private. Never chmod a mounted guest resource.
+	var targets []string
+	for _, bind := range plan.Binds {
+		targets = append(targets, bind.Target)
+	}
+	for _, device := range plan.Devices {
+		targets = append(targets, device.Target)
+	}
+	for _, socket := range plan.SocketLinks {
+		targets = append(targets, socket.JailPath)
+	}
+	for _, target := range targets {
+		rel, err := filepath.Rel(plan.JailRoot, target)
+		if err != nil || !filepath.IsLocal(rel) || rel == "." {
+			return fmt.Errorf("invalid jail target %q", target)
+		}
+		parent := filepath.Dir(target)
+		if err := os.MkdirAll(parent, 0o711); err != nil {
+			return err
+		}
+		if err := allowJailTraversal(parent, plan.JailRoot); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func allowJailTraversal(parent, root string) error {
+	for dir := parent; ; dir = filepath.Dir(dir) {
+		if err := os.Chmod(dir, 0o711); err != nil {
+			return err
+		}
+		if dir == filepath.Clean(root) {
+			break
+		}
+	}
+	return nil
+}
+
+func trustedNixStore(current string, uid uint32, info os.FileInfo) bool {
+	return current == "/nix/store" && uid == 0 && info.IsDir() && info.Mode()&os.ModeSticky != 0 && info.Mode().Perm() == 0o775
 }

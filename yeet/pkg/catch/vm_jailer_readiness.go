@@ -6,9 +6,7 @@ package catch
 
 import (
 	"crypto/sha256"
-	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"os/user"
@@ -16,18 +14,11 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-
-	"golang.org/x/sys/unix"
 )
 
-type vmJailerReadiness string
-
 const (
-	vmJailerReady               vmJailerReadiness = "jailer"
-	vmJailerPendingRestart      vmJailerReadiness = "jailer-pending-restart"
-	vmJailerReadinessMarkerName                   = "vmm-isolation"
-	vmRuntimeUser                                 = "yeet-vm"
-	vmRuntimeNologin                              = staticSystemAccountShell
+	vmRuntimeUser    = "yeet-vm"
+	vmRuntimeNologin = staticSystemAccountShell
 )
 
 type vmRuntimeIdentity struct {
@@ -52,14 +43,7 @@ type vmRuntimeGroupRecord struct {
 var (
 	vmJailerUnsafePattern = regexp.MustCompile(`[^a-z0-9]+`)
 	vmRuntimeUserLookup   = user.Lookup
-	vmRuntimeUserAdd      = func(args []string) error {
-		cmd := exec.Command("useradd", args...)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("create %s system account: %w: %s", vmRuntimeUser, err, strings.TrimSpace(string(out)))
-		}
-		return nil
-	}
-	vmRuntimeNSSLookup = func(args ...string) ([]byte, error) {
+	vmRuntimeNSSLookup    = func(args ...string) ([]byte, error) {
 		cmd := exec.Command("getent", args...)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
@@ -68,68 +52,6 @@ var (
 		return out, nil
 	}
 )
-
-func vmJailerReadinessMarkerPath(root string) string {
-	return filepath.Join(serviceRunDirForRoot(root), vmJailerReadinessMarkerName)
-}
-
-func vmJailerReadinessForRoot(root string) (vmJailerReadiness, error) {
-	return vmJailerReadinessForRootWithOwner(root, uint32(os.Geteuid()), uint32(os.Getegid()))
-}
-
-func vmJailerReadinessForRootWithOwner(root string, uid, gid uint32) (vmJailerReadiness, error) {
-	path := vmJailerReadinessMarkerPath(root)
-	dir, err := openValidatedVMRuntimeDescriptorDir(filepath.Dir(path), uid)
-	if errors.Is(err, os.ErrNotExist) {
-		return vmJailerPendingRestart, nil
-	}
-	if err != nil {
-		return "", fmt.Errorf("open VM jailer readiness parent: %w", err)
-	}
-	defer func() { _ = dir.Close() }()
-	fd, err := unix.Openat(int(dir.Fd()), filepath.Base(path), unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	if errors.Is(err, unix.ENOENT) {
-		return vmJailerPendingRestart, nil
-	}
-	if err != nil {
-		return "", fmt.Errorf("open VM jailer readiness without following symlinks: %w", err)
-	}
-	file := os.NewFile(uintptr(fd), path)
-	if file == nil {
-		_ = unix.Close(fd)
-		return "", fmt.Errorf("bind VM jailer readiness file descriptor")
-	}
-	return readVMJailerReadinessMarker(dir, file, path, uid, gid)
-}
-
-func readVMJailerReadinessMarker(dir, file *os.File, path string, uid, gid uint32) (vmJailerReadiness, error) {
-	id, stat, err := validateOpenVMRuntimeMarker(file, uid, gid)
-	if err != nil {
-		return "", closeVMJailerFileOnError(file, err)
-	}
-	raw, readErr := io.ReadAll(io.LimitReader(file, 65))
-	closeErr := file.Close()
-	if readErr != nil || closeErr != nil {
-		return "", errors.Join(readErr, closeErr)
-	}
-	if len(raw) > 64 {
-		return "", fmt.Errorf("VM jailer readiness marker is too large")
-	}
-	if err := validateVMRuntimeDescriptorName(dir, filepath.Base(path), id, stat, uid, gid); err != nil {
-		return "", fmt.Errorf("VM jailer readiness marker changed while it was read: %w", err)
-	}
-	if strings.TrimSpace(string(raw)) != string(vmJailerReady) {
-		return "", fmt.Errorf("unsupported VM jailer readiness marker %q", strings.TrimSpace(string(raw)))
-	}
-	return vmJailerReady, nil
-}
-
-func markVMJailerReady(root string) error {
-	if err := writeVMFileAtomic(vmJailerReadinessMarkerPath(root), []byte("jailer\n"), 0o600); err != nil {
-		return fmt.Errorf("write VM jailer readiness: %w", err)
-	}
-	return nil
-}
 
 func writeVMFileAtomic(path string, data []byte, mode os.FileMode) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -149,27 +71,23 @@ func writeVMFileAtomic(path string, data []byte, mode os.FileMode) error {
 		_ = tmp.Close()
 		return err
 	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmpPath, path)
+	if err := os.Rename(tmpPath, path); err != nil {
+		return err
+	}
+	return syncVMRuntimeDirectory(filepath.Dir(path))
 }
 
 func ensureVMRuntimeIdentity() (vmRuntimeIdentity, error) {
 	account, err := vmRuntimeUserLookup(vmRuntimeUser)
 	if err != nil {
-		var unknown user.UnknownUserError
-		if !errors.As(err, &unknown) {
-			return vmRuntimeIdentity{}, fmt.Errorf("lookup %s system account: %w", vmRuntimeUser, err)
-		}
-		args := staticSystemUserAddArgs(vmRuntimeUser, "--user-group")
-		if err := vmRuntimeUserAdd(args); err != nil {
-			return vmRuntimeIdentity{}, err
-		}
-		account, err = vmRuntimeUserLookup(vmRuntimeUser)
-		if err != nil {
-			return vmRuntimeIdentity{}, fmt.Errorf("lookup newly created %s system account: %w", vmRuntimeUser, err)
-		}
+		return vmRuntimeIdentity{}, fmt.Errorf("missing Yeet OS account %s: %w", vmRuntimeUser, err)
 	}
 	uid, err := strconv.Atoi(account.Uid)
 	if err != nil || uid <= 0 {

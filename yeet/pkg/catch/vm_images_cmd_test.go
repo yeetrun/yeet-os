@@ -1130,11 +1130,9 @@ func TestVMImagesUpdateComponentsNoRuntimeMutation(t *testing.T) {
 	})
 	defer restoreEnsure()
 
-	runtime := vmRuntimeLaunchTestArtifact("v1.16.1", filepath.Join(server.cfg.RootDir, "vm-runtimes", "configured"))
 	service := &db.Service{Name: "devbox", ServiceType: db.ServiceTypeVM, VM: &db.VMConfig{Components: &db.VMComponentsConfig{
 		GuestBase: db.VMGuestBaseConfig{ID: "guest-ubuntu-26.04-amd64-v0", ManifestSHA256: strings.Repeat("1", 64), Source: "official"},
 		Kernel:    db.VMKernelArtifactConfig{ID: "kernel-linux-6.1.1-yeet-v1", ManifestSHA256: strings.Repeat("2", 64), SHA256: strings.Repeat("3", 64), Path: "/service/vmlinux", Source: "official"},
-		Runtime:   db.VMRuntimeLifecycleConfig{Configured: runtime},
 	}}}
 	if err := server.cfg.DB.Set(&db.Data{Services: map[string]*db.Service{"devbox": service}}); err != nil {
 		t.Fatal(err)

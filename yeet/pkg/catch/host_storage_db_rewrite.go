@@ -89,7 +89,33 @@ func rewriteHostStorageVMPaths(serviceName string, vm *db.VMConfig, mappings, se
 		{name: "VM.Sockets.VsockSocketPath", value: &vm.Sockets.VsockSocketPath},
 		{name: "VM.PIDFile", value: &vm.PIDFile},
 	})
-	return changed + runtimeChanged + serviceChanged, err
+	changed += runtimeChanged + serviceChanged
+	if err != nil {
+		return changed, err
+	}
+	additional, err := rewriteHostStorageVMFields(serviceName, serviceScopedMappings, machineStorageFields(vm))
+	return changed + additional, err
+}
+
+// Keep inventory and relocation in sync for private machine state.
+func machineStorageFields(m *db.VMConfig) []hostStorageRewriteField {
+	var fields []hostStorageRewriteField
+	if m.Components != nil {
+		fields = append(fields, hostStorageRewriteField{"VM.Components.Kernel.Path", &m.Components.Kernel.Path})
+	}
+	if q := m.QEMU; q != nil {
+		fields = append(fields, hostStorageRewriteField{"VM.QEMU.Variables", &q.Variables})
+		if q.Seed != nil {
+			fields = append(fields, hostStorageRewriteField{"VM.QEMU.Seed.Path", &q.Seed.Path})
+		}
+		if q.Installer != nil {
+			fields = append(fields, hostStorageRewriteField{"VM.QEMU.Installer.Path", &q.Installer.Path})
+		}
+		for i := range q.DataDisks {
+			fields = append(fields, hostStorageRewriteField{fmt.Sprintf("VM.QEMU.DataDisks[%d].Path", i), &q.DataDisks[i].Path})
+		}
+	}
+	return fields
 }
 
 func rewriteHostStorageVMRuntimePaths(serviceName string, components *db.VMComponentsConfig, mappings hostStoragePathMappings) (int, error) {

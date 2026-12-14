@@ -75,6 +75,8 @@ func TestTTYAuthorizationCommandPermissions(t *testing.T) {
 		{name: "vm runtime unprotect", args: []string{"vm", "runtime", "unprotect", "runtime-id"}, want: permissionManage},
 		{name: "vm runtime prune", args: []string{"vm", "runtime", "prune", "--dry-run"}, want: permissionManage},
 		{name: "vm memory status", args: []string{"vm", "memory"}, want: permissionRead},
+		{name: "vm eject", args: []string{"vm", "eject"}, want: permissionManage},
+		{name: "vm attach", args: []string{"vm", "attach", "lab/rescue"}, want: permissionManage},
 		{name: "vm console", args: []string{"vm", "console"}, want: permissionManage},
 		{name: "run", args: []string{"run", "ghcr.io/example/app:latest"}, want: permissionManage},
 		{name: "run as", args: []string{"run", "--run-as=app", "./api"}, want: permissionManage},

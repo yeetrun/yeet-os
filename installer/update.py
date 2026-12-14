@@ -182,6 +182,29 @@ def machine_site(work):
     return site
 
 
+def check_vm_rollback(profile):
+    marker = profile / "etc/yeet-os/vm-data-dir"
+    if not marker.exists():
+        return
+    data = Path(marker.read_text().strip())
+    for name in ("vm-conversion.pending", "vm-restore.pending"):
+        if os.path.lexists(data / name):
+            raise ValueError("Finish VM recovery before rollback")
+    db = data / "db.json"
+    if not db.exists() or json.loads(db.read_bytes()).get("DataVersion", 0) < 16:
+        return
+    # nixos-rebuild --rollback selects the nearest older profile generation.
+    # Older releases lack preSwitchChecks and can overwrite newer records.
+    selected = int(re.fullmatch(r"system-(\d+)-link", profile.readlink().name)[1])
+    older = {int(m[1]): path for path in profile.parent.glob("system-*-link")
+             if (m := re.fullmatch(r"system-(\d+)-link", path.name)) and int(m[1]) < selected}
+    if not older:
+        raise ValueError("No previous system generation")
+    target = older[max(older)] / "etc/yeet-os/vm-data-dir"
+    if not target.is_file() or target.read_text().strip() != str(data):
+        raise ValueError("Restore the matching Catch database and units offline before rollback")
+
+
 def select_generation(action, *args):
     previous = PROFILE.readlink()
     active = RUNNING.resolve(strict=True)
@@ -350,6 +373,7 @@ def main():
             if args.command == "gc":
                 collect_garbage()
             elif args.command == "rollback":
+                check_vm_rollback(PROFILE)
                 select_generation("boot", "--rollback")
                 print(
                     f"Selected {version(PROFILE)} for the next boot. Reboot when ready."

@@ -20,6 +20,52 @@ Build these files from that exact commit in a clean checkout. Run OS commands fr
 
 Run `tools/publish-release /path/to/release-directory` from the tagged checkout. New GitHub drafts use the tagged changelog bullets. An optional second argument supplies a Markdown file to override the GitHub notes. The publisher checks all 20 files, including both standalone bundle versions and executable architectures, uploads them to a draft in `yeetrun/yeet-os`, and compares the GitHub digests before marking the release latest. Pass `--check` to verify the local files alone. AMD64 hosts read the OS manifest from this release. AMD64 and ARM64 workstations use the same release for `yeet upgrade`. The nightly workflow publishes workstation previews to a separate prerelease.
 
+## Convert a DB 15 host with VMs
+
+Use an independent administrative connection. Arrange alternate DNS if a
+guest serves DNS. Keep a tested rescue path and the old system generation.
+Run these steps on the host as root from the new release tree. Supply the
+actual absolute Catch data and services directories from its unit.
+
+```bash
+runtime=$(nix build --no-link --print-out-paths .#lib.updateRuntime.x86_64-linux)
+convert() {
+  python3 tools/convert-vm-host --data "$data" --services "$services" \
+    --catch "$runtime/yeet/bin/catch" --manifest "$runtime/vm-host/manifest.json" "$@"
+}
+convert plan
+```
+
+1. Review every guest, disk, kernel and autostart entry. Resolve pending
+   recovery or unconfirmed runtime trials on the old release. The converter
+   expects the same jailed Firecracker binaries as the target OS. It leaves
+   all disks, guest kernels, network identities and wants links in place.
+2. Prevent new operations. Drain and gracefully shut down the guests. Stop
+   the dashboard, Catch socket and service, both Yeet DNS units if present and
+   all VM units. Fence reactivation. Back up the database, workspace, service
+   roots and disks, systemd tree with enablement links and host configuration.
+   Verify the off-host copy while the writers are stopped.
+3. Run `convert apply`. It saves the original and replacement files in
+   `$data/vm-conversion-v15` and writes the DB last. After interruption run
+   `convert resume` under the same fence. A mismatch with either saved
+   version stops the operation. Keep the archive private.
+4. Check the target before releasing the fence. Run
+   `"$runtime/yeet/bin/catch" --data-dir="$data" vm-check-generation "$runtime/vm-host/manifest.json"`.
+   Activate the matching OS release via `yeet-os upgrade`. Verify the effective
+   units, start a canary, check DNS and the remaining guests, then confirm a
+   reboot preserves identities, networking, autostart and storage.
+5. If validation fails before new writes, keep the fence, run
+   `convert rollback` and select the matching old generation. If files have
+   changed since conversion, reconcile the changes offline using the backup.
+   Restore matching units, DB and configuration together. Booting the old
+   generation with DB 16 can corrupt state.
+
+Exercise the release on a disposable nested-KVM builder before publication.
+
+```bash
+nix build --max-jobs 1 .#checks.x86_64-linux.vm-{host,managed,catalog,installer,recovery}
+```
+
 ## Website
 
 The first version heading in `yeet/website/docs/changelog.mdx` must match the release tag. The publisher checks this even with `--check`. Once the stable release is public, the publisher uses your GitHub CLI login to start [Sync release docs](https://github.com/yeetrun/yeet-website/actions/workflows/sync-release-docs.yml) on the website's main branch. The workflow copies the tagged manual, including the changelog, and checks [the live changelog](https://yeetrun.com/docs/changelog) after the site builds.

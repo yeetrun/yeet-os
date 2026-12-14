@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net/netip"
 
+	"github.com/yeetrun/yeet/pkg/vm"
 	"tailscale.com/tailcfg"
 )
 
@@ -413,6 +414,7 @@ func (src *VMConfig) Clone() *VMConfig {
 	}
 	dst := new(VMConfig)
 	*dst = *src
+	dst.QEMU = src.QEMU.Clone()
 	dst.Components = src.Components.Clone()
 	dst.Networks = append(src.Networks[:0:0], src.Networks...)
 	return dst
@@ -420,7 +422,9 @@ func (src *VMConfig) Clone() *VMConfig {
 
 // A compilation failure here means this code must be regenerated, with the command at the top of this file.
 var _VMConfigCloneNeedsRegeneration = VMConfig(struct {
-	Runtime     string
+	Engine      vm.Engine
+	UUID        string
+	QEMU        *VMQEMUConfig
 	Image       VMImageConfig
 	Components  *VMComponentsConfig
 	CPUs        int
@@ -433,6 +437,58 @@ var _VMConfigCloneNeedsRegeneration = VMConfig(struct {
 	Sockets     VMSocketConfig
 	PIDFile     string
 	SetupState  string
+}{})
+
+// Clone makes a deep copy of VMQEMUConfig.
+// The result aliases no memory with the original.
+func (src *VMQEMUConfig) Clone() *VMQEMUConfig {
+	if src == nil {
+		return nil
+	}
+	dst := new(VMQEMUConfig)
+	*dst = *src
+	dst.DataDisks = append(src.DataDisks[:0:0], src.DataDisks...)
+	if dst.Seed != nil {
+		dst.Seed = new(*src.Seed)
+	}
+	if dst.Installer != nil {
+		dst.Installer = new(*src.Installer)
+	}
+	return dst
+}
+
+// A compilation failure here means this code must be regenerated, with the command at the top of this file.
+var _VMQEMUConfigCloneNeedsRegeneration = VMQEMUConfig(struct {
+	Machine        string
+	Firmware       string
+	FirmwareSHA256 string
+	NestedKVM      bool
+	Display        bool
+	Managed        bool
+	UID            uint32
+	Variables      string
+	DataDisks      []VMDiskConfig
+	Seed           *VMMediaConfig
+	Installer      *VMMediaConfig
+	BootInstaller  bool
+}{})
+
+// Clone makes a deep copy of VMMediaConfig.
+// The result aliases no memory with the original.
+func (src *VMMediaConfig) Clone() *VMMediaConfig {
+	if src == nil {
+		return nil
+	}
+	dst := new(VMMediaConfig)
+	*dst = *src
+	return dst
+}
+
+// A compilation failure here means this code must be regenerated, with the command at the top of this file.
+var _VMMediaConfigCloneNeedsRegeneration = VMMediaConfig(struct {
+	Path   string
+	SHA256 string
+	Bytes  int64
 }{})
 
 // Clone makes a deep copy of VMImageConfig.
@@ -473,9 +529,11 @@ func (src *VMDiskConfig) Clone() *VMDiskConfig {
 
 // A compilation failure here means this code must be regenerated, with the command at the top of this file.
 var _VMDiskConfigCloneNeedsRegeneration = VMDiskConfig(struct {
-	Backend string
-	Bytes   int64
-	Path    string
+	Serial       string
+	SourceSHA256 string
+	Backend      string
+	Bytes        int64
+	Path         string
 }{})
 
 // Clone makes a deep copy of VMNetworkConfig.

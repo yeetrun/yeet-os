@@ -1829,14 +1829,10 @@ func (r *isoConcreteRemoveSteps) cleanVMUnitBeforeDelete() error {
 }
 
 func (r *isoConcreteRemoveSteps) cleanVMJailBeforeDelete() error {
-	if !r.vm || r.service.VM == nil {
+	if !r.vm || r.service.VM == nil || r.service.VM.QEMU != nil {
 		return nil
 	}
-	rootFS := strings.TrimSpace(r.service.VM.Image.RootFS)
-	if !filepath.IsAbs(rootFS) {
-		return nil
-	}
-	plan := newVMJailCleanupPlan(r.service.Name, filepath.Join(filepath.Dir(rootFS), "firecracker"), vmJailerBaseForDataRoot(r.server.cfg.RootDir), []string{
+	plan := newVMJailCleanupPlan(r.service.Name, "firecracker", vmJailerBaseForDataRoot(r.server.cfg.RootDir), []string{
 		r.service.VM.Sockets.APISocketPath,
 		r.service.VM.Sockets.VsockSocketPath,
 	})

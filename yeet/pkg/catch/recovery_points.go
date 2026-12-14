@@ -54,6 +54,10 @@ func recoveryTargetForService(service *db.Service) (recoveryTarget, bool, error)
 		return recoveryTarget{}, false, nil
 	}
 	if service.ServiceType == db.ServiceTypeVM && service.VM != nil {
+		if isFullMachine(service) {
+			_, err := machineDatasets(service)
+			return recoveryTarget{Service: service, ServiceType: string(db.ServiceTypeVM), StorageKind: recoveryStorageMachine, Dataset: service.ServiceRootZFS}, err == nil, err
+		}
 		dataset, err := vmSnapshotDataset(service.VM.Disk)
 		if err != nil {
 			return recoveryTarget{}, false, err
@@ -130,6 +134,9 @@ func (s *Server) createRecoveryPoint(ctx context.Context, serviceName string, fl
 		return err
 	}
 	if service.ServiceType == db.ServiceTypeVM {
+		if isFullMachine(service) {
+			return s.createMachinePoint(ctx, service, flags, w)
+		}
 		return s.createVMSnapshot(ctx, service.Name, flags, w)
 	}
 	return s.createServiceRootRecoveryPoint(ctx, service, flags, w)
@@ -171,11 +178,11 @@ func (s *Server) createServiceRootRecoveryPoint(ctx context.Context, service *db
 }
 
 func (s *Server) setRecoveryPointProtected(ctx context.Context, serviceName, selector string, protected bool, w io.Writer) error {
-	point, _, err := s.resolveRecoveryPoint(ctx, serviceName, selector)
+	point, svc, err := s.resolveRecoveryPoint(ctx, serviceName, selector)
 	if err != nil {
 		return err
 	}
-	if err := setSnapshotProperty(ctx, s.zfsRunner, point.Name, "com.yeetrun:protected", fmt.Sprintf("%t", protected)); err != nil {
+	if err := s.protectPoint(ctx, svc, point.Name, protected); err != nil {
 		return err
 	}
 	if protected {
@@ -187,7 +194,7 @@ func (s *Server) setRecoveryPointProtected(ctx context.Context, serviceName, sel
 }
 
 func (s *Server) removeRecoveryPoint(ctx context.Context, serviceName, selector string, yes bool, rw io.ReadWriter) error {
-	point, _, err := s.resolveRecoveryPoint(ctx, serviceName, selector)
+	point, svc, err := s.resolveRecoveryPoint(ctx, serviceName, selector)
 	if err != nil {
 		return err
 	}
@@ -204,7 +211,13 @@ func (s *Server) removeRecoveryPoint(ctx context.Context, serviceName, selector 
 			return nil
 		}
 	}
-	if err := destroySnapshot(ctx, s.zfsRunner, point.Name); err != nil {
+	remove := func() error { return s.destroyPoint(ctx, svc, point.Name) }
+	if isFullMachine(svc) {
+		err = s.withMachineMutation(ctx, remove)
+	} else {
+		err = remove()
+	}
+	if err != nil {
 		return err
 	}
 	writef(rw, "Removed recovery point: %s\n", point.Name)
@@ -272,6 +285,14 @@ func (s *Server) listRecoveryPointsForService(ctx context.Context, service *db.S
 		if !isRecoverySnapshotForTarget(snap, target) {
 			continue
 		}
+		if isFullMachine(service) {
+			if snap.Checkpoint != recoveryModeMachine {
+				continue
+			}
+			if _, err := s.validateMachinePoint(ctx, service, snap.Name, false); err != nil {
+				continue
+			}
+		}
 		points = append(points, recoveryPointFromSnapshot(target, snap))
 	}
 	return points, nil
@@ -333,6 +354,8 @@ func recoveryRetentionLabel(protected bool) string {
 func recoveryPointActions(point recoveryPoint) []string {
 	actions := []string{"inspect"}
 	switch point.StorageKind {
+	case recoveryStorageMachine:
+		actions = append(actions, "restore")
 	case recoveryStorageServiceRoot, recoveryStorageVMZVOL:
 		actions = append(actions, "clone", "restore")
 	}

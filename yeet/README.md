@@ -250,29 +250,62 @@ yeet run <vm> vm://ubuntu/26.04
 yeet ssh <vm>
 ```
 
-VMs add a boundary that a native sandbox cannot: a separate kernel. Yeet launches Firecracker through the matching Firecracker jailer. Catch prepares the VM's host resources as root, then the jailer runs the VMM as the static, non-login `yeet-vm` host account. That host account is separate from both the VM guest login user and native-service `--run-as` identities.
+Yeet OS runs Firecracker and QEMU side by side. Both appear in `yeet status`
+and use the same service names, storage roots, networking and lifecycle commands.
+Start with Firecracker for a small Linux service. Choose QEMU when you need
+firmware, a graphical installer, an existing boot disk or nested virtualization.
+Both require x86-64 Yeet OS with KVM and TAP support. Standalone Catch can
+continue to serve container workloads.
 
-Yeet creates `yeet-vm` automatically before it prepares a VM. Yeet derives VM paths from stored configuration, so custom data roots, custom service roots, and ZFS-backed VM storage are supported.
-
-The host Firecracker and jailer pair has its own lifecycle. It is not the guest root filesystem, guest packages, guest kernel, or guest login user, even though an incautious "upgrade the VM" can make those layers sound like one thing. See what each VM has running, configured, staged, and available for rollback:
-
-```bash
-yeet vm runtime status
-yeet vm runtime status <vm> --format=json-pretty
-```
-
-Runtime status includes VMs with missing component metadata as `metadata-missing`. Catch install/upgrade verifies and recovers existing descriptor-backed launch configurations without restarting guests; unverifiable VMs remain unchanged with an adoption warning.
-
-Runtime policy is manual by default. `yeet vm runtime update` refreshes the host runtime cache without staging or restarting a VM. `upgrade` stages an exact runtime for the next start. Add `--restart` only when downtime is acceptable:
+## Create a full VM
 
 ```bash
-yeet vm runtime update
-yeet vm runtime upgrade <vm>
-yeet vm runtime upgrade <vm> --restart
-yeet vm runtime rollback <vm> --restart
+yeet run worker vm://ubuntu/26.04 --engine=qemu --memory=4g --vcpus=2 --disk=32g
+yeet run runner vm://ubuntu/26.04 --nested-kvm --memory=6g --vcpus=4 --disk=64g
 ```
 
-A guest package upgrade cannot request a host runtime change. A normal guest reboot can consume a runtime that an operator or host policy already staged, but it cannot select or download one. Upgrading Catch leaves running VMs alone. The optional `stage-on-restart` policy stages promoted releases without restarting VMs. Guest activity crosses that boundary only after an operator or host policy has placed something on the other side of it.
+Ubuntu offers both engines. NixOS currently offers Firecracker. The default
+for both managed images is Firecracker. QEMU hardware options imply QEMU,
+and conflicting choices fail before creation. A machine keeps its engine
+and disk across restarts. To move between engines, create another service
+and migrate the workload.
+
+Managed QEMU Ubuntu boots via UEFI with a private variable store. Cloud-init
+sets up networking and the SSH key on first boot. Use `--display` for graphical
+access. QEMU reserves its full memory allocation. Omit `--memory-min` and
+balloon settings. Enable nested KVM only for trusted guests and test
+`/dev/kvm` inside the VM before starting a build.
+
+## Boot your own disk or installer
+
+```bash
+yeet vm images import lab/server ./server.qcow2 --firmware=bios
+yeet run server vm://lab/server --net=lan --disk=64g --display
+yeet run desktop --iso=./linux.iso --net=lan --memory=4g --disk=40g
+```
+
+Use a self-contained raw or QCOW2 disk. Select firmware that matches
+the installed boot loader. The target disk must fit the virtual size.
+Imports and installers require an explicit LAN connection to a host
+bridge. They supply their own users, networking and SSH configuration.
+A successful launch alone does not establish that these guests are ready.
+
+In the dashboard on the VM host, select **New VM** to review the image,
+hardware and network before creation. Use the display on the service page
+for installation. Access requires management and SSH permissions. A new
+connection needs a fresh ticket. The installer boots once. Shut down the
+installed system, eject the ISO and start it from disk.
+
+```bash
+yeet stop desktop
+yeet vm eject desktop
+yeet start desktop
+```
+
+For recovery, import a compatible ISO with `yeet vm images import lab/rescue ./rescue.iso`
+and run `yeet vm attach desktop lab/rescue` while stopped. A graceful stop
+requests guest shutdown. Use `yeet stop desktop --force` only if prepared
+to lose unwritten data.
 
 Create and restore a VM disk recovery point on a ZFS-backed VM:
 
@@ -281,7 +314,7 @@ yeet snapshots create <vm> --comment "before package upgrade"
 yeet snapshots restore <vm> <snapshot> --stop --start --yes
 ```
 
-For a running VM, Catch pauses the guest, takes one atomic ZFS snapshot of the disk, then resumes it. The result is crash-consistent disk state, not guest memory or VMM runtime state. Raw-disk VMs cannot be snapshotted, and restore replaces only the VM disk state.
+Firecracker supports crash-consistent live disk snapshots. Stop QEMU before creating or restoring a recovery point. The point covers all disks and persistent firmware state. File-backed VMs have no ZFS recovery points.
 
 Service names created by `yeet run` must use lowercase letters, numbers, and dashes, start with a letter, and end with a letter or number. Boring names survive shell scripts.
 

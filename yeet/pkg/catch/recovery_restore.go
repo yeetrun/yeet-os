@@ -22,6 +22,9 @@ func (s *Server) restoreRecoveryPoint(ctx context.Context, serviceName, selector
 	if initialService.ServiceType != db.ServiceTypeVM && strings.TrimSpace(initialService.ServiceRootZFS) == "" {
 		return fmt.Errorf("service %s is not backed by a ZFS service root", initialService.Name)
 	}
+	if isFullMachine(initialService) {
+		return s.restoreMachine(ctx, initialService, selector, flags, rw)
+	}
 	point, service, err := s.resolveRecoveryPoint(ctx, serviceName, selector)
 	if err != nil {
 		return err

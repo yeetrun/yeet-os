@@ -252,11 +252,10 @@ func applyServiceRootMigrationRuntimeChangesForConfigs(ctx context.Context, befo
 		before,
 		after,
 		w,
-		defaultVMRuntimeDescriptorFileDeps(),
 	)
 }
 
-func (s *Server) applyServiceRootMigrationRuntimeChangesForConfigsWithDeps(ctx context.Context, beforeCfg Config, afterCfg Config, before db.Service, after db.Service, w io.Writer, descriptorDeps vmRuntimeDescriptorFileDeps) error {
+func (s *Server) applyServiceRootMigrationRuntimeChangesForConfigsWithDeps(ctx context.Context, beforeCfg Config, afterCfg Config, before db.Service, after db.Service, w io.Writer) error {
 	_ = w
 	if err := ctx.Err(); err != nil {
 		return err
@@ -270,7 +269,6 @@ func (s *Server) applyServiceRootMigrationRuntimeChangesForConfigsWithDeps(ctx c
 		afterCfg,
 		before,
 		after,
-		descriptorDeps,
 	)
 }
 
@@ -280,13 +278,12 @@ func (s *Server) applyReadyServiceRootMigrationRuntimeChanges(
 	afterCfg Config,
 	before db.Service,
 	after db.Service,
-	descriptorDeps vmRuntimeDescriptorFileDeps,
 ) error {
 	beforeServer := &Server{cfg: beforeCfg}
 	oldRoot := serviceRootFromConfig(beforeCfg, before)
 	newRoot := serviceRootFromConfig(afterCfg, after)
-	if after.VM != nil && after.VM.Components != nil {
-		_, err := regenerateHostStorageVMSystemdUnitWithDeps(ctx, afterCfg, &after, s.catchRunnerPath(), descriptorDeps)
+	if after.VM != nil {
+		_, err := regenerateHostStorageVMSystemdUnit(ctx, afterCfg, &after, s.catchRunnerPath())
 		return err
 	}
 	if err := downDockerComposeForRootMigration(beforeServer, &before, oldRoot); err != nil {

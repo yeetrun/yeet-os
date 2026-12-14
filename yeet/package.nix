@@ -25,6 +25,12 @@ buildYeet (finalAttrs: {
   # Ship a matching workstation helper with the dashboard. The Mac builds the
   # small AppKit launcher locally and uses the operator's installed Yeet CLI.
   postConfigure = ''
+    # Serve the browser client and its notices locally on the authenticated
+    # dashboard. Include only the RFB client, without a websockify server.
+    ${buildPackages.esbuild}/bin/esbuild ${buildPackages.novnc.src}/core/rfb.js \
+      --bundle --format=esm --legal-comments=inline --outfile=cmd/yeet-dashboard/web/novnc.js
+    cat ${buildPackages.novnc.src}/LICENSE.txt ${buildPackages.novnc.src}/vendor/pako/LICENSE \
+      > cmd/yeet-dashboard/web/novnc-license.txt
     kit="$TMPDIR/yeet-connect-macos"
     mkdir -p "$kit/bin"
     cp tools/connect-client/macos/{install,Info.plist,main.swift} "$kit"

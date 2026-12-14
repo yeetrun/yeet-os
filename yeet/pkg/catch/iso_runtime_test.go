@@ -1559,7 +1559,7 @@ func newISOReconcileVMTestServer(t *testing.T, state iso.AllocationState) (*Serv
 	server := newISORuntimeTestServer(t, map[string]*db.ISOAllocation{"devbox": allocation})
 	_, _, err = server.cfg.DB.MutateService("devbox", func(_ *db.Data, service *db.Service) error {
 		service.ServiceType = db.ServiceTypeVM
-		service.VM = &db.VMConfig{Runtime: vmRuntimeFirecracker, Networks: newVMNetworkPlan("devbox", []string{"iso"}, vmNetworkInputs{
+		service.VM = &db.VMConfig{Engine: vmRuntimeFirecracker, Networks: newVMNetworkPlan("devbox", []string{"iso"}, vmNetworkInputs{
 			ISOHostIP: allocation.HostIP, ISOGuestIP: allocation.PeerIP, ISOLink: allocation.Link, ISOTap: allocation.Interface,
 		}).DBNetworks()}
 		return nil

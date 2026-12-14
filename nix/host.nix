@@ -26,6 +26,7 @@ let
     cp -L --remove-destination ${pkgs.pkgsStatic.bash}/bin/bash "$out/bash"
   '';
 in {
+  imports = [ ./vm-host.nix ];
   options.services.yeet-host = {
     enable = lib.mkEnableOption "the Yeet OS workload host";
     dataDir = lib.mkOption {

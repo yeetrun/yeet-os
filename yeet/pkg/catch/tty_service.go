@@ -130,6 +130,10 @@ func (e *ttyExecer) withLockedServiceMutationCheck(check func() error, operation
 }
 
 func (e *ttyExecer) stopCmdFunc() error {
+	return e.stopService(false)
+}
+
+func (e *ttyExecer) stopService(force bool) error {
 	if e.sn == SystemService || e.sn == CatchService {
 		return fmt.Errorf("cannot stop system service")
 	}
@@ -139,6 +143,11 @@ func (e *ttyExecer) stopCmdFunc() error {
 			runner, err := e.serviceRunner()
 			if err != nil {
 				return fmt.Errorf("failed to get service runner: %w", err)
+			}
+			if _, vm := runner.(*vmRunner); vm && !force {
+				if err := e.requestQEMUStop(e.vmProvisionContext()); err != nil {
+					return err
+				}
 			}
 			if err := runner.Stop(); err != nil {
 				return fmt.Errorf("failed to stop %s: %w", target, err)
@@ -557,6 +566,9 @@ func (e *ttyExecer) restartCmdFunc() error {
 	target := e.managedTargetLabel()
 	return e.withLockedServiceActivationMutation(func() error {
 		return e.runAction("restart", "Restart "+target, func() error {
+			if err := e.stopQEMUForRestart(); err != nil {
+				return err
+			}
 			if err := e.preflightISOActivationState(); err != nil {
 				return fmt.Errorf("failed to restart %s: %w", target, err)
 			}
@@ -572,20 +584,7 @@ func (e *ttyExecer) restartCmdFunc() error {
 				return fmt.Errorf("failed to restart %s: %w", target, err)
 			}
 			return e.withTailscaleResolverReadyForActivation(func() error {
-				if handled, err := e.installISOServiceIfAllocated(); handled {
-					if err != nil {
-						return fmt.Errorf("failed to restart %s: %w", target, err)
-					}
-					return nil
-				}
-				runner, err := e.serviceRunner()
-				if err != nil {
-					return fmt.Errorf("failed to get service runner: %w", err)
-				}
-				if err := runner.Restart(); err != nil {
-					return fmt.Errorf("failed to restart %s: %w", target, err)
-				}
-				return nil
+				return e.restartActivated(target)
 			})
 		})
 	})
@@ -1425,4 +1424,33 @@ func (s *dockerComposeServiceRunner) Logs(opts *svc.LogOptions) error {
 
 func (s *dockerComposeServiceRunner) Remove() error {
 	return s.DockerComposeService.Remove()
+}
+
+func (e *ttyExecer) stopQEMUForRestart() error {
+	if e.s != nil {
+		if row, err := e.s.serviceView(e.sn); err == nil && row.VM().Valid() && row.VM().QEMU().Valid() {
+			if err := e.requestQEMUStop(e.vmProvisionContext()); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (e *ttyExecer) restartActivated(target string) error {
+	if handled, err := e.installISOServiceIfAllocated(); handled {
+		if err != nil {
+			return fmt.Errorf("failed to restart %s: %w", target, err)
+		}
+		return nil
+	}
+	runner, err := e.serviceRunner()
+	if err != nil {
+		return fmt.Errorf("failed to get service runner: %w", err)
+	}
+	if err := runner.Restart(); err != nil {
+		return fmt.Errorf("failed to restart %s: %w", target, err)
+	}
+	return nil
+
 }

@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/yeetrun/yeet/pkg/db"
-	"golang.org/x/sys/unix"
 )
 
 func TestVMRuntimeStartupRecoveryHonorsResolverMutationBlockAtEveryBoundary(t *testing.T) {
@@ -43,13 +42,13 @@ func TestVMRuntimeStartupRecoveryHonorsResolverMutationBlockAtEveryBoundary(t *t
 			server.acquireCatchInstallLock = func(context.Context, string) (io.Closer, error) {
 				return resolverTestCloser{}, nil
 			}
-			server.recoverVMRuntimeState = func(context.Context, *Config) error {
+			restore := func() error {
 				recoveries.Add(1)
 				return nil
 			}
 			tt.setup(server)
 
-			if err := server.recoverVMRuntimeStateAfterInstall(context.Background()); err == nil {
+			if err := server.withStartupRestore(context.Background(), restore); !errors.Is(err, errTailscaleResolverRecoveryBlocked) {
 				t.Fatal("blocked VM runtime startup recovery succeeded")
 			}
 			if got := recoveries.Load(); got != 0 {
@@ -59,7 +58,7 @@ func TestVMRuntimeStartupRecoveryHonorsResolverMutationBlockAtEveryBoundary(t *t
 	}
 }
 
-func TestVMRuntimeAdoptionMutationGuardLinearizesRecoveryBlock(t *testing.T) {
+func TestVMStartupRestoreMutationGuardLinearizesRecoveryBlock(t *testing.T) {
 	server := newTestServer(t)
 	entered := make(chan struct{})
 	release := make(chan struct{})
@@ -67,20 +66,16 @@ func TestVMRuntimeAdoptionMutationGuardLinearizesRecoveryBlock(t *testing.T) {
 	server.acquireCatchInstallLock = func(context.Context, string) (io.Closer, error) {
 		return resolverTestCloser{}, nil
 	}
-	server.recoverVMRuntimeState = func(ctx context.Context, cfg *Config) error {
-		return WithVMRuntimeTransactionLock(ctx, cfg, func() error {
-			return server.withTailscaleResolverMutationGuard(func() error {
-				recoveries.Add(1)
-				close(entered)
-				<-release
-				return nil
-			})
-		})
+	restore := func() error {
+		recoveries.Add(1)
+		close(entered)
+		<-release
+		return nil
 	}
 
 	mutationDone := make(chan error, 1)
 	go func() {
-		mutationDone <- server.recoverVMRuntimeStateAfterInstall(context.Background())
+		mutationDone <- server.withStartupRestore(context.Background(), restore)
 	}()
 	<-entered
 
@@ -91,134 +86,84 @@ func TestVMRuntimeAdoptionMutationGuardLinearizesRecoveryBlock(t *testing.T) {
 	assertResolverBlockStillWaiting(t, blockDone)
 	close(release)
 	if err := awaitResolverTestResult(t, mutationDone); err != nil {
-		t.Fatalf("in-flight adoption mutation: %v", err)
+		t.Fatalf("in-flight restore mutation: %v", err)
 	}
 	if err := awaitResolverTestResult(t, blockDone); !errors.Is(err, errTailscaleResolverRecoveryBlocked) {
 		t.Fatalf("recovery block result = %v, want resolver recovery block", err)
 	}
 
-	if err := server.recoverVMRuntimeStateAfterInstall(context.Background()); !errors.Is(
+	if err := server.withStartupRestore(context.Background(), restore); !errors.Is(
 		err,
 		errTailscaleResolverRecoveryBlocked,
 	) {
-		t.Fatalf("adoption mutation after block = %v, want rejection", err)
+		t.Fatalf("restore mutation after block = %v, want rejection", err)
 	}
 	if got := recoveries.Load(); got != 1 {
-		t.Fatalf("adoption recovery calls = %d, want only the completed in-flight mutation", got)
+		t.Fatalf("restore recovery calls = %d, want only the completed in-flight mutation", got)
 	}
 }
 
-func TestVMRuntimeTrialMutationGuardLinearizesRecoveryBlock(t *testing.T) {
-	fixture, coordinator, _ := newVMRuntimeAdoptionTransactionFixture(t, false)
-	adoptVMRuntimeTransitionFixture(t, fixture, coordinator)
-	target, resolved := newVMRuntimeTransitionTarget(t, fixture)
-	if _, err := stageVMRuntimeWithDeps(
-		context.Background(),
-		&fixture.cfg,
-		"devbox",
-		resolved,
-		coordinator,
-	); err != nil {
+func TestVMRestoreJournalMutationGuardLinearizesRecoveryBlock(t *testing.T) {
+	server := newTestServer(t)
+	journal := filepath.Join(server.cfg.RootDir, "vm-restore.pending")
+	if err := writeVMFileAtomic(journal, []byte("{}"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	configured := readLatestVMRuntimeAdoptionData(
-		t,
-		fixture.store,
-	).Services["devbox"].VM.Components.Runtime.Configured
-	deps, _ := writeVMRuntimeTrialReconcileFixture(
-		t,
-		fixture,
-		coordinator,
-		vmRuntimeTrialHealthy,
-		target,
-		configured,
-		"",
-	)
-	realUnlink := deps.control.unlink
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	var unlinks atomic.Int32
-	deps.control.unlink = func(parent int, name string, flags int) error {
+	unlink := func() error {
 		unlinks.Add(1)
 		close(entered)
 		<-release
-		return realUnlink(parent, name, flags)
+		return os.Remove(journal)
 	}
-	view, err := fixture.cfg.DB.Get()
-	if err != nil {
-		t.Fatal(err)
-	}
-	service := view.AsStruct().Services["devbox"]
-	server := &Server{cfg: fixture.cfg}
-
 	mutationDone := make(chan error, 1)
 	go func() {
-		mutationDone <- server.consumeVMRuntimeTrialService(
-			context.Background(),
-			service,
-			deps,
-		)
+		mutationDone <- server.withRestoreMutation(t.Context(), unlink)
 	}()
 	<-entered
 
 	blockDone := make(chan error, 1)
 	go func() {
-		blockDone <- server.blockTailscaleResolverRecovery(assertionError("concurrent trial block"))
+		blockDone <- server.blockTailscaleResolverRecovery(assertionError("concurrent restore block"))
 	}()
 	assertResolverBlockStillWaiting(t, blockDone)
 	close(release)
 	if err := awaitResolverTestResult(t, mutationDone); err != nil {
-		t.Fatalf("in-flight trial mutation: %v", err)
+		t.Fatalf("in-flight restore mutation: %v", err)
 	}
 	if err := awaitResolverTestResult(t, blockDone); !errors.Is(err, errTailscaleResolverRecoveryBlocked) {
 		t.Fatalf("recovery block result = %v, want resolver recovery block", err)
 	}
 
-	latest, err := fixture.cfg.DB.Get()
-	if err != nil {
-		t.Fatal(err)
+	if _, err := os.Stat(journal); !os.IsNotExist(err) {
+		t.Fatalf("expected journal removal: %v", err)
 	}
-	err = server.consumeVMRuntimeTrialService(
-		context.Background(),
-		latest.AsStruct().Services["devbox"],
-		deps,
-	)
+	err := server.withRestoreMutation(t.Context(), unlink)
 	if !errors.Is(err, errTailscaleResolverRecoveryBlocked) {
-		t.Fatalf("trial mutation after block = %v, want rejection", err)
+		t.Fatalf("restore mutation after block = %v, want rejection", err)
 	}
 	if got := unlinks.Load(); got != 1 {
-		t.Fatalf("trial result removals = %d, want only the completed in-flight mutation", got)
+		t.Fatalf("restore journal removals = %d, want only the completed in-flight mutation", got)
 	}
 }
 
 func TestVMRuntimeResolverMutationLockOrderDoesNotDeadlockQueuedBlock(t *testing.T) {
-	fixture, deps, _ := newResolverTrialConsumptionFixture(t)
-	server := &Server{cfg: fixture.cfg}
+	server := newTestServer(t)
 	writerAcquired := make(chan struct{})
 	allowWriter := make(chan struct{})
 	server.tailscaleResolverRecovery.afterBlockLock = func() {
 		close(writerAcquired)
 		<-allowWriter
 	}
-	serviceView, err := fixture.cfg.DB.Get()
-	if err != nil {
-		t.Fatal(err)
-	}
-	service := serviceView.AsStruct().Services["devbox"]
-
 	flockAttempted := make(chan struct{})
-	var signalFlock sync.Once
-	deps.coordinator.journal.flock = func(fd, operation int) error {
-		signalFlock.Do(func() { close(flockAttempted) })
-		return unix.Flock(fd, operation)
-	}
-
 	holderEntered := make(chan struct{})
 	holderGuard := make(chan struct{})
 	holderGuardAttempted := make(chan struct{})
 	holderDone := make(chan error, 1)
 	go func() {
-		holderDone <- WithVMRuntimeTransactionLock(context.Background(), &fixture.cfg, func() error {
+		holderDone <- WithVMRuntimeTransactionLock(context.Background(), &server.cfg, func() error {
 			close(holderEntered)
 			<-holderGuard
 			close(holderGuardAttempted)
@@ -231,9 +176,9 @@ func TestVMRuntimeResolverMutationLockOrderDoesNotDeadlockQueuedBlock(t *testing
 	defer cancelConsumer()
 	consumerDone := make(chan error, 1)
 	go func() {
-		consumerDone <- server.consumeVMRuntimeTrialService(consumerCtx, service, deps)
+		consumerDone <- server.withMachineMutation(&observedVMWait{Context: consumerCtx, waiting: flockAttempted}, func() error { return errors.New("crossed queued block") })
 	}()
-	awaitResolverTestSignal(t, flockAttempted, "trial consumer VM runtime lock attempt")
+	awaitResolverTestSignal(t, flockAttempted, "restore VM runtime lock attempt")
 
 	blockDone := make(chan error, 1)
 	go func() {
@@ -243,7 +188,7 @@ func TestVMRuntimeResolverMutationLockOrderDoesNotDeadlockQueuedBlock(t *testing
 	close(holderGuard)
 	awaitResolverTestSignal(t, holderGuardAttempted, "V holder to attempt G")
 	assertResolverTestPending(t, holderDone, "V holder while writer owns G")
-	assertResolverTestPending(t, consumerDone, "trial consumer while holder owns V")
+	assertResolverTestPending(t, consumerDone, "restore while holder owns V")
 	close(allowWriter)
 
 	if err := awaitResolverTestResult(t, blockDone); !errors.Is(err, errTailscaleResolverRecoveryBlocked) {
@@ -253,81 +198,61 @@ func TestVMRuntimeResolverMutationLockOrderDoesNotDeadlockQueuedBlock(t *testing
 		t.Fatalf("V-to-G holder result = %v, want resolver recovery block", err)
 	}
 	if err := awaitResolverTestResult(t, consumerDone); !errors.Is(err, errTailscaleResolverRecoveryBlocked) {
-		t.Fatalf("trial consumer result = %v, want resolver recovery block rather than lock timeout", err)
+		t.Fatalf("restore result = %v, want resolver recovery block rather than lock timeout", err)
 	}
 }
 
-func TestVMRuntimeRestartDefaultConsumeHonorsResolverBlockWithoutSideEffects(t *testing.T) {
-	fixture, deps, resultPath := newResolverTrialConsumptionFixture(t)
-	server := &Server{cfg: fixture.cfg, vmRuntimeTrialDeps: &deps}
-	if err := WithVMRuntimeTransactionLock(
-		context.Background(),
-		&fixture.cfg,
-		func() error { return nil },
-	); err != nil {
-		t.Fatal(err)
-	}
+func TestVMRestoreHonorsResolverBlockWithoutSideEffects(t *testing.T) {
+	server, resultPath := newResolverRestoreFixture(t)
 	beforeResult, err := os.ReadFile(resultPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	beforeRuntime := readLatestVMRuntimeAdoptionData(
-		t,
-		fixture.store,
-	).Services["devbox"].VM.Components.Runtime
-	beforeJournals := readResolverTestDirNames(
-		t,
-		filepath.Join(fixture.dataRoot, vmRuntimeJournalDirName),
-	)
-	server.blockTailscaleResolverRecovery(assertionError("default consume blocked"))
-
-	outcome, err := server.runtimeRestartDependencies().consume(
-		context.Background(),
-		"devbox",
-	)
+	beforeRuntime, err := os.ReadFile(filepath.Join(server.cfg.RootDir, "db.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeJournals := readResolverTestDirNames(t, server.cfg.RootDir)
+	server.blockTailscaleResolverRecovery(assertionError("default restore blocked"))
+	err = server.withStartupRestore(t.Context(), func() error {
+		if _, _, err := server.cfg.DB.MutateService("devbox", func(_ *db.Data, svc *db.Service) error { svc.VM.SetupState = "changed"; return nil }); err != nil {
+			return err
+		}
+		return os.Remove(resultPath)
+	})
 	if !errors.Is(err, errTailscaleResolverRecoveryBlocked) {
-		t.Fatalf("default consume outcome=%q error=%v, want resolver recovery block", outcome, err)
+		t.Fatalf("restore error=%v, want resolver recovery block", err)
 	}
 	afterResult, err := os.ReadFile(resultPath)
 	if err != nil {
-		t.Fatalf("read blocked trial result: %v", err)
+		t.Fatalf("read blocked restore journal: %v", err)
 	}
 	if !bytes.Equal(afterResult, beforeResult) {
-		t.Fatal("blocked default consume changed the trial result")
+		t.Fatal("blocked restore changed the restore journal")
 	}
-	afterRuntime := readLatestVMRuntimeAdoptionData(
-		t,
-		fixture.store,
-	).Services["devbox"].VM.Components.Runtime
+	afterRuntime, err := os.ReadFile(filepath.Join(server.cfg.RootDir, "db.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !reflect.DeepEqual(afterRuntime, beforeRuntime) {
-		t.Fatalf("blocked default consume changed runtime state:\nbefore: %#v\nafter:  %#v", beforeRuntime, afterRuntime)
+		t.Fatalf("blocked restore changed runtime state:\nbefore: %#v\nafter:  %#v", beforeRuntime, afterRuntime)
 	}
-	afterJournals := readResolverTestDirNames(
-		t,
-		filepath.Join(fixture.dataRoot, vmRuntimeJournalDirName),
-	)
+	afterJournals := readResolverTestDirNames(t, server.cfg.RootDir)
 	if !reflect.DeepEqual(afterJournals, beforeJournals) {
-		t.Fatalf("blocked default consume changed journal artifacts: before=%v after=%v", beforeJournals, afterJournals)
+		t.Fatalf("blocked restore changed journal artifacts: before=%v after=%v", beforeJournals, afterJournals)
 	}
 }
 
 func TestVMRuntimeResolverMutationLocksReleaseOnContextAndError(t *testing.T) {
 	t.Run("context while waiting for V", func(t *testing.T) {
-		fixture, deps, _ := newResolverTrialConsumptionFixture(t)
-		server := &Server{cfg: fixture.cfg}
-		serviceView, err := fixture.cfg.DB.Get()
-		if err != nil {
-			t.Fatal(err)
-		}
-		service := serviceView.AsStruct().Services["devbox"]
-
+		server := newTestServer(t)
 		holderEntered := make(chan struct{})
 		releaseHolder := make(chan struct{})
 		holderDone := make(chan error, 1)
 		go func() {
 			holderDone <- WithVMRuntimeTransactionLock(
 				context.Background(),
-				&fixture.cfg,
+				&server.cfg,
 				func() error {
 					close(holderEntered)
 					<-releaseHolder
@@ -338,20 +263,15 @@ func TestVMRuntimeResolverMutationLocksReleaseOnContextAndError(t *testing.T) {
 		awaitResolverTestSignal(t, holderEntered, "VM runtime context-test holder")
 
 		flockAttempted := make(chan struct{})
-		var signalFlock sync.Once
-		deps.coordinator.journal.flock = func(fd, operation int) error {
-			signalFlock.Do(func() { close(flockAttempted) })
-			return unix.Flock(fd, operation)
-		}
 		ctx, cancel := context.WithCancel(context.Background())
 		consumerDone := make(chan error, 1)
 		go func() {
-			consumerDone <- server.consumeVMRuntimeTrialService(ctx, service, deps)
+			consumerDone <- server.withMachineMutation(&observedVMWait{Context: ctx, waiting: flockAttempted}, func() error { return errors.New("crossed held VM lock") })
 		}()
-		awaitResolverTestSignal(t, flockAttempted, "cancelled trial consumer VM runtime lock attempt")
+		awaitResolverTestSignal(t, flockAttempted, "cancelled restore VM runtime lock attempt")
 		cancel()
 		if err := awaitResolverTestResult(t, consumerDone); !errors.Is(err, context.Canceled) {
-			t.Fatalf("cancelled trial consumer = %v, want context cancellation", err)
+			t.Fatalf("cancelled restore = %v, want context cancellation", err)
 		}
 
 		blockDone := make(chan error, 1)
@@ -369,27 +289,11 @@ func TestVMRuntimeResolverMutationLocksReleaseOnContextAndError(t *testing.T) {
 
 	t.Run("mutation error while holding V and G", func(t *testing.T) {
 		server := newTestServer(t)
-		configured := vmRuntimeLaunchTestArtifact("v1.17.0", "/configured")
-		seedVMRuntimeRestartService(t, server, configured, nil, nil)
-		if _, _, err := server.cfg.DB.MutateService(
-			"devbox",
-			func(_ *db.Data, service *db.Service) error {
-				service.VM.Components.Runtime.Trial = &db.VMRuntimeTrialConfig{
-					State:         string(vmRuntimeTrialHealthy),
-					CandidateID:   configured.ID,
-					RecoveryPoint: "pool/vm@runtime-upgrade",
-				}
-				return nil
-			},
-		); err != nil {
-			t.Fatal(err)
-		}
 		mutationErr := assertionError("unprotect failed")
-		err := server.reconcileHealthyVMRuntimeRecoveryPoint(
-			context.Background(),
-			"devbox",
-			func(context.Context, string) error { return mutationErr },
-		)
+		server.zfsRunner = func(context.Context, ...string) (string, string, error) { return "", "", mutationErr }
+		err := server.withMachineMutation(t.Context(), func() error {
+			return setSnapshotProperty(t.Context(), server.zfsRunner, "pool/vm@protected", "com.yeetrun:protected", "false")
+		})
 		if !errors.Is(err, mutationErr) {
 			t.Fatalf("recovery-point mutation error = %v, want %v", err, mutationErr)
 		}
@@ -450,72 +354,51 @@ func TestVMBalloonMutationBoundaryStopsAfterDynamicResolverBlock(t *testing.T) {
 	}
 }
 
-func TestVMRuntimeTrialConsumerHonorsResolverMutationBlock(t *testing.T) {
-	server := newTestServer(t)
-	configured := vmRuntimeLaunchTestArtifact("v1.17.0", "/configured")
-	seedVMRuntimeRestartService(t, server, configured, nil, nil)
-	if _, _, err := server.cfg.DB.MutateService("devbox", func(_ *db.Data, service *db.Service) error {
-		service.VM.Components.Runtime.Trial = &db.VMRuntimeTrialConfig{
-			State:         string(vmRuntimeTrialHealthy),
-			CandidateID:   configured.ID,
-			RecoveryPoint: "pool/vm@runtime-upgrade",
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
+func TestVMRestoreProtectionHonorsResolverMutationBlock(t *testing.T) {
+	server, _ := newResolverRestoreFixture(t)
 	var unprotectCalls atomic.Int32
-	server.vmRuntimeRestartDeps = &vmRuntimeRestartDeps{
-		unprotect: func(context.Context, string) error {
-			unprotectCalls.Add(1)
-			return nil
-		},
+	server.zfsRunner = func(context.Context, ...string) (string, string, error) {
+		unprotectCalls.Add(1)
+		return "", "", nil
 	}
-	server.blockTailscaleResolverRecovery(assertionError("trial mutation blocked"))
-
-	if err := server.consumeVMRuntimeTrialResults(context.Background()); err == nil {
-		t.Fatal("blocked trial consumer succeeded")
+	server.blockTailscaleResolverRecovery(assertionError("restore mutation blocked"))
+	if err := server.withRestoreMutation(t.Context(), func() error {
+		return setSnapshotProperty(t.Context(), server.zfsRunner, "pool/vm@protected", "com.yeetrun:protected", "false")
+	}); !errors.Is(err, errTailscaleResolverRecoveryBlocked) {
+		t.Fatalf("blocked unprotect: %v", err)
 	}
 	if got := unprotectCalls.Load(); got != 0 {
-		t.Fatalf("blocked trial consumer unprotect calls = %d, want zero", got)
+		t.Fatalf("blocked restore unprotect calls = %d, want zero", got)
 	}
 }
 
-func TestVMRuntimeTrialWatcherHonorsResolverBlockSetAfterLaunch(t *testing.T) {
-	server := newTestServer(t)
-	configured := vmRuntimeLaunchTestArtifact("v1.17.0", "/configured")
-	seedVMRuntimeRestartService(t, server, configured, nil, nil)
-	if _, _, err := server.cfg.DB.MutateService("devbox", func(_ *db.Data, service *db.Service) error {
-		service.VM.Components.Runtime.Trial = &db.VMRuntimeTrialConfig{
-			State:         string(vmRuntimeTrialHealthy),
-			CandidateID:   configured.ID,
-			RecoveryPoint: "pool/vm@runtime-upgrade",
-		}
+func TestVMRestoreProtectionHonorsResolverBlockSetAfterLaunch(t *testing.T) {
+	server, _ := newResolverRestoreFixture(t)
+	var unprotectCalls atomic.Int32
+	server.zfsRunner = func(context.Context, ...string) (string, string, error) {
+		unprotectCalls.Add(1)
+		return "", "", nil
+	}
+	waiting := make(chan struct{})
+	done := make(chan error, 1)
+	err := withMachineOperation(t.Context(), server.cfg.RootDir, func() error {
+		go func() {
+			done <- server.withRestoreMutation(&observedVMWait{Context: t.Context(), waiting: waiting}, func() error {
+				return setSnapshotProperty(t.Context(), server.zfsRunner, "pool/vm@protected", "com.yeetrun:protected", "false")
+			})
+		}()
+		awaitResolverTestSignal(t, waiting, "pending restore")
+		server.blockTailscaleResolverRecovery(assertionError("blocked after restore launch"))
 		return nil
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	var unprotectCalls atomic.Int32
-	server.vmRuntimeRestartDeps = &vmRuntimeRestartDeps{
-		unprotect: func(context.Context, string) error {
-			unprotectCalls.Add(1)
-			return nil
-		},
+	if err := awaitResolverTestResult(t, done); !errors.Is(err, errTailscaleResolverRecoveryBlocked) {
+		t.Fatalf("queued unprotect: %v", err)
 	}
-	server.vmRuntimeTrialDeps = &vmRuntimeTrialConsumerDeps{interval: time.Millisecond}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		server.runVMRuntimeTrialWatcher(ctx)
-	}()
-	server.blockTailscaleResolverRecovery(assertionError("blocked after watcher launch"))
-	time.Sleep(20 * time.Millisecond)
-	cancel()
-	<-done
-
 	if got := unprotectCalls.Load(); got != 0 {
-		t.Fatalf("dynamically blocked watcher unprotect calls = %d, want zero", got)
+		t.Fatalf("dynamically blocked restore unprotect calls = %d, want zero", got)
 	}
 }
 
@@ -581,36 +464,36 @@ func assertResolverTestPending(t *testing.T, result <-chan error, operation stri
 	}
 }
 
-func newResolverTrialConsumptionFixture(
-	t *testing.T,
-) (*vmRuntimeAdoptionFixture, vmRuntimeTrialConsumerDeps, string) {
+// Done is evaluated only once the actual flock reports contention.
+type observedVMWait struct {
+	context.Context
+	waiting chan struct{}
+	once    sync.Once
+}
+
+func (o *observedVMWait) Done() <-chan struct{} {
+	o.once.Do(func() { close(o.waiting) })
+	return o.Context.Done()
+}
+
+func newResolverRestoreFixture(t *testing.T) (*Server, string) {
 	t.Helper()
-	fixture, coordinator, _ := newVMRuntimeAdoptionTransactionFixture(t, false)
-	adoptVMRuntimeTransitionFixture(t, fixture, coordinator)
-	target, resolved := newVMRuntimeTransitionTarget(t, fixture)
-	if _, err := stageVMRuntimeWithDeps(
-		context.Background(),
-		&fixture.cfg,
-		"devbox",
-		resolved,
-		coordinator,
-	); err != nil {
+	s := newTestServer(t)
+	if _, _, err := s.cfg.DB.MutateService("devbox", func(_ *db.Data, row *db.Service) error {
+		row.ServiceType = db.ServiceTypeVM
+		row.VM = &db.VMConfig{Engine: "qemu", UUID: "0b1b70db-88b2-4003-8543-29b402d37933", SetupState: "ready", QEMU: &db.VMQEMUConfig{}}
+		return nil
+	}); err != nil {
 		t.Fatal(err)
 	}
-	configured := readLatestVMRuntimeAdoptionData(
-		t,
-		fixture.store,
-	).Services["devbox"].VM.Components.Runtime.Configured
-	deps, resultPath := writeVMRuntimeTrialReconcileFixture(
-		t,
-		fixture,
-		coordinator,
-		vmRuntimeTrialHealthy,
-		target,
-		configured,
-		"",
-	)
-	return fixture, deps, resultPath
+	path := filepath.Join(s.cfg.RootDir, "vm-restore.pending")
+	if err := writeVMFileAtomic(path, []byte("{\"Version\":1,\"Service\":\"devbox\"}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := withMachineOperation(t.Context(), s.cfg.RootDir, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	return s, path
 }
 
 func readResolverTestDirNames(t *testing.T, path string) []string {

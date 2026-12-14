@@ -178,9 +178,6 @@ func TestVMNetworkPlanFromDBRehydratesISOAllocation(t *testing.T) {
 func TestEnsureVMISONetworkVerifiesPolicyBeforeTapAndTapBeforeReady(t *testing.T) {
 	server := newTestServer(t)
 	root := server.defaultServiceRootDir("devbox")
-	if err := markVMJailerReady(root); err != nil {
-		t.Fatal(err)
-	}
 	allocation := &db.ISOAllocation{
 		Kind:             "vm",
 		State:            "reserved",
@@ -196,7 +193,7 @@ func TestEnsureVMISONetworkVerifiesPolicyBeforeTapAndTapBeforeReady(t *testing.T
 	if err := server.cfg.DB.Set(&db.Data{Services: map[string]*db.Service{
 		"devbox": {
 			Name: "devbox", ServiceRoot: root, ServiceType: db.ServiceTypeVM, ISO: allocation,
-			VM: &db.VMConfig{Runtime: vmRuntimeFirecracker, SetupState: "ready", Networks: []db.VMNetworkConfig{{Mode: "iso", Interface: "eth0", Tap: allocation.Interface, IP: allocation.PeerIP}}},
+			VM: &db.VMConfig{Engine: vmRuntimeFirecracker, SetupState: "ready", Networks: []db.VMNetworkConfig{{Mode: "iso", Interface: "eth0", Tap: allocation.Interface, IP: allocation.PeerIP}}},
 		},
 	}}); err != nil {
 		t.Fatal(err)
@@ -255,9 +252,6 @@ func TestEnsureVMISONetworkVerifiesPolicyBeforeTapAndTapBeforeReady(t *testing.T
 func TestReconcileVMISONetworkPreservesStoppedLifecycle(t *testing.T) {
 	server, allocation := newISOReconcileVMTestServer(t, iso.StateStopped)
 	root := server.defaultServiceRootDir("devbox")
-	if err := markVMJailerReady(root); err != nil {
-		t.Fatal(err)
-	}
 	_, _, err := server.cfg.DB.MutateService("devbox", func(_ *db.Data, service *db.Service) error {
 		service.ServiceRoot = root
 		service.VM.SetupState = "ready"
@@ -1505,7 +1499,7 @@ func TestReconcileVMNetworksEnsuresOwnedStateAndDeletesUnownedState(t *testing.T
 			ServiceType: db.ServiceTypeVM,
 			SvcNetwork:  &db.SvcNetwork{IPv4: netip.MustParseAddr("192.168.100.12")},
 			VM: &db.VMConfig{
-				Runtime:  vmRuntimeFirecracker,
+				Engine:   vmRuntimeFirecracker,
 				Networks: live.DBNetworks(),
 			},
 		},
@@ -1559,14 +1553,11 @@ func TestReconcileVMNetworksEnsuresOwnedStateAndDeletesUnownedState(t *testing.T
 func TestEnsureVMNetworkEnsuresOnlyNamedVM(t *testing.T) {
 	server := newTestServer(t)
 	stubVMNetworkRuntimeIdentity(t)
-	if err := markVMJailerReady(server.defaultServiceRootDir("target")); err != nil {
-		t.Fatal(err)
-	}
 	target := newVMNetworkPlan("target", []string{"svc"}, vmNetworkInputs{ServiceIP: "192.168.100.12"})
 	other := newVMNetworkPlan("other", []string{"svc"}, vmNetworkInputs{ServiceIP: "192.168.100.13"})
 	if err := server.cfg.DB.Set(&db.Data{Services: map[string]*db.Service{
-		"target": {Name: "target", ServiceType: db.ServiceTypeVM, VM: &db.VMConfig{Runtime: vmRuntimeFirecracker, Networks: target.DBNetworks()}},
-		"other":  {Name: "other", ServiceType: db.ServiceTypeVM, VM: &db.VMConfig{Runtime: vmRuntimeFirecracker, Networks: other.DBNetworks()}},
+		"target": {Name: "target", ServiceType: db.ServiceTypeVM, VM: &db.VMConfig{Engine: vmRuntimeFirecracker, Networks: target.DBNetworks()}},
+		"other":  {Name: "other", ServiceType: db.ServiceTypeVM, VM: &db.VMConfig{Engine: vmRuntimeFirecracker, Networks: other.DBNetworks()}},
 	}}); err != nil {
 		t.Fatalf("seed db: %v", err)
 	}
@@ -1592,12 +1583,9 @@ func TestEnsureVMNetworkEnsuresOnlyNamedVM(t *testing.T) {
 func TestEnsureVMNetworkDelegatesTapForReadyVM(t *testing.T) {
 	server := newTestServer(t)
 	root := filepath.Join(t.TempDir(), "services", "target")
-	if err := markVMJailerReady(root); err != nil {
-		t.Fatal(err)
-	}
 	plan := newVMNetworkPlan("target", []string{"svc"}, vmNetworkInputs{ServiceIP: "192.168.100.12"})
 	if err := server.cfg.DB.Set(&db.Data{Services: map[string]*db.Service{
-		"target": {Name: "target", ServiceType: db.ServiceTypeVM, ServiceRoot: root, VM: &db.VMConfig{Runtime: vmRuntimeFirecracker, Networks: plan.DBNetworks()}},
+		"target": {Name: "target", ServiceType: db.ServiceTypeVM, ServiceRoot: root, VM: &db.VMConfig{Engine: vmRuntimeFirecracker, Networks: plan.DBNetworks()}},
 	}}); err != nil {
 		t.Fatalf("seed db: %v", err)
 	}
@@ -1625,19 +1613,22 @@ func TestEnsureVMNetworkDelegatesTapForReadyVM(t *testing.T) {
 	}
 }
 
-func TestEnsureVMNetworkTransitionsPendingVM(t *testing.T) {
+func TestEnsureVMNetworkAfterOfflineCutover(t *testing.T) {
 	server := newTestServer(t)
-	resolvedDataRoot, err := filepath.EvalSymlinks(server.cfg.RootDir)
-	if err != nil {
+	root := filepath.Join(server.cfg.RootDir, "services", "devbox")
+	disk := filepath.Join(serviceDataDirForRoot(root), "rootfs.raw")
+	marker := filepath.Join(serviceRunDirForRoot(root), "vmm-isolation")
+	if err := writeVMFileAtomic(disk, []byte("guest"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	server.cfg.RootDir = resolvedDataRoot
-	fixture := newVMJailerTransitionFixture(t)
-	service := fixture.Data.Services().Get(fixture.Service).AsStruct()
-	if err := server.cfg.DB.Set(&db.Data{Services: map[string]*db.Service{fixture.Service: service}}); err != nil {
-		t.Fatalf("seed db: %v", err)
+	if err := writeVMFileAtomic(marker, []byte("jailer"), 0600); err != nil {
+		t.Fatal(err)
 	}
-
+	network := newVMNetworkPlan("devbox", []string{"svc"}, vmNetworkInputs{ServiceIP: "192.168.100.12"})
+	service := &db.Service{Name: "devbox", ServiceRoot: root, ServiceType: db.ServiceTypeVM, VM: &db.VMConfig{Engine: "firecracker", Networks: network.DBNetworks(), Disk: db.VMDiskConfig{Backend: vmDiskBackendRaw, Path: disk}}}
+	if err := server.cfg.DB.Set(&db.Data{Services: map[string]*db.Service{"devbox": service}}); err != nil {
+		t.Fatal(err)
+	}
 	oldIdentity := vmNetworkEnsureRuntimeIdentity
 	oldTrustedInput := vmJailValidateTrustedInput
 	oldTrustedReadOnly := vmJailValidateReadOnlyPath
@@ -1675,22 +1666,21 @@ func TestEnsureVMNetworkTransitionsPendingVM(t *testing.T) {
 		vmNetworkReconcileRunner = oldRunner
 	})
 
-	if err := server.EnsureVMNetwork(context.Background(), fixture.Service); err != nil {
-		t.Fatalf("EnsureVMNetwork: %v", err)
-	}
-	readiness, err := vmJailerReadinessForRoot(fixture.ServiceRoot)
-	if err != nil {
+	if err := network.ExecuteCleanup(vmNetworkReconcileRunner); err != nil {
 		t.Fatal(err)
 	}
-	if readiness != vmJailerReady {
-		t.Fatalf("readiness = %q, want %q", readiness, vmJailerReady)
-	}
-	if !slices.Contains(delegated, fixture.Disk) {
-		t.Fatalf("delegated storage = %#v, missing raw disk %q", delegated, fixture.Disk)
-	}
-	network, err := vmNetworkPlanForVMService(fixture.Data, fixture.Service)
-	if err != nil {
+	if err := server.EnsureVMNetwork(t.Context(), "devbox"); err != nil {
 		t.Fatal(err)
+	}
+	if len(delegated) != 0 {
+		t.Fatalf("network setup mutated storage: %v", delegated)
+	}
+	if err := delegateVMJailStorage(root, disk, vmRuntimeIdentity{UID: 812, GID: 813}); err != nil {
+		t.Fatal(err)
+	}
+	assertFileContains(t, marker, "jailer")
+	if !slices.Contains(delegated, disk) {
+		t.Fatalf("delegated storage = %#v, missing raw disk %q", delegated, disk)
 	}
 	tap := network.Interfaces[0].Tap
 	cleanup := []string{"ip", "link", "del", tap}
@@ -1702,11 +1692,33 @@ func TestEnsureVMNetworkTransitionsPendingVM(t *testing.T) {
 	}
 }
 
+func TestQEMUNetworkUsesSupervisorTap(t *testing.T) {
+	server := newTestServer(t)
+	plan := newVMNetworkPlan("lab", []string{"svc"}, vmNetworkInputs{ServiceIP: "192.168.100.13"})
+	if err := server.cfg.DB.Set(&db.Data{Services: map[string]*db.Service{"lab": {Name: "lab", ServiceType: db.ServiceTypeVM, VM: &db.VMConfig{Engine: "qemu", QEMU: &db.VMQEMUConfig{}, Networks: plan.DBNetworks()}}}}); err != nil {
+		t.Fatal(err)
+	}
+	oldIdentity, oldRunner := vmNetworkEnsureRuntimeIdentity, vmNetworkReconcileRunner
+	t.Cleanup(func() { vmNetworkEnsureRuntimeIdentity = oldIdentity; vmNetworkReconcileRunner = oldRunner })
+	vmNetworkEnsureRuntimeIdentity = func() (vmRuntimeIdentity, error) {
+		t.Fatal("looked up Firecracker user")
+		return vmRuntimeIdentity{}, nil
+	}
+	var commands [][]string
+	vmNetworkReconcileRunner = func(args []string) error { commands = append(commands, args); return nil }
+	if err := server.EnsureVMNetwork(t.Context(), "lab"); err != nil {
+		t.Fatal(err)
+	}
+	if !containsCommand(commands, []string{"ip", "tuntap", "add", plan.Interfaces[0].Tap, "mode", "tap"}) {
+		t.Fatalf("missing private TAP: %v", commands)
+	}
+}
+
 func TestReconcileVMNetworksDelegatesTapForEveryVM(t *testing.T) {
 	server := newTestServer(t)
 	plan := newVMNetworkPlan("target", []string{"svc"}, vmNetworkInputs{ServiceIP: "192.168.100.12"})
 	if err := server.cfg.DB.Set(&db.Data{Services: map[string]*db.Service{
-		"target": {Name: "target", ServiceType: db.ServiceTypeVM, VM: &db.VMConfig{Runtime: vmRuntimeFirecracker, Networks: plan.DBNetworks()}},
+		"target": {Name: "target", ServiceType: db.ServiceTypeVM, VM: &db.VMConfig{Engine: vmRuntimeFirecracker, Networks: plan.DBNetworks()}},
 	}}); err != nil {
 		t.Fatalf("seed db: %v", err)
 	}
@@ -1745,14 +1757,11 @@ func TestPackageEnsureVMNetworkUsesMinimalDBConfig(t *testing.T) {
 		ServicesRoot: root + "/services",
 	}
 	stubVMNetworkRuntimeIdentity(t)
-	if err := markVMJailerReady(filepath.Join(cfg.ServicesRoot, "target")); err != nil {
-		t.Fatal(err)
-	}
 	target := newVMNetworkPlan("target", []string{"svc"}, vmNetworkInputs{ServiceIP: "192.168.100.12"})
 	other := newVMNetworkPlan("other", []string{"svc"}, vmNetworkInputs{ServiceIP: "192.168.100.13"})
 	if err := cfg.DB.Set(&db.Data{Services: map[string]*db.Service{
-		"target": {Name: "target", ServiceType: db.ServiceTypeVM, VM: &db.VMConfig{Runtime: vmRuntimeFirecracker, Networks: target.DBNetworks()}},
-		"other":  {Name: "other", ServiceType: db.ServiceTypeVM, VM: &db.VMConfig{Runtime: vmRuntimeFirecracker, Networks: other.DBNetworks()}},
+		"target": {Name: "target", ServiceType: db.ServiceTypeVM, VM: &db.VMConfig{Engine: vmRuntimeFirecracker, Networks: target.DBNetworks()}},
+		"other":  {Name: "other", ServiceType: db.ServiceTypeVM, VM: &db.VMConfig{Engine: vmRuntimeFirecracker, Networks: other.DBNetworks()}},
 	}}); err != nil {
 		t.Fatalf("seed db: %v", err)
 	}
@@ -1805,12 +1814,9 @@ func TestEnsureVMNetworkReportsNonVMService(t *testing.T) {
 func TestEnsureVMNetworkRejectsUnsupportedLANState(t *testing.T) {
 	server := newTestServer(t)
 	stubVMNetworkRuntimeIdentity(t)
-	if err := markVMJailerReady(server.defaultServiceRootDir("badlan")); err != nil {
-		t.Fatal(err)
-	}
 	plan := newVMNetworkPlan("badlan", []string{"lan"}, vmNetworkInputs{})
 	if err := server.cfg.DB.Set(&db.Data{Services: map[string]*db.Service{
-		"badlan": {Name: "badlan", ServiceType: db.ServiceTypeVM, VM: &db.VMConfig{Runtime: vmRuntimeFirecracker, Networks: plan.DBNetworks()}},
+		"badlan": {Name: "badlan", ServiceType: db.ServiceTypeVM, VM: &db.VMConfig{Engine: vmRuntimeFirecracker, Networks: plan.DBNetworks()}},
 	}}); err != nil {
 		t.Fatalf("seed db: %v", err)
 	}
@@ -1834,15 +1840,12 @@ func TestEnsureVMNetworkRejectsUnsupportedLANState(t *testing.T) {
 func TestEnsureVMNetworkRejectsDBBackedNonBridgeLANParent(t *testing.T) {
 	server := newTestServer(t)
 	stubVMNetworkRuntimeIdentity(t)
-	if err := markVMJailerReady(server.defaultServiceRootDir("badlan")); err != nil {
-		t.Fatal(err)
-	}
 	if err := server.cfg.DB.Set(&db.Data{Services: map[string]*db.Service{
 		"badlan": {
 			Name:        "badlan",
 			ServiceType: db.ServiceTypeVM,
 			VM: &db.VMConfig{
-				Runtime: vmRuntimeFirecracker,
+				Engine: vmRuntimeFirecracker,
 				Networks: []db.VMNetworkConfig{{
 					Mode:      "lan",
 					Interface: "eth0",
@@ -1877,7 +1880,7 @@ func TestReconcileVMNetworksRejectsUnsupportedLANStateBeforeCleanup(t *testing.T
 	stubVMNetworkRuntimeIdentity(t)
 	plan := newVMNetworkPlan("badlan", []string{"lan"}, vmNetworkInputs{})
 	if err := server.cfg.DB.Set(&db.Data{Services: map[string]*db.Service{
-		"badlan": {Name: "badlan", ServiceType: db.ServiceTypeVM, VM: &db.VMConfig{Runtime: vmRuntimeFirecracker, Networks: plan.DBNetworks()}},
+		"badlan": {Name: "badlan", ServiceType: db.ServiceTypeVM, VM: &db.VMConfig{Engine: vmRuntimeFirecracker, Networks: plan.DBNetworks()}},
 	}}); err != nil {
 		t.Fatalf("seed db: %v", err)
 	}
@@ -1930,7 +1933,7 @@ func TestReconcileOrphanedVMServiceNetworksIgnoresRouteListerFailure(t *testing.
 			Name:        "livebox",
 			ServiceType: db.ServiceTypeVM,
 			VM: &db.VMConfig{
-				Runtime:  vmRuntimeFirecracker,
+				Engine:   vmRuntimeFirecracker,
 				Networks: live.DBNetworks(),
 			},
 		},
@@ -1982,7 +1985,7 @@ func TestReconcileOrphanedVMServiceNetworksKeepsOwnedSharedVLANLinks(t *testing.
 			Name:        "livebox",
 			ServiceType: db.ServiceTypeVM,
 			VM: &db.VMConfig{
-				Runtime:  vmRuntimeFirecracker,
+				Engine:   vmRuntimeFirecracker,
 				Networks: live.DBNetworks(),
 			},
 		},

@@ -14,6 +14,7 @@ import (
 
 	"github.com/yeetrun/yeet/pkg/catchrpc"
 	"github.com/yeetrun/yeet/pkg/cli"
+	"github.com/yeetrun/yeet/pkg/vm"
 )
 
 type RunDraft struct {
@@ -57,6 +58,8 @@ type RunDraftNetwork struct {
 }
 
 type RunDraftVM struct {
+	vm.Options
+	ISO       string `json:"iso,omitempty"`
 	CPUs      int    `json:"cpus,omitempty"`
 	Memory    string `json:"memory,omitempty"`
 	MemoryMin string `json:"memoryMin,omitempty"`
@@ -268,6 +271,16 @@ func appendRunDraftVMArgs(args []string, vm RunDraftVM) []string {
 	if vm.CPUs != 0 {
 		args = append(args, fmt.Sprintf("--vcpus=%d", vm.CPUs))
 	}
+	args = appendRunDraftStringFlag(args, "--engine", string(vm.Engine))
+	args = appendRunDraftStringFlag(args, "--machine", vm.Machine)
+	args = appendRunDraftStringFlag(args, "--firmware", vm.Firmware)
+	args = appendRunDraftStringFlag(args, "--iso", vm.ISO)
+	if vm.Display {
+		args = append(args, "--display")
+	}
+	if vm.NestedKVM {
+		args = append(args, "--nested-kvm")
+	}
 	args = appendRunDraftStringFlag(args, "--memory", vm.Memory)
 	args = appendRunDraftStringFlag(args, "--memory-min", vm.MemoryMin)
 	args = appendRunDraftStringFlag(args, "--balloon", vm.Balloon)
@@ -292,7 +305,7 @@ func appendRunDraftRestartFlag(args []string, restart *bool) []string {
 }
 
 func runDraftVMFromRunFlags(flags cli.RunFlags) RunDraftVM {
-	return RunDraftVM{
+	return RunDraftVM{Options: flags.VM, ISO: flags.ISO,
 		CPUs:      flags.CPUs,
 		Memory:    strings.TrimSpace(flags.Memory),
 		MemoryMin: strings.TrimSpace(flags.MemoryMin),

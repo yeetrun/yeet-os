@@ -140,7 +140,7 @@ func vmCommandPermissions(args []string) (permissionSet, error) {
 			return newPermissionSet(permissionRead), nil
 		}
 		return newPermissionSet(permissionManage), nil
-	case "console", "set", "kernel":
+	case "console", "set", "kernel", "attach", "eject":
 		return newPermissionSet(permissionManage), nil
 	default:
 		return nil, fmt.Errorf("unclassified vm command %q", args[0])

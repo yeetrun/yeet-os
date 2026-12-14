@@ -161,6 +161,12 @@ func (d *dashboard) peerSources() string {
 
 func (d *dashboard) handler() http.Handler {
 	mux := http.NewServeMux()
+	for _, file := range []string{"novnc.js", "novnc-license.txt"} {
+		mux.HandleFunc("GET /dashboard/"+file, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			http.ServeFileFS(w, r, assets, "web/"+file)
+		})
+	}
 	for _, file := range []string{"ghostty-web.js", "ghostty-vt.wasm"} {
 		mux.HandleFunc("GET /dashboard/"+file, func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, webassets.Ghostty, file) })
 	}

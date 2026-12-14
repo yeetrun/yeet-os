@@ -1,0 +1,39 @@
+<!doctype html>
+<body><main style="width:900px;height:700px"></main><script type="module">
+import RFB from "./novnc.js";
+async function post(path, body) {
+  const res = await fetch("/dashboard/"+path, {method:"POST",headers:{"Content-Type":"application/json","X-Yeet-Dashboard":"1"}, body:JSON.stringify(body)});
+  if (!res.ok) throw Error(await res.text());
+  return await res.json();
+}
+const result = body => fetch("/result", {method:"POST",body});
+const machine = action => post("machines",{Action:action, Name:"desktop", Image:"lab/test", Network:"lan", CPUs:2, Memory:"1g", Disk:"2g"});
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+async function connect() {
+  const path = "display/desktop";
+  const {ticket} = await post(path,{});
+  const client = new RFB(document.querySelector("main"),"wss://"+location.host+"/dashboard/"+path+"?ticket="+encodeURIComponent(ticket));
+  await new Promise((resolve,reject) => {
+    client.addEventListener("connect",resolve);
+    client.addEventListener("disconnect",() => reject(Error("RFB failed")));
+  });
+  return client;
+}
+try {
+  await machine("plan");
+  await machine("create");
+  await sleep(4000);
+  const first = await connect();
+  const stop = new Promise(resolve => first.addEventListener("disconnect", resolve));
+  const keys = setInterval(() => first.sendKey(0xff0d),1000);
+  await stop;
+  clearInterval(keys);
+  await sleep(2000);
+  await machine("eject");
+  await machine("start");
+  await sleep(3000);
+  const second = await connect();
+  await result("installed");
+  second.disconnect();
+} catch (err) { await result(String(err)); }
+</script>

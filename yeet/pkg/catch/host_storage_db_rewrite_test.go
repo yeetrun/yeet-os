@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -124,6 +123,18 @@ func legacyPreservedRewriteTestService(name, root, dataset string) *db.Service {
 			Image: db.VMImageConfig{Kernel: filepath.Join(root, "run", "vmlinux")},
 			Disk:  db.VMDiskConfig{Path: filepath.Join(root, "data", "rootfs.raw")},
 		},
+	}
+}
+
+func TestRelocateWholeMachine(t *testing.T) {
+	q := &db.VMQEMUConfig{Variables: "/old/demo/vars.fd", Seed: &db.VMMediaConfig{Path: "/old/demo/seed.iso"}, Installer: &db.VMMediaConfig{Path: "/old/demo/install.iso"}, DataDisks: []db.VMDiskConfig{{Path: "/old/demo/data0.raw"}, {Path: "/dev/zvol/pool/demo/data1"}}}
+	m := &db.VMConfig{Engine: "qemu", QEMU: q, Disk: db.VMDiskConfig{Path: "/old/demo/root.raw"}}
+	n, err := rewriteHostStorageVMPaths("demo", m, nil, hostStoragePathMappings{{From: "/old", To: "/new", Reason: hostStoragePathReasonServicesDir}})
+	if err != nil || n != 5 {
+		t.Fatalf("relocation: %d, %v", n, err)
+	}
+	if m.Disk.Path != "/new/demo/root.raw" || q.Variables != "/new/demo/vars.fd" || q.Seed.Path != "/new/demo/seed.iso" || q.Installer.Path != "/new/demo/install.iso" || q.DataDisks[0].Path != "/new/demo/data0.raw" || q.DataDisks[1].Path != "/dev/zvol/pool/demo/data1" {
+		t.Fatalf("inconsistent paths: %+v", q)
 	}
 }
 
@@ -274,84 +285,15 @@ func TestRewriteHostStorageDataPaths(t *testing.T) {
 		t.Fatalf("read regenerated host-storage VM unit: %v", err)
 	}
 	unit := string(unitRaw)
-	assertJailerOnlyVMUnit(t, unit)
+	assertMachineUnit(t, unit)
 	for _, want := range []string{
 		"-data-dir /flash/yeet/data",
 		"-services-root /flash/yeet/services",
-		"--service-root /flash/yeet/services/devbox",
-		"--disk-path " + vm.Disk.Path,
-		"--firecracker /flash/yeet/data/vm-images/ubuntu/firecracker",
-		"--jailer /flash/yeet/data/vm-images/ubuntu/jailer",
-		"--jailer-base /flash/yeet/data/vm-jailer",
+		"vm-boot devbox",
 	} {
 		if !strings.Contains(unit, want) {
 			t.Fatalf("regenerated host-storage VM unit missing %q:\n%s", want, unit)
 		}
-	}
-}
-
-func TestHostStorageRegeneratesAdoptedVMRuntimeDescriptorAndUnitWithoutChangingSelection(t *testing.T) {
-	dataRoot := t.TempDir()
-	servicesRoot := filepath.Join(dataRoot, "services")
-	serviceRoot := filepath.Join(servicesRoot, "devbox")
-	if err := os.MkdirAll(serviceDataDirForRoot(serviceRoot), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(serviceRunDirForRoot(serviceRoot), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	systemdDir := t.TempDir()
-	oldSystemdDir := vmSystemdSystemDir
-	vmSystemdSystemDir = systemdDir
-	t.Cleanup(func() { vmSystemdSystemDir = oldSystemdDir })
-
-	runtime := validVMRuntimeDescriptor().Configured
-	runtime.Firecracker = filepath.Join(dataRoot, "vm-runtimes", "amd64", runtime.ID, runtime.ManifestSHA256, "firecracker")
-	runtime.Jailer = filepath.Join(dataRoot, "vm-runtimes", "amd64", runtime.ID, runtime.ManifestSHA256, "jailer")
-	service := &db.Service{
-		Name: "devbox", ServiceType: db.ServiceTypeVM, ServiceRoot: serviceRoot,
-		VM: &db.VMConfig{
-			Disk:       db.VMDiskConfig{Path: filepath.Join(serviceRoot, "data", "rootfs.raw")},
-			Components: &db.VMComponentsConfig{Runtime: db.VMRuntimeLifecycleConfig{Configured: runtime}},
-		},
-	}
-	deps := defaultVMRuntimeDescriptorFileDeps()
-	deps.uid = uint32(os.Geteuid())
-	deps.gid = uint32(os.Getegid())
-	before := *service.VM.Components.Runtime.Clone()
-	units, err := regenerateHostStorageVMSystemdUnitWithDeps(
-		context.Background(), Config{RootDir: dataRoot, ServicesRoot: servicesRoot}, service, "/usr/local/bin/catch", deps,
-	)
-	if err != nil {
-		t.Fatalf("regenerate adopted host-storage VM state: %v", err)
-	}
-	if len(units) != 1 || units[0] != vmSystemdUnitName(service.Name) {
-		t.Fatalf("units = %#v", units)
-	}
-	if !reflect.DeepEqual(before, service.VM.Components.Runtime) {
-		t.Fatalf("runtime selection changed\nbefore=%#v\nafter=%#v", before, service.VM.Components.Runtime)
-	}
-	descriptor, err := readVMRuntimeDescriptorWithOwner(
-		filepath.Join(serviceDataDirForRoot(serviceRoot), vmRuntimeDescriptorFileName), service.Name, deps.uid, deps.gid,
-	)
-	if err != nil || descriptor.Configured != runtime {
-		t.Fatalf("descriptor = %#v, %v", descriptor, err)
-	}
-	unitRaw, err := os.ReadFile(filepath.Join(systemdDir, vmSystemdUnitName(service.Name)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	unit := string(unitRaw)
-	for _, want := range []string{
-		"--runtime-descriptor " + filepath.Join(serviceDataDirForRoot(serviceRoot), vmRuntimeDescriptorFileName),
-		"--runtime-running-marker " + filepath.Join(serviceRunDirForRoot(serviceRoot), vmRuntimeRunningMarkerFileName),
-	} {
-		if !strings.Contains(unit, want) {
-			t.Fatalf("regenerated unit missing %q:\n%s", want, unit)
-		}
-	}
-	if strings.Contains(unit, "--firecracker") || strings.Contains(unit, "--jailer ") {
-		t.Fatalf("regenerated adopted VM unit retained explicit runtime paths:\n%s", unit)
 	}
 }
 

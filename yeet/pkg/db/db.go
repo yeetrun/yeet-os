@@ -16,6 +16,7 @@ import (
 	"sync"
 
 	"github.com/yeetrun/yeet/pkg/fileutil"
+	"github.com/yeetrun/yeet/pkg/vm"
 	"golang.org/x/sys/unix"
 	"tailscale.com/tailcfg"
 	"tailscale.com/util/mak"
@@ -27,7 +28,7 @@ var (
 	syncDBDirectory = func(f *os.File) error { return f.Sync() }
 )
 
-//go:generate go run tailscale.com/cmd/viewer -type=Data,Service,ServiceIdentity,ServiceSandboxStore,ServiceSandboxPolicy,ServiceSandboxExposure,SnapshotPolicy,Volume,ImageRepo,Artifact,DockerNetwork,DockerEndpoint,TailscaleNetwork,EndpointPort,VMConfig,VMImageConfig,VMDiskConfig,VMNetworkConfig,VMSSHConfig,VMConsoleConfig,VMSocketConfig,VMBalloonConfig,VMHostConfig,ISOPool,ISOAllocation,ISOComponent,VMGuestBaseConfig,VMKernelArtifactConfig,VMRuntimeArtifactConfig,VMRuntimeTrialConfig,VMRuntimeLifecycleConfig,VMComponentsConfig,ServiceNetworkConfig --copyright=false
+//go:generate go run tailscale.com/cmd/viewer -type=Data,Service,ServiceIdentity,ServiceSandboxStore,ServiceSandboxPolicy,ServiceSandboxExposure,SnapshotPolicy,Volume,ImageRepo,Artifact,DockerNetwork,DockerEndpoint,TailscaleNetwork,EndpointPort,VMConfig,VMQEMUConfig,VMMediaConfig,VMImageConfig,VMDiskConfig,VMNetworkConfig,VMSSHConfig,VMConsoleConfig,VMSocketConfig,VMBalloonConfig,VMHostConfig,ISOPool,ISOAllocation,ISOComponent,VMGuestBaseConfig,VMKernelArtifactConfig,VMRuntimeArtifactConfig,VMRuntimeTrialConfig,VMRuntimeLifecycleConfig,VMComponentsConfig,ServiceNetworkConfig --copyright=false
 
 // Data is the full JSON structure of the database.
 type Data struct {
@@ -256,7 +257,9 @@ type ServiceNetworkConfig struct {
 }
 
 type VMConfig struct {
-	Runtime    string
+	Engine     vm.Engine
+	UUID       string
+	QEMU       *VMQEMUConfig `json:",omitempty"`
 	Image      VMImageConfig
 	Components *VMComponentsConfig `json:",omitempty"`
 	CPUs       int
@@ -343,10 +346,35 @@ type VMImageConfig struct {
 	MetadataDriver  string `json:",omitempty"`
 }
 
+// VMQEMUConfig fixes the guest-visible hardware at creation. Disk in
+// VMConfig is always the boot volume. Extra virtio disks follow in order.
+type VMQEMUConfig struct {
+	Machine        string
+	Firmware       string
+	FirmwareSHA256 string
+	NestedKVM      bool
+	Display        bool
+	Managed        bool
+	UID            uint32
+	Variables      string         `json:",omitempty"`
+	DataDisks      []VMDiskConfig `json:",omitempty"`
+	Seed           *VMMediaConfig `json:",omitempty"`
+	Installer      *VMMediaConfig `json:",omitempty"`
+	BootInstaller  bool           `json:",omitempty"`
+}
+
+type VMMediaConfig struct {
+	Path   string
+	SHA256 string
+	Bytes  int64
+}
+
 type VMDiskConfig struct {
-	Backend string
-	Bytes   int64
-	Path    string
+	Serial       string `json:",omitempty"`
+	SourceSHA256 string `json:",omitempty"`
+	Backend      string
+	Bytes        int64
+	Path         string
 }
 
 type VMNetworkConfig struct {
@@ -555,6 +583,9 @@ func NewStore(file, serviceRoot string) *Store {
 }
 
 func migrate(d *Data) (migrated bool, _ error) {
+	if d.DataVersion > CurrentDataVersion {
+		return false, fmt.Errorf("database version %d is newer than supported version %d", d.DataVersion, CurrentDataVersion)
+	}
 	for d.DataVersion < CurrentDataVersion {
 		migrator, ok := migrators[d.DataVersion]
 		if !ok {
@@ -745,6 +776,9 @@ func (s *Store) readDataLocked() (_ *Data, created bool, err error) {
 func (s *Store) saveDataLocked(d *Data) (published bool, retErr error) {
 	if d == nil {
 		return false, nil
+	}
+	if d.DataVersion > CurrentDataVersion {
+		return false, fmt.Errorf("refusing to write database version %d", d.DataVersion)
 	}
 	dir := filepath.Dir(s.file)
 	if err := s.ensureDurableDir(dir, 0o755); err != nil {

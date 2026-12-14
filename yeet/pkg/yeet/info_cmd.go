@@ -601,6 +601,10 @@ func renderVMSection(server catchrpc.ServiceInfoResponse) infoSection {
 func vmInfoRows(vm *catchrpc.ServiceVM) []infoRow {
 	candidates := []infoRow{
 		{Label: "Runtime", Value: vm.Runtime},
+		{Label: "Running version", Value: vm.RunningVersion},
+		{Label: "Next boot", Value: vm.NextVersion},
+		{Label: "Machine", Value: vm.Hardware.Machine},
+		{Label: "Firmware", Value: vm.Hardware.Firmware},
 		{Label: "VMM isolation", Value: formatVMMIsolation(vm.VMMIsolation)},
 		{Label: "Image", Value: formatVMImage(vm)},
 		{Label: "CPU", Value: formatVMCPU(vm.CPUs)},

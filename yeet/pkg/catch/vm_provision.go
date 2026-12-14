@@ -13,12 +13,15 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/yeetrun/yeet/pkg/cli"
 	"github.com/yeetrun/yeet/pkg/cmdutil"
 	"github.com/yeetrun/yeet/pkg/db"
 	"github.com/yeetrun/yeet/pkg/iso"
 	"github.com/yeetrun/yeet/pkg/svc"
+	"github.com/yeetrun/yeet/pkg/vm"
 	"golang.org/x/sys/unix"
 )
 
@@ -35,8 +38,6 @@ var (
 	vmProvisionGuestReadyWaitFunc     = waitVMGuestReady
 	vmProvisionEnsureRuntimeIdentity  = ensureVMRuntimeIdentity
 	vmProvisionArtifactsResolver      = resolveVMProvisionArtifactsDefault
-	vmProvisionRuntimeDescriptorDeps  = defaultVMRuntimeDescriptorFileDeps()
-	vmProvisionInspectRuntimePair     = inspectVMRuntimeAdoptionPair
 	ensureVMISOBoundaryForProvision   = func(ctx context.Context, server *Server, service string) error {
 		return server.ensureISONetworkBoundaryLocked(ctx, service)
 	}
@@ -46,6 +47,10 @@ var (
 )
 
 type vmProvisionPlan struct {
+	UUID        string
+	QEMU        *db.VMQEMUConfig
+	RootDisk    db.VMDiskConfig
+	Source      *fullImage
 	Service     string
 	ServiceRoot resolvedServiceRoot
 	Shape       vmShape
@@ -70,12 +75,14 @@ type vmProvisionPlan struct {
 	VsockSocket            string
 	PIDFile                string
 	RuntimeIdentity        vmRuntimeIdentity
-	RuntimeDescriptorPath  string
-	RuntimeDescriptor      *vmRuntimeDescriptor
 }
 
 //nolint:cyclop // Provisioning keeps reservation, rollback, commit, and readiness order explicit.
-func (e *ttyExecer) provisionVM(flags cli.RunFlags, payload string) (retErr error) {
+func (e *ttyExecer) provisionVM(flags cli.RunFlags, payload string) error {
+	return e.provisionMachine(flags, payload, nil)
+}
+
+func (e *ttyExecer) provisionMachine(flags cli.RunFlags, payload string, full *fullImage) (retErr error) {
 	doneProvision := e.traceBlock("vm provision")
 	defer doneProvision()
 	unlock, err := acquireVMProvisionLockForProvision(e.vmProvisionContext(), e.s.cfg.RootDir, e.sn)
@@ -96,16 +103,11 @@ func (e *ttyExecer) provisionVM(flags cli.RunFlags, payload string) (retErr erro
 		if retErr == nil || !rollbackNewService {
 			return
 		}
-		if err := e.rollbackNewVMProvisionReservation(); err != nil {
-			retErr = errors.Join(retErr, fmt.Errorf("rollback VM service reservation: %w", err))
-		}
-		if err := e.cleanupFailedNewVMProvisionRoot(inputs.ServiceRoot); err != nil {
-			retErr = errors.Join(retErr, fmt.Errorf("cleanup failed VM service root: %w", err))
-		}
+		retErr = e.failProvision(retErr, inputs.ServiceRoot)
 	}()
 	ui.StartStep(vmRunStepResolve)
 	doneInputs := e.traceBlock("vm inputs")
-	inputs, err = e.vmProvisionInputs(flags, payload, ui.ImageProgress())
+	inputs, err = e.machineInputs(flags, payload, full, ui)
 	doneInputs()
 	if err != nil {
 		ui.FailStep(err.Error())
@@ -124,7 +126,7 @@ func (e *ttyExecer) provisionVM(flags cli.RunFlags, payload string) (retErr erro
 		return err
 	}
 	donePlan := e.traceBlock("vm plan")
-	plan, err := e.newVMProvisionPlan(flags, payload, inputs.ServiceRoot, inputs.Shape, inputs.Artifacts, svcNet, isoAllocation, inputs.SSHKey, inputs.RuntimeIdentity)
+	plan, err := e.machinePlan(flags, payload, full, inputs, svcNet, isoAllocation)
 	donePlan()
 	if err != nil {
 		ui.FailStep(err.Error())
@@ -153,7 +155,43 @@ func acquireVMProvisionLock(ctx context.Context, rootDir, service string) (func(
 		return nil, err
 	}
 	defer func() { _ = dir.Close() }()
-	name := "vm-provision-" + isoNameToken(service) + ".lock"
+	return acquireMachineLock(ctx, dir, "vm-provision-"+isoNameToken(service)+".lock")
+}
+
+func WithVMRuntimeTransactionLock(ctx context.Context, cfg *Config, fn func() error) error {
+	if cfg == nil {
+		return fmt.Errorf("VM host configuration required")
+	}
+	return WithVMRuntimeRootLock(ctx, cfg.RootDir, fn)
+}
+
+func WithVMRuntimeRootLock(ctx context.Context, root string, fn func() error) error {
+	return withMachineOperation(ctx, root, func() error {
+		if err := checkVMJournals(root); err != nil {
+			return err
+		}
+		return fn()
+	})
+}
+
+func withMachineOperation(ctx context.Context, root string, fn func() error) error {
+	dir, _, err := openValidatedISOOperationRootDir(root)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	unlock, err := acquireMachineLock(ctx, dir, "vm-operation.lock")
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return fn()
+}
+
+func acquireMachineLock(ctx context.Context, dir *os.File, name string) (func(), error) {
 	flags := unix.O_RDWR | unix.O_CLOEXEC | unix.O_NOFOLLOW
 	fd, err := unix.Openat(int(dir.Fd()), name, flags|unix.O_CREAT|unix.O_EXCL, 0o600)
 	created := err == nil
@@ -329,45 +367,19 @@ func resolveVMProvisionArtifactsDefault(e *ttyExecer, ctx context.Context, flags
 		return vmProvisionArtifacts{}, fmt.Errorf("fetch VM image catalog for component resolution: %w", err)
 	}
 	imageRef, official := catalog.ImageByPayload(strings.TrimSpace(payload))
-	if official && catalog.ComponentCatalogs != nil {
-		catalogs, err := fetchVMComponentCatalogs(ctx, cache.httpClient(), *catalog.ComponentCatalogs, true)
-		if err != nil {
-			return vmProvisionArtifacts{}, fmt.Errorf("fetch VM component catalogs: %w", err)
-		}
-		family, err := vmProvisionGuestFamily(imageRef)
-		if err != nil {
-			return vmProvisionArtifacts{}, err
-		}
-		if _, promoted := catalogs.GuestBases.GuestBaseForChannel(family, "stable"); promoted || imageRef.ManifestURL == "" {
-			return e.provisionCatalogVMGuest(ctx, serviceRoot, imageRef, catalogs)
-		}
+	if !official {
+		image, err := e.selectVMProvisionImage(ctx, flags, payload, ui)
+		return vmProvisionArtifacts{Image: image}, err
 	}
-
-	image, err := e.selectVMProvisionImage(ctx, flags, payload, ui)
+	selected, err := e.guestVariant(strings.TrimPrefix(payload, "vm://"), "firecracker")
 	if err != nil {
 		return vmProvisionArtifacts{}, err
 	}
-	return e.materializeVMLegacyProvisionArtifacts(ctx, image)
-}
-
-func (e *ttyExecer) provisionCatalogVMGuest(ctx context.Context, root resolvedServiceRoot, image vmImageCatalogImage, catalogs vmComponentCatalogSet) (vmProvisionArtifacts, error) {
-	policy, err := e.vmProvisionRuntimePolicy()
+	catalogs, err := fetchVMImageGuestKernelCatalogs(ctx, cache.httpClient(), catalog.ComponentCatalogs, true)
 	if err != nil {
-		return vmProvisionArtifacts{}, err
+		return vmProvisionArtifacts{}, fmt.Errorf("fetch VM component catalogs: %w", err)
 	}
-	refs, err := resolveVMProvisionComponentRefs(image, catalogs, vmProvisionComponentSelection{}, policy.Channel)
-	if err != nil {
-		return vmProvisionArtifacts{}, err
-	}
-	return e.materializeVMProvisionComponents(ctx, root, image, refs)
-}
-
-func (e *ttyExecer) vmProvisionRuntimePolicy() (effectiveVMRuntimePolicy, error) {
-	view, err := e.s.getDB()
-	if err != nil {
-		return effectiveVMRuntimePolicy{}, fmt.Errorf("read host VM runtime policy: %w", err)
-	}
-	return effectiveVMRuntimePolicyFor(view.AsStruct().VMHost, nil)
+	return e.resolveOfficialGuest(ctx, serviceRoot, imageRef, catalogs, selected)
 }
 
 func (e *ttyExecer) materializeVMProvisionComponents(ctx context.Context, serviceRoot resolvedServiceRoot, imageRef vmImageCatalogImage, refs vmProvisionComponentRefs) (vmProvisionArtifacts, error) {
@@ -379,9 +391,12 @@ func (e *ttyExecer) materializeVMProvisionComponents(ctx context.Context, servic
 	if err != nil {
 		return vmProvisionArtifacts{}, fmt.Errorf("cache VM kernel %s: %w", refs.Kernel.KernelID, err)
 	}
-	runtimeArtifact, err := (vmRuntimeCache{Root: filepath.Join(e.s.cfg.RootDir, "vm-runtimes")}).Ensure(ctx, refs.Runtime)
+	host, err := readVMHostRuntime(vmHostManifest)
 	if err != nil {
-		return vmProvisionArtifacts{}, fmt.Errorf("cache VM runtime %s: %w", refs.Runtime.RuntimeID, err)
+		return vmProvisionArtifacts{}, err
+	}
+	if err := host.verify(); err != nil {
+		return vmProvisionArtifacts{}, err
 	}
 	kernelDir := filepath.Join(serviceDataDirForRoot(serviceRoot.Root), "kernels", kernel.Manifest.KernelID, kernel.ManifestSHA256)
 	kernelTarget := filepath.Join(kernelDir, vmKernelFilename)
@@ -392,18 +407,18 @@ func (e *ttyExecer) materializeVMProvisionComponents(ctx context.Context, servic
 		Paths: vmImagePaths{
 			Manifest: guest.ManifestPath, Dir: guest.Dir,
 			KernelPath: kernelTarget, RootFSPath: guest.RootFSPath,
-			FirecrackerPath: runtimeArtifact.Firecracker, JailerPath: runtimeArtifact.Jailer,
+			FirecrackerPath: host.Firecracker.Binary, JailerPath: host.Firecracker.Jailer,
 		},
-		Manifest: vmImageManifestFromComponents(imageRef, guest, kernel, runtimeArtifact),
+		Manifest: vmImageManifestFromComponents(imageRef, guest, kernel),
 	}
 	return vmProvisionArtifacts{
-		Image: image, GuestBase: guest.DBConfig(), Kernel: kernelConfig, Runtime: runtimeArtifact,
+		Image: image, GuestBase: guest.DBConfig(), Kernel: kernelConfig,
 		KernelSourcePath: kernel.KernelPath, KernelConfigSourcePath: kernel.ConfigPath,
 		KernelConfigTargetPath: configTarget, KernelConfigSHA256: kernel.Manifest.Config.SHA256,
 	}, nil
 }
 
-func vmImageManifestFromComponents(image vmImageCatalogImage, guest vmGuestBaseArtifact, kernel vmKernelArtifact, runtimeArtifact db.VMRuntimeArtifactConfig) vmImageManifest {
+func vmImageManifestFromComponents(image vmImageCatalogImage, guest vmGuestBaseArtifact, kernel vmKernelArtifact) vmImageManifest {
 	guestSystemInit := ""
 	if guest.Manifest.OS == "nixos" {
 		guestSystemInit = "/run/current-system/init"
@@ -415,173 +430,13 @@ func vmImageManifestFromComponents(image vmImageCatalogImage, guest vmGuestBaseA
 		DefaultUser: image.DefaultUser, KernelPolicy: "yeet-managed", GuestInit: vmGuestInitPath,
 		GuestSystemInit: guestSystemInit, MetadataDriver: image.MetadataDriver,
 		Kernel: vmKernelFilename, RootFS: vmGuestBaseRootFSFilename,
-		Firecracker: filepath.Base(runtimeArtifact.Firecracker), Jailer: filepath.Base(runtimeArtifact.Jailer),
 		RootFSSize:    guest.Manifest.RootFS.UncompressedBytes,
 		KernelVersion: kernel.Manifest.KernelID, UpstreamKernelVersion: kernel.Manifest.UpstreamVersion,
 		Checksums: map[string]string{
-			vmKernelFilename:                           kernel.Manifest.VMLinux.SHA256,
-			vmGuestBaseRootFSFilename:                  guest.Manifest.RootFS.SHA256,
-			filepath.Base(runtimeArtifact.Firecracker): runtimeArtifact.FirecrackerSHA256,
-			filepath.Base(runtimeArtifact.Jailer):      runtimeArtifact.JailerSHA256,
+			vmKernelFilename:          kernel.Manifest.VMLinux.SHA256,
+			vmGuestBaseRootFSFilename: guest.Manifest.RootFS.SHA256,
 		},
 	}
-}
-
-func (e *ttyExecer) materializeVMLegacyProvisionArtifacts(ctx context.Context, image vmImageAsset) (vmProvisionArtifacts, error) {
-	jailer, err := image.RequireJailer()
-	if err != nil {
-		return vmProvisionArtifacts{}, err
-	}
-	runtimeVersion, err := vmProvisionInspectRuntimePair(ctx, image.Paths.FirecrackerPath, jailer)
-	if err != nil {
-		return vmProvisionArtifacts{}, fmt.Errorf("verify legacy VM Firecracker and jailer pair: %w", err)
-	}
-	evidence, err := vmProvisionLegacyEvidenceForImage(image, jailer)
-	if err != nil {
-		return vmProvisionArtifacts{}, err
-	}
-	composition, err := vmProvisionLegacyCompositionForImage(image, runtimeVersion, evidence)
-	if err != nil {
-		return vmProvisionArtifacts{}, err
-	}
-	_, compositionSHA, err := canonicalVMLegacyComposition(composition)
-	if err != nil {
-		return vmProvisionArtifacts{}, err
-	}
-	guestID, kernelID, runtimeID, err := vmLegacyCompositionIDs(composition, compositionSHA)
-	if err != nil {
-		return vmProvisionArtifacts{}, err
-	}
-	guestManifestSHA, kernelManifestSHA, runtimeManifestSHA := vmProvisionLegacyManifestSHAs(image, jailer, evidence, compositionSHA)
-	source := e.vmProvisionLegacySource(image)
-	return vmProvisionArtifacts{
-		Image: image, Legacy: &image, RuntimePolicy: "manual", RuntimeChannel: "stable",
-		GuestBase: db.VMGuestBaseConfig{
-			ID: guestID, ManifestSHA256: guestManifestSHA, Source: source, RootFSProvenance: compositionSHA,
-		},
-		Kernel: db.VMKernelArtifactConfig{
-			ID: kernelID, ManifestSHA256: kernelManifestSHA, SHA256: evidence.Kernel.SHA256,
-			Path: image.Paths.KernelPath, Source: source,
-		},
-		Runtime: db.VMRuntimeArtifactConfig{
-			ID: runtimeID, ManifestSHA256: runtimeManifestSHA,
-			FirecrackerSHA256: evidence.Firecracker.SHA256, JailerSHA256: evidence.Jailer.SHA256,
-			Firecracker: image.Paths.FirecrackerPath, Jailer: jailer, Source: source,
-		},
-	}, nil
-}
-
-type vmProvisionLegacyEvidenceSet struct {
-	RootFS, Kernel, Config, Initrd, Firecracker, Jailer vmRuntimeAdoptionFileEvidence
-}
-
-func vmProvisionLegacyEvidenceForImage(image vmImageAsset, jailer string) (vmProvisionLegacyEvidenceSet, error) {
-	rootFS, err := vmProvisionLegacyEvidence(image.DiskRootFSPath(), true)
-	if err != nil {
-		return vmProvisionLegacyEvidenceSet{}, err
-	}
-	kernel, err := vmProvisionLegacyEvidence(image.Paths.KernelPath, true)
-	if err != nil {
-		return vmProvisionLegacyEvidenceSet{}, err
-	}
-	config, err := vmProvisionLegacyEvidence(filepath.Join(image.Paths.Dir, vmKernelConfigFilename), false)
-	if err != nil {
-		return vmProvisionLegacyEvidenceSet{}, err
-	}
-	initrd, err := vmProvisionLegacyEvidence(image.Paths.InitrdPath, false)
-	if err != nil {
-		return vmProvisionLegacyEvidenceSet{}, err
-	}
-	firecracker, err := vmProvisionLegacyEvidence(image.Paths.FirecrackerPath, true)
-	if err != nil {
-		return vmProvisionLegacyEvidenceSet{}, err
-	}
-	jailerEvidence, err := vmProvisionLegacyEvidence(jailer, true)
-	if err != nil {
-		return vmProvisionLegacyEvidenceSet{}, err
-	}
-	return vmProvisionLegacyEvidenceSet{
-		RootFS: rootFS, Kernel: kernel, Config: config, Initrd: initrd, Firecracker: firecracker, Jailer: jailerEvidence,
-	}, nil
-}
-
-func vmProvisionLegacyCompositionForImage(image vmImageAsset, runtimeVersion string, evidence vmProvisionLegacyEvidenceSet) (vmLegacyCompositionRecord, error) {
-	guestName := image.Manifest.Distro
-	if name := strings.TrimSpace(image.Manifest.Name); name != "" {
-		guestName = name
-	}
-	kernelVersion := image.Manifest.Version
-	if version := strings.TrimSpace(image.Manifest.KernelVersion); version != "" {
-		kernelVersion = version
-	}
-	composition, err := newVMLegacyCompositionRecord(vmLegacyCompositionInput{
-		Architecture: image.Manifest.Architecture, GuestName: guestName, GuestVersion: image.Manifest.Version,
-		KernelVersion: kernelVersion, FirecrackerVersion: runtimeVersion,
-		RootFS: evidence.RootFS, Kernel: evidence.Kernel, KernelConfig: evidence.Config, Initrd: evidence.Initrd,
-		Firecracker: evidence.Firecracker, Jailer: evidence.Jailer,
-	})
-	if err != nil {
-		return vmLegacyCompositionRecord{}, fmt.Errorf("derive legacy VM component composition: %w", err)
-	}
-	return composition, nil
-}
-
-func vmProvisionLegacyManifestSHAs(image vmImageAsset, jailer string, evidence vmProvisionLegacyEvidenceSet, compositionSHA string) (guest, kernel, runtime string) {
-	manifestSHA := vmProvisionLegacyManifestSHA(image.Paths.Manifest, compositionSHA)
-	guest = compositionSHA
-	if image.DiskRootFSPath() == image.Paths.RootFSPath && image.Manifest.Checksums[image.Manifest.RootFS] == evidence.RootFS.SHA256 {
-		guest = manifestSHA
-	}
-	kernel = compositionSHA
-	if image.Paths.KernelPath == filepath.Join(image.Paths.Dir, image.Manifest.Kernel) && image.Manifest.Checksums[image.Manifest.Kernel] == evidence.Kernel.SHA256 {
-		kernel = manifestSHA
-	}
-	runtime = compositionSHA
-	if image.Paths.FirecrackerPath == filepath.Join(image.Paths.Dir, image.Manifest.Firecracker) &&
-		jailer == filepath.Join(image.Paths.Dir, image.Manifest.Jailer) &&
-		image.Manifest.Checksums[image.Manifest.Firecracker] == evidence.Firecracker.SHA256 &&
-		image.Manifest.Checksums[image.Manifest.Jailer] == evidence.Jailer.SHA256 {
-		runtime = manifestSHA
-	}
-	return guest, kernel, runtime
-}
-
-func vmProvisionLegacyManifestSHA(path, fallback string) string {
-	digest, err := sha256File(path)
-	if err != nil {
-		return fallback
-	}
-	return digest
-}
-
-func (e *ttyExecer) vmProvisionLegacySource(image vmImageAsset) string {
-	if vmProvisionPathWithin(filepath.Join(e.s.cfg.RootDir, "vm-images", "local"), image.Paths.Dir) {
-		return string(vmRuntimeAdoptionLocalLegacy)
-	}
-	return string(vmRuntimeAdoptionOfficialLegacy)
-}
-
-func vmProvisionLegacyEvidence(path string, required bool) (vmRuntimeAdoptionFileEvidence, error) {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		if required {
-			return vmRuntimeAdoptionFileEvidence{}, fmt.Errorf("legacy VM component path is required")
-		}
-		return vmRuntimeAdoptionFileEvidence{}, nil
-	}
-	digest, err := sha256File(path)
-	if err != nil {
-		if !required && errors.Is(err, os.ErrNotExist) {
-			return vmRuntimeAdoptionFileEvidence{}, nil
-		}
-		return vmRuntimeAdoptionFileEvidence{}, fmt.Errorf("hash legacy VM component %s: %w", path, err)
-	}
-	return vmRuntimeAdoptionFileEvidence{Path: path, Exists: true, SHA256: digest}, nil
-}
-
-func vmProvisionPathWithin(root, target string) bool {
-	rel, err := filepath.Rel(filepath.Clean(root), filepath.Clean(target))
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func (e *ttyExecer) vmProvisionContext() context.Context {
@@ -597,6 +452,10 @@ func (e *ttyExecer) prepareVMServiceRoot(flags cli.RunFlags) (resolvedServiceRoo
 		return resolvedServiceRoot{}, err
 	}
 	if !resolvedRoot.ZFS {
+		// Default locations may still contain data from a removed service.
+		if _, err := validateRequestedServiceRoot(resolvedRoot.Root); err != nil {
+			return resolvedServiceRoot{}, err
+		}
 		_, err := os.Stat(resolvedRoot.Root)
 		if err != nil {
 			if !errors.Is(err, os.ErrNotExist) {
@@ -1054,6 +913,17 @@ func (e *ttyExecer) startVMAfterProvision(ctx context.Context, plan vmProvisionP
 		return vmGuestReadyReport{}, err
 	}
 	doneRestart()
+	var timeout time.Duration
+	if plan.QEMU != nil {
+		if err := e.waitForMonitor(ctx, plan, ui); err != nil {
+			return vmGuestReadyReport{}, err
+		}
+		if !plan.QEMU.Managed {
+			ui.DoneStep("QEMU running")
+			return vmGuestReadyReport{}, nil
+		}
+		timeout = 3 * time.Minute
+	}
 	ui.DoneStep("")
 	ui.StartStep(vmRunStepReadiness)
 	waitReady := vmProvisionGuestReadyWaitFunc
@@ -1062,6 +932,7 @@ func (e *ttyExecer) startVMAfterProvision(ctx context.Context, plan vmProvisionP
 	}
 	doneWait := e.traceBlock("vm guest readiness wait")
 	report, err := waitReady(ctx, vmGuestReadyWaitInput{
+		Timeout:     timeout,
 		Service:     plan.Service,
 		Network:     plan.Network,
 		Boundary:    readyBoundary,
@@ -1127,16 +998,8 @@ func (e *ttyExecer) cleanupFailedNewVMProvisionRoot(root resolvedServiceRoot) er
 }
 
 func cleanupFailedVMFilesystemRoot(root string, removeRoot bool) error {
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		return fmt.Errorf("read failed VM service root %q: %w", root, err)
-	}
 	var errs []error
-	for _, entry := range entries {
-		path := filepath.Join(root, entry.Name())
+	for _, path := range serviceDirectoryPlan(root) {
 		if err := os.RemoveAll(path); err != nil {
 			errs = append(errs, fmt.Errorf("remove failed VM service root child %q: %w", path, err))
 		}
@@ -1188,7 +1051,12 @@ func vmShapeFromRunFlags(profile vmHostProfile, flags cli.RunFlags, policy vmMem
 	if err := validateVMShape(shape); err != nil {
 		return vmShape{}, err
 	}
-	if err := admitVMMemory(profile, shape.MemoryBytes, shape.MinMemoryBytes, policy); err != nil {
+	maxBytes, minBytes := shape.MemoryBytes, shape.MinMemoryBytes
+	if flags.VM.Engine == vm.QEMU {
+		maxBytes += qemuOverhead
+		minBytes = maxBytes
+	}
+	if err := admitVMMemory(profile, maxBytes, minBytes, policy); err != nil {
 		return vmShape{}, err
 	}
 	return shape, nil
@@ -1285,7 +1153,7 @@ func (e *ttyExecer) newVMProvisionPlan(flags cli.RunFlags, payload string, resol
 	if err != nil {
 		return vmProvisionPlan{}, err
 	}
-	networkPlan, jailerPath, err := prepareVMProvisionRuntime(image, runtimeIdentity, networkPlan)
+	networkPlan, _, err = prepareVMProvisionRuntime(image, runtimeIdentity, networkPlan)
 	if err != nil {
 		return vmProvisionPlan{}, err
 	}
@@ -1345,41 +1213,7 @@ func (e *ttyExecer) newVMProvisionPlan(flags cli.RunFlags, payload string, resol
 	if err != nil {
 		return vmProvisionPlan{}, err
 	}
-	unitConfig := vmSystemdConfig{
-		Service:          e.sn,
-		Runner:           e.s.catchRunnerPath(),
-		DataDir:          e.s.cfg.RootDir,
-		ServicesRoot:     e.s.cfg.ServicesRoot,
-		ServiceRoot:      resolvedRoot.Root,
-		DiskPath:         diskPath,
-		Firecracker:      image.Paths.FirecrackerPath,
-		Jailer:           jailerPath,
-		JailerBase:       vmJailerBaseForDataRoot(e.s.cfg.RootDir),
-		ConfigPath:       firecrackerPath,
-		APISocket:        apiSocket,
-		ConsoleSocket:    filepath.Join(runDir, "serial.sock"),
-		VsockSocket:      vsockSocket,
-		WorkingDirectory: resolvedRoot.Root,
-	}
-	var runtimeDescriptor *vmRuntimeDescriptor
-	runtimeDescriptorPath := ""
-	if components != nil {
-		descriptor, descriptorErr := vmRuntimeDescriptorFromService(&db.Service{
-			Name: e.sn, ServiceType: db.ServiceTypeVM,
-			VM: &db.VMConfig{Runtime: vmRuntimeFirecracker, Components: components.Clone()},
-		})
-		if descriptorErr != nil {
-			return vmProvisionPlan{}, descriptorErr
-		}
-		runtimeDescriptor = &descriptor
-		runtimeDescriptorPath = filepath.Join(serviceDataDirForRoot(resolvedRoot.Root), vmRuntimeDescriptorFileName)
-		unitConfig.Firecracker = ""
-		unitConfig.Jailer = ""
-		unitConfig.RuntimeDescriptor = runtimeDescriptorPath
-		unitConfig.RuntimeRunningMarker = filepath.Join(runDir, vmRuntimeRunningMarkerFileName)
-		unitConfig.RuntimeTrialResult = filepath.Join(runDir, vmRuntimeTrialResultFileName)
-	}
-	unit, err := renderVMSystemdUnit(unitConfig)
+	unit, err := renderMachineUnit(e.s.cfg, e.sn, e.s.catchRunnerPath(), resolvedRoot.Root)
 	if err != nil {
 		return vmProvisionPlan{}, err
 	}
@@ -1408,8 +1242,7 @@ func (e *ttyExecer) newVMProvisionPlan(flags cli.RunFlags, payload string, resol
 		VsockSocket:            vsockSocket,
 		PIDFile:                filepath.Join(runDir, "firecracker.pid"),
 		RuntimeIdentity:        runtimeIdentity,
-		RuntimeDescriptorPath:  runtimeDescriptorPath,
-		RuntimeDescriptor:      runtimeDescriptor,
+		UUID:                   uuid.NewString(),
 	}, nil
 }
 
@@ -1450,40 +1283,49 @@ func prepareVMProvisionRuntime(image vmImageAsset, identity vmRuntimeIdentity, n
 }
 
 func (e *ttyExecer) applyVMProvisionArtifacts(ctx context.Context, plan vmProvisionPlan, ui *vmProvisionUI) (networkTouched bool, err error) {
-	if err := e.applyVMProvisionDisk(ctx, plan, ui); err != nil {
-		return networkTouched, err
-	}
-	ui.StartStep(vmRunStepMetadata)
-	doneWriteMetadata := e.traceBlock("vm write metadata")
-	if err := writeVMMetadata(plan.ServiceRoot.Root, plan.Metadata); err != nil {
+	if plan.QEMU != nil {
+		ui.StartStep(vmRunStepDisk)
+		if err := prepareFullDisks(ctx, plan); err != nil {
+			ui.FailStep(err.Error())
+			return false, err
+		}
+		ui.DoneStep("")
+	} else {
+		if err := e.applyVMProvisionDisk(ctx, plan, ui); err != nil {
+			return networkTouched, err
+		}
+		ui.StartStep(vmRunStepMetadata)
+		doneWriteMetadata := e.traceBlock("vm write metadata")
+		if err := writeVMMetadata(plan.ServiceRoot.Root, plan.Metadata); err != nil {
+			doneWriteMetadata()
+			retErr := fmt.Errorf("write VM metadata: %w", err)
+			ui.FailStep(retErr.Error())
+			return networkTouched, retErr
+		}
 		doneWriteMetadata()
-		retErr := fmt.Errorf("write VM metadata: %w", err)
-		ui.FailStep(retErr.Error())
-		return networkTouched, retErr
-	}
-	doneWriteMetadata()
-	injectMetadata := vmProvisionMetadataInjector
-	if injectMetadata == nil {
-		injectMetadata = injectVMMetadataIntoRootFS
-	}
-	doneInject := e.traceBlock("vm inject metadata")
-	if err := injectMetadata(ctx, plan.DiskPath, plan.Metadata); err != nil {
+		injectMetadata := vmProvisionMetadataInjector
+		if injectMetadata == nil {
+			injectMetadata = injectVMMetadataIntoRootFS
+		}
+		doneInject := e.traceBlock("vm inject metadata")
+		if err := injectMetadata(ctx, plan.DiskPath, plan.Metadata); err != nil {
+			doneInject()
+			retErr := fmt.Errorf("inject VM metadata: %w", err)
+			ui.FailStep(retErr.Error())
+			return networkTouched, retErr
+		}
 		doneInject()
-		retErr := fmt.Errorf("inject VM metadata: %w", err)
-		ui.FailStep(retErr.Error())
-		return networkTouched, retErr
-	}
-	doneInject()
-	ui.DoneStep("")
-	ui.StartStep(vmRunStepConfig)
-	doneConfig := e.traceBlock("vm firecracker config")
-	if err := writeVMProvisionConfigArtifacts(plan); err != nil {
+		ui.DoneStep("")
+		ui.StartStep(vmRunStepConfig)
+		doneConfig := e.traceBlock("vm firecracker config")
+		if err := writeVMProvisionConfigArtifacts(plan); err != nil {
+			doneConfig()
+			ui.FailStep(err.Error())
+			return networkTouched, err
+		}
 		doneConfig()
-		ui.FailStep(err.Error())
-		return networkTouched, err
+		ui.DoneStep("")
 	}
-	doneConfig()
-	ui.DoneStep("")
 	ui.StartStep(vmRunStepNetwork)
 	doneNetwork := e.traceBlock("vm network setup")
 	networkTouched = true
@@ -1526,7 +1368,7 @@ func (e *ttyExecer) applyVMProvisionDisk(ctx context.Context, plan vmProvisionPl
 }
 
 func vmProvisionDiskBasePreparer(plan vmProvisionPlan) vmDiskBasePreparer {
-	if plan.Components == nil || plan.Artifacts.Legacy != nil {
+	if plan.Components == nil {
 		return nil
 	}
 	return func(ctx context.Context) (string, func() error, error) {
@@ -1584,14 +1426,6 @@ func writeVMProvisionConfigArtifacts(plan vmProvisionPlan) error {
 	}
 	if err := writeVMFile(plan.FirecrackerConfigPath, plan.FirecrackerConfig, 0o644); err != nil {
 		return fmt.Errorf("write Firecracker config: %w", err)
-	}
-	if plan.RuntimeDescriptor != nil {
-		if err := writeVMRuntimeDescriptorWithDeps(plan.RuntimeDescriptorPath, *plan.RuntimeDescriptor, vmProvisionRuntimeDescriptorDeps); err != nil {
-			return fmt.Errorf("write VM runtime descriptor: %w", err)
-		}
-	}
-	if err := markVMJailerReady(plan.ServiceRoot.Root); err != nil {
-		return fmt.Errorf("mark VM jailer ready: %w", err)
 	}
 	return nil
 }
@@ -1700,16 +1534,9 @@ func stageVMProvisionVerifiedFile(source io.Reader, parent, target, label string
 
 //nolint:cyclop // Generation and iso allocation checks stay adjacent to the atomic DB mutation.
 func (e *ttyExecer) commitVMProvision(plan vmProvisionPlan, payload string, snapshotPolicyFlags *cli.ServiceSetFlags) error {
-	_, _, err := e.s.cfg.DB.MutateService(e.sn, func(_ *db.Data, s *db.Service) error {
-		if plan.Network.hasNetworkMode("iso") {
-			if s.ISO == nil || s.ISO.Kind != string(iso.PayloadVM) || s.ISO.RemoveRequested || s.ISO.State != string(iso.StateReserved) {
-				return fmt.Errorf("service %q no longer has its reserved VM iso allocation", e.sn)
-			}
-			if !vmNetworkMatchesISOAllocation(plan.Network, s.ISO) {
-				return fmt.Errorf("service %q iso allocation changed before provision commit", e.sn)
-			}
-		} else if s.ISO != nil {
-			return fmt.Errorf("service %q has an iso allocation but the VM plan is not iso", e.sn)
+	_, _, err := e.s.cfg.DB.MutateService(e.sn, func(data *db.Data, s *db.Service) error {
+		if err := plan.checkReservation(s); err != nil {
+			return err
 		}
 		applyVMServiceRoot(s, e.s.defaultServiceRootDir(e.sn), plan.ServiceRoot)
 		s.ServiceType = db.ServiceTypeVM
@@ -1722,12 +1549,10 @@ func (e *ttyExecer) commitVMProvision(plan vmProvisionPlan, payload string, snap
 		if plan.Components != nil {
 			imageDigest = plan.Components.GuestBase.ManifestSHA256
 			imageKernel = plan.Components.Kernel.Path
-			if plan.Artifacts.Legacy == nil {
-				imageRootFS = plan.Image.Paths.RootFSPath
-			}
+			imageRootFS = plan.Image.Paths.RootFSPath
 		}
 		s.VM = &db.VMConfig{
-			Runtime: vmRuntimeFirecracker,
+			Engine: vmRuntimeFirecracker, UUID: plan.UUID,
 			Image: db.VMImageConfig{
 				Payload:         payload,
 				Version:         plan.Image.Manifest.Version,
@@ -1760,8 +1585,18 @@ func (e *ttyExecer) commitVMProvision(plan vmProvisionPlan, payload string, snap
 			PIDFile:    plan.PIDFile,
 			SetupState: "ready",
 		}
+		if plan.QEMU != nil {
+			if err := plan.assignQEMU(data, s.VM); err != nil {
+				return err
+			}
+		}
 		if snapshotPolicyFlags != nil {
 			if err := applySnapshotFlagsToService(s, *snapshotPolicyFlags); err != nil {
+				return err
+			}
+		}
+		if plan.QEMU != nil {
+			if err := configureMachineSnapshots(s, data.SnapshotDefaults); err != nil {
 				return err
 			}
 		}
@@ -1769,7 +1604,7 @@ func (e *ttyExecer) commitVMProvision(plan vmProvisionPlan, payload string, snap
 			s.ISO.State = string(iso.StateStopped)
 			s.ISO.LastError = ""
 		}
-		return nil
+		return checkVMCommitments(data)
 	})
 	if err != nil {
 		return fmt.Errorf("commit VM service: %w", err)
@@ -1926,7 +1761,7 @@ func (e *ttyExecer) reserveVMISONetwork(flags cli.RunFlags) (*db.ISOAllocation, 
 		}
 		service.ServiceType = db.ServiceTypeVM
 		service.VM = &db.VMConfig{
-			Runtime: vmRuntimeFirecracker,
+			Engine: vmRuntimeFirecracker,
 			Networks: newVMNetworkPlan(e.sn, []string{"iso"}, vmNetworkInputs{
 				ISOHostIP: allocation.HostIP, ISOGuestIP: allocation.PeerIP,
 				ISOLink: allocation.Link, ISOTap: allocation.Interface,
@@ -2075,4 +1910,126 @@ func vmZVOLRootDataset(root resolvedServiceRoot, service string) string {
 		dataset = "yeet/vms"
 	}
 	return dataset + "/root"
+}
+
+func (e *ttyExecer) machineInputs(flags cli.RunFlags, payload string, full *fullImage, ui *vmProvisionUI) (inputs vmProvisionInputs, err error) {
+	if full != nil {
+		inputs.Context = e.vmProvisionContext()
+		inputs.ServiceRoot, err = e.prepareVMServiceRoot(flags)
+		if err == nil {
+			inputs.Shape, err = e.vmProvisionShape(inputs.ServiceRoot, flags)
+		}
+		if err == nil && full.Managed {
+			inputs.SSHKey, err = e.vmSSHKey()
+		}
+	} else {
+		inputs, err = e.vmProvisionInputs(flags, payload, ui.ImageProgress())
+	}
+	return inputs, err
+}
+
+func (e *ttyExecer) machinePlan(flags cli.RunFlags, payload string, full *fullImage, inputs vmProvisionInputs, svcNet *db.SvcNetwork, isoAllocation *db.ISOAllocation) (vmProvisionPlan, error) {
+	var err error
+	var plan vmProvisionPlan
+	if full != nil {
+		var network vmNetworkPlan
+		if full.MAC != "" {
+			if flags.MacvlanMac != "" && !strings.EqualFold(flags.MacvlanMac, full.MAC) {
+				return plan, fmt.Errorf("MAC differs from import")
+			}
+			flags.MacvlanMac = full.MAC
+		}
+		network, err = e.vmNetworkPlanFromFlags(flags, svcNet, isoAllocation)
+		if err == nil {
+			plan, err = e.fullPlan(flags, inputs.ServiceRoot, inputs.Shape, full, network, svcNet, inputs.SSHKey)
+		}
+	} else {
+		plan, err = e.newVMProvisionPlan(flags, payload, inputs.ServiceRoot, inputs.Shape, inputs.Artifacts, svcNet, isoAllocation, inputs.SSHKey, inputs.RuntimeIdentity)
+	}
+	return plan, err
+}
+
+func (plan vmProvisionPlan) checkReservation(s *db.Service) error {
+	if plan.Network.hasNetworkMode("iso") {
+		if s.ISO == nil || s.ISO.Kind != string(iso.PayloadVM) || s.ISO.RemoveRequested || s.ISO.State != string(iso.StateReserved) {
+			return fmt.Errorf("service %q no longer has its reserved VM iso allocation", s.Name)
+		}
+		if !vmNetworkMatchesISOAllocation(plan.Network, s.ISO) {
+			return fmt.Errorf("service %q iso allocation changed before provision commit", s.Name)
+		}
+	} else if s.ISO != nil {
+		return fmt.Errorf("service %q has an iso allocation but the VM plan is not iso", s.Name)
+	}
+	return nil
+}
+
+func (plan vmProvisionPlan) assignQEMU(data *db.Data, m *db.VMConfig) error {
+
+	m.Engine = vm.QEMU
+	m.QEMU = plan.QEMU.Clone()
+	m.Disk = plan.RootDisk
+	m.Image.Digest = plan.Source.Revision
+	if plan.Source.Disk != nil {
+		m.Image.Digest = plan.Source.Disk.SHA256
+	}
+	m.Sockets.VsockGuestCID = 0
+	used := map[uint32]bool{}
+	for _, other := range data.Services {
+		if other != nil && other.VM != nil && other.VM.QEMU != nil {
+			used[other.VM.QEMU.UID] = true
+		}
+	}
+	m.QEMU.UID = qemuUIDBase
+	for used[m.QEMU.UID] {
+		m.QEMU.UID++
+	}
+	if m.QEMU.UID >= qemuUIDLimit {
+		return errors.New("no free VM identities")
+	}
+	return nil
+}
+
+func (e *ttyExecer) waitForMonitor(ctx context.Context, plan vmProvisionPlan, ui *vmProvisionUI) error {
+	row, err := e.s.serviceView(plan.Service)
+	if err != nil {
+		return err
+	}
+	if row.VM().UUID() != plan.UUID || !row.VM().QEMU().Valid() {
+		return fmt.Errorf("machine changed during startup")
+	}
+	if err := waitQEMU(ctx, plan.APISocket, row.VM().QEMU().UID()); err != nil {
+		ui.FailStep(err.Error())
+		return err
+	}
+	return nil
+}
+
+func (e *ttyExecer) failProvision(retErr error, root resolvedServiceRoot) error {
+	if err := e.rollbackNewVMProvisionReservation(); err != nil {
+		retErr = errors.Join(retErr, fmt.Errorf("rollback VM service reservation: %w", err))
+	}
+	if err := e.cleanupFailedNewVMProvisionRoot(root); err != nil {
+		retErr = errors.Join(retErr, fmt.Errorf("cleanup failed VM service root: %w", err))
+	}
+	return retErr
+}
+
+func (e *ttyExecer) resolveOfficialGuest(ctx context.Context, serviceRoot resolvedServiceRoot, imageRef vmImageCatalogImage, catalogs vmImageGuestKernelCatalogs, selected guestVariant) (vmProvisionArtifacts, error) {
+	family, err := vmProvisionGuestFamily(imageRef)
+	if err != nil {
+		return vmProvisionArtifacts{}, err
+	}
+	guest, err := resolveVMProvisionGuestRef(catalogs.GuestBases, family, vmProvisionComponentSelection{GuestBaseID: selected.ID, GuestBaseManifestSHA256: selected.ManifestSHA256})
+	if err != nil {
+		return vmProvisionArtifacts{}, err
+	}
+	if guest.OS+"-"+guest.OSVersion+"-"+guest.Architecture != family {
+		return vmProvisionArtifacts{}, errors.New("guest image does not match payload")
+	}
+	kernel, err := resolveVMProvisionKernelRef(catalogs.Kernels, guest.Architecture, vmProvisionComponentSelection{}, "stable")
+	if err != nil {
+		return vmProvisionArtifacts{}, err
+	}
+	return e.materializeVMProvisionComponents(ctx, serviceRoot, imageRef, vmProvisionComponentRefs{GuestBase: guest, Kernel: kernel})
+
 }

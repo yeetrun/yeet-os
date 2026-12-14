@@ -15,6 +15,8 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/yeetrun/yeet/pkg/catchrpc"
+	"github.com/yeetrun/yeet/pkg/cli"
+	"github.com/yeetrun/yeet/pkg/vm"
 )
 
 const (
@@ -29,26 +31,27 @@ type ProjectConfig struct {
 }
 
 type ServiceEntry struct {
-	Name             string   `toml:"name"`
-	Host             string   `toml:"host"`
-	Type             string   `toml:"type,omitempty"`
-	Payload          string   `toml:"payload,omitempty"`
-	PayloadKind      string   `toml:"payload_kind,omitempty"`
-	EnvFile          string   `toml:"env_file,omitempty"`
-	RunAs            string   `toml:"run_as,omitempty"`
-	ServiceRoot      string   `toml:"service_root,omitempty"`
-	ServiceRootZFS   bool     `toml:"service_root_zfs,omitempty"`
-	Snapshots        string   `toml:"snapshots,omitempty"`
-	SnapshotKeepLast int      `toml:"snapshot_keep_last,omitempty"`
-	SnapshotMaxAge   string   `toml:"snapshot_max_age,omitempty"`
-	SnapshotRequired *bool    `toml:"snapshot_required,omitempty"`
-	SnapshotEvents   []string `toml:"snapshot_events,omitempty"`
-	Ports            []string `toml:"ports,omitempty"`
-	Schedule         string   `toml:"schedule,omitempty"`
-	Sandbox          string   `toml:"sandbox,omitempty"`
-	SandboxRO        []string `toml:"sandbox_ro,omitempty"`
-	SandboxRW        []string `toml:"sandbox_rw,omitempty"`
-	Args             []string `toml:"args,omitempty"`
+	Name             string      `toml:"name"`
+	Host             string      `toml:"host"`
+	Type             string      `toml:"type,omitempty"`
+	Payload          string      `toml:"payload,omitempty"`
+	PayloadKind      string      `toml:"payload_kind,omitempty"`
+	EnvFile          string      `toml:"env_file,omitempty"`
+	RunAs            string      `toml:"run_as,omitempty"`
+	ServiceRoot      string      `toml:"service_root,omitempty"`
+	ServiceRootZFS   bool        `toml:"service_root_zfs,omitempty"`
+	Snapshots        string      `toml:"snapshots,omitempty"`
+	SnapshotKeepLast int         `toml:"snapshot_keep_last,omitempty"`
+	SnapshotMaxAge   string      `toml:"snapshot_max_age,omitempty"`
+	SnapshotRequired *bool       `toml:"snapshot_required,omitempty"`
+	SnapshotEvents   []string    `toml:"snapshot_events,omitempty"`
+	Ports            []string    `toml:"ports,omitempty"`
+	Schedule         string      `toml:"schedule,omitempty"`
+	Sandbox          string      `toml:"sandbox,omitempty"`
+	SandboxRO        []string    `toml:"sandbox_ro,omitempty"`
+	SandboxRW        []string    `toml:"sandbox_rw,omitempty"`
+	Args             []string    `toml:"args,omitempty"`
+	Hardware         *vm.Options `toml:"vm,omitempty"`
 }
 
 type projectConfigTOML struct {
@@ -58,26 +61,27 @@ type projectConfigTOML struct {
 }
 
 type serviceEntryTOML struct {
-	Name             string   `toml:"name"`
-	Host             string   `toml:"host"`
-	Type             string   `toml:"type,omitempty"`
-	Payload          string   `toml:"payload,omitempty"`
-	PayloadKind      string   `toml:"payload_kind,omitempty"`
-	EnvFile          string   `toml:"env_file,omitempty"`
-	RunAs            string   `toml:"run_as,omitempty"`
-	ServiceRoot      string   `toml:"service_root,omitempty"`
-	ServiceRootZFS   bool     `toml:"service_root_zfs,omitempty"`
-	Snapshots        string   `toml:"snapshots,omitempty"`
-	SnapshotKeepLast *int     `toml:"snapshot_keep_last,omitempty"`
-	SnapshotMaxAge   string   `toml:"snapshot_max_age,omitempty"`
-	SnapshotRequired *bool    `toml:"snapshot_required,omitempty"`
-	SnapshotEvents   []string `toml:"snapshot_events,omitempty"`
-	Ports            []string `toml:"ports,omitempty"`
-	Schedule         string   `toml:"schedule,omitempty"`
-	Sandbox          string   `toml:"sandbox,omitempty"`
-	SandboxRO        []string `toml:"sandbox_ro,omitempty"`
-	SandboxRW        []string `toml:"sandbox_rw,omitempty"`
-	Args             []string `toml:"args,omitempty"`
+	Name             string      `toml:"name"`
+	Host             string      `toml:"host"`
+	Type             string      `toml:"type,omitempty"`
+	Payload          string      `toml:"payload,omitempty"`
+	PayloadKind      string      `toml:"payload_kind,omitempty"`
+	EnvFile          string      `toml:"env_file,omitempty"`
+	RunAs            string      `toml:"run_as,omitempty"`
+	ServiceRoot      string      `toml:"service_root,omitempty"`
+	ServiceRootZFS   bool        `toml:"service_root_zfs,omitempty"`
+	Snapshots        string      `toml:"snapshots,omitempty"`
+	SnapshotKeepLast *int        `toml:"snapshot_keep_last,omitempty"`
+	SnapshotMaxAge   string      `toml:"snapshot_max_age,omitempty"`
+	SnapshotRequired *bool       `toml:"snapshot_required,omitempty"`
+	SnapshotEvents   []string    `toml:"snapshot_events,omitempty"`
+	Ports            []string    `toml:"ports,omitempty"`
+	Schedule         string      `toml:"schedule,omitempty"`
+	Sandbox          string      `toml:"sandbox,omitempty"`
+	SandboxRO        []string    `toml:"sandbox_ro,omitempty"`
+	SandboxRW        []string    `toml:"sandbox_rw,omitempty"`
+	Args             []string    `toml:"args,omitempty"`
+	Hardware         *vm.Options `toml:"vm,omitempty"`
 }
 
 type projectConfigLocation struct {
@@ -479,6 +483,10 @@ func validateLoadedProjectConfig(cfg *ProjectConfig) error {
 		}
 	}
 	for i := range cfg.Services {
+		entry := &cfg.Services[i]
+		if err := hydrateVMHardware(entry); err != nil {
+			return err
+		}
 		cloneServiceEntrySandbox(&cfg.Services[i])
 	}
 	return nil
@@ -581,6 +589,12 @@ func serviceEntryForTOML(entry ServiceEntry) serviceEntryTOML {
 		SandboxRO:        canonicalSandboxConfigValues(entry.SandboxRO),
 		SandboxRW:        canonicalSandboxConfigValues(entry.SandboxRW),
 		Args:             cloneStringSlice(entry.Args),
+	}
+	if entry.Type == serviceTypeVM || entry.PayloadKind == serviceTypeVM || isVMPayload(entry.Payload) {
+		if flags, _, err := cli.ParseRun(entry.Args); err == nil && flags.VM != (vm.Options{}) {
+			out.Hardware = &flags.VM
+			out.Args = removeRunFlags(entry.Args, map[string]bool{"--engine": true, "--machine": true, "--firmware": true, "--display": true, "--nested-kvm": true})
+		}
 	}
 	if entry.SnapshotKeepLast != 0 {
 		keepLast := entry.SnapshotKeepLast
@@ -1038,4 +1052,22 @@ func relativeEnvFilePath(configDir, envFile string) string {
 		return envFile
 	}
 	return filepath.Clean(rel)
+}
+
+func hydrateVMHardware(entry *ServiceEntry) error {
+	if entry.Hardware != nil {
+		if entry.Type != serviceTypeVM && entry.PayloadKind != serviceTypeVM && !isVMPayload(entry.Payload) {
+			return fmt.Errorf("%s has VM hardware on a non-VM service", entry.Name)
+		}
+		flags, _, err := cli.ParseRun(entry.Args)
+		if err != nil {
+			return err
+		}
+		if flags.VM != (vm.Options{}) {
+			return fmt.Errorf("specify %s VM hardware in [services.vm] only", entry.Name)
+		}
+		entry.Args = appendRunDraftVMArgs(entry.Args, RunDraftVM{Options: *entry.Hardware})
+		entry.Hardware = nil
+	}
+	return nil
 }

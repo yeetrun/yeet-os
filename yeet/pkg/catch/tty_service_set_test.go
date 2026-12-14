@@ -2193,26 +2193,21 @@ func TestServiceRootMigrationMovesAdoptedVMAndRegeneratesRuntimeState(t *testing
 	oldSystemdDir := vmSystemdSystemDir
 	vmSystemdSystemDir = systemdDir
 	t.Cleanup(func() { vmSystemdSystemDir = oldSystemdDir })
-	descriptorDeps := defaultVMRuntimeDescriptorFileDeps()
-	descriptorDeps.uid = uint32(os.Geteuid())
-	descriptorDeps.gid = uint32(os.Getegid())
+	oldSystemctl := vmProvisionSystemctlFunc
+	t.Cleanup(func() { vmProvisionSystemctlFunc = oldSystemctl })
 	var systemctlCalls [][]string
-	server.vmRuntimeReconcileDeps = &vmRuntimeReconcileDeps{
-		descriptor: descriptorDeps,
-		units: vmUnitTransactionDeps{systemctl: func(args ...string) error {
-			systemctlCalls = append(systemctlCalls, append([]string(nil), args...))
-			return nil
-		}},
-		runner: "/usr/local/bin/catch",
+	vmProvisionSystemctlFunc = func(args ...string) error {
+		systemctlCalls = append(systemctlCalls, append([]string(nil), args...))
+		return nil
 	}
-	runtime := validVMRuntimeDescriptor().Configured
+	const machineID = "2fe2fb6e-c9da-4531-b723-f2e75e297908"
 	if _, _, err := server.cfg.DB.MutateService(name, func(_ *db.Data, s *db.Service) error {
 		s.ServiceType = db.ServiceTypeVM
 		s.ServiceRoot = oldRoot
 		s.ServiceRootZFS = "tank/vms/devbox"
 		s.VM = &db.VMConfig{
-			Disk:       db.VMDiskConfig{Path: filepath.Join(oldRoot, "data", "rootfs.raw")},
-			Components: &db.VMComponentsConfig{Runtime: db.VMRuntimeLifecycleConfig{Configured: runtime}},
+			Disk:   db.VMDiskConfig{Path: filepath.Join(oldRoot, "data", "rootfs.raw")},
+			Engine: "firecracker", UUID: machineID, Components: &db.VMComponentsConfig{},
 		}
 		return nil
 	}); err != nil {
@@ -2242,21 +2237,18 @@ func TestServiceRootMigrationMovesAdoptedVMAndRegeneratesRuntimeState(t *testing
 		t.Fatal(err)
 	}
 	service := dv.AsStruct().Services[name]
-	if service.VM.Components.Runtime.Configured != runtime {
-		t.Fatalf("runtime selection changed: %#v", service.VM.Components.Runtime)
+	if service.VM.Engine != "firecracker" || service.VM.UUID != machineID {
+		t.Fatalf("machine identity changed: %#v", service.VM)
 	}
 	if service.VM.Disk.Path != filepath.Join(newRoot, "data", "rootfs.raw") {
 		t.Fatalf("disk path = %q, want new service root", service.VM.Disk.Path)
-	}
-	if _, err := os.Stat(filepath.Join(serviceDataDirForRoot(newRoot), vmRuntimeDescriptorFileName)); err != nil {
-		t.Fatalf("new runtime descriptor missing: %v", err)
 	}
 	unitRaw, err := os.ReadFile(filepath.Join(systemdDir, vmSystemdUnitName(name)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if unit := string(unitRaw); !strings.Contains(unit, "--service-root "+newRoot) || strings.Contains(unit, "--firecracker") {
-		t.Fatalf("regenerated unit does not use descriptor-mode new root:\n%s", unit)
+	if unit := string(unitRaw); !strings.Contains(unit, "WorkingDirectory="+newRoot) || strings.Contains(unit, "--firecracker") {
+		t.Fatalf("regenerated unit does not use new root:\n%s", unit)
 	}
 	if !reflect.DeepEqual(systemctlCalls, [][]string{{"daemon-reload"}}) {
 		t.Fatalf("systemctl calls = %#v, want daemon-reload", systemctlCalls)

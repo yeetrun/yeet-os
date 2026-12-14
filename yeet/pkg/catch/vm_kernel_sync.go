@@ -62,6 +62,9 @@ func syncVMGuestKernelDefault(ctx context.Context, s *Server, name string, flags
 		if err != nil {
 			return err
 		}
+		if target.service.VM.QEMU != nil {
+			return fmt.Errorf("update the kernel inside the QEMU guest")
+		}
 		components := target.service.VM.Components
 		if components != nil && !vmKernelComponentConfigured(components.Kernel) {
 			return fmt.Errorf("cannot sync the kernel for component-managed VM %q because its kernel lock is incomplete", name)
@@ -104,6 +107,9 @@ func (s *Server) vmKernelSyncTarget(name string) (vmKernelSyncTarget, error) {
 	service := sv.AsStruct()
 	if service.ServiceType != db.ServiceTypeVM || service.VM == nil {
 		return vmKernelSyncTarget{}, fmt.Errorf("service %q is not a VM service", name)
+	}
+	if service.VM.QEMU != nil || service.VM.Engine == "qemu" {
+		return vmKernelSyncTarget{}, fmt.Errorf("QEMU guests manage their own kernels")
 	}
 	return vmKernelSyncTarget{
 		service:     service,
@@ -176,32 +182,29 @@ func AutoSyncVMGuestKernelOnReboot(ctx context.Context, cfg VMConsoleProxyConfig
 	if err != nil {
 		return err
 	}
-	err = autoSyncVMGuestKernelLocked(ctx, dataRoot, servicesRoot, service, serviceRoot, diskPath, configPath, strings.TrimSpace(cfg.RuntimeDescriptor) != "")
+	err = autoSyncVMGuestKernelLocked(ctx, dataRoot, servicesRoot, service, serviceRoot, diskPath, configPath)
 	if err != nil && errors.Is(err, errVMGuestKernelSelectorMissing) {
 		return nil
 	}
 	return err
 }
 
-func autoSyncVMGuestKernelLocked(ctx context.Context, dataRoot, servicesRoot, service, serviceRoot, diskPath, configPath string, descriptorMode bool) error {
+func autoSyncVMGuestKernelLocked(ctx context.Context, dataRoot, servicesRoot, service, serviceRoot, diskPath, configPath string) error {
 	return WithVMRuntimeRootLock(ctx, dataRoot, func() error {
 		stored, err := vmKernelSyncStoredService(dataRoot, servicesRoot, service)
 		if err != nil {
 			return err
 		}
 		if stored == nil {
-			if descriptorMode {
-				return fmt.Errorf("automatic kernel sync for descriptor-managed VMs requires component-aware kernel reconciliation")
-			}
 			_, err := syncVMGuestKernelSelectionToHost(ctx, serviceRoot, service, diskPath, configPath)
 			return err
 		}
-		if stored.VM == nil || stored.VM.Components == nil {
+		if stored.VM == nil || stored.VM.QEMU != nil || stored.VM.Engine == "qemu" {
+			return fmt.Errorf("automatic kernel sync requires a Firecracker guest")
+		}
+		if stored.VM.Components == nil {
 			_, err := syncVMGuestKernelSelectionToHost(ctx, serviceRoot, service, diskPath, configPath)
 			return err
-		}
-		if !descriptorMode {
-			return fmt.Errorf("automatic legacy kernel sync is disabled for adopted VM %q", service)
 		}
 		return syncVMComponentGuestKernelToHost(ctx, dataRoot, servicesRoot, serviceRoot, service, diskPath, configPath, *stored.VM.Components, true)
 	})

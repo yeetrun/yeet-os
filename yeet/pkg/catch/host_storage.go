@@ -1663,7 +1663,6 @@ func (a *hostStorageApplier) completeServiceOperations(ops *hostStorageApplyOper
 					before,
 					after,
 					w,
-					defaultVMRuntimeDescriptorFileDeps(),
 				)
 			}
 			return applyServiceRootMigrationRuntimeChangesForConfigs(ctx, a.config, desired, before, after, w)

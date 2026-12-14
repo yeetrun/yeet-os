@@ -94,11 +94,7 @@ func TestVMComponentCatalogRejectsMissingNestedChannelField(t *testing.T) {
 	}
 }
 
-func TestVMComponentCatalogFetchesAllAdditiveCatalogs(t *testing.T) {
-	runtimeRaw, err := json.Marshal(validVMRuntimeCatalog())
-	if err != nil {
-		t.Fatal(err)
-	}
+func TestVMComponentCatalogFetchesOnlyGuestAndKernel(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/guest-catalog.json":
@@ -106,7 +102,7 @@ func TestVMComponentCatalogFetchesAllAdditiveCatalogs(t *testing.T) {
 		case "/kernel-catalog.json":
 			_, _ = w.Write(vmKernelCatalogFixture(t))
 		case "/runtime-catalog.json":
-			_, _ = w.Write(runtimeRaw)
+			t.Error("attempted runtime catalog download")
 		default:
 			http.NotFound(w, r)
 		}
@@ -118,7 +114,7 @@ func TestVMComponentCatalogFetchesAllAdditiveCatalogs(t *testing.T) {
 		Kernels:    server.URL + "/kernel-catalog.json",
 		Runtimes:   server.URL + "/runtime-catalog.json",
 	}
-	got, err := fetchVMComponentCatalogs(context.Background(), server.Client(), refs, false)
+	got, err := fetchVMImageGuestKernelCatalogs(context.Background(), server.Client(), &refs, false)
 	if err != nil {
 		t.Fatalf("fetch component catalogs: %v", err)
 	}
@@ -127,9 +123,6 @@ func TestVMComponentCatalogFetchesAllAdditiveCatalogs(t *testing.T) {
 	}
 	if _, ok := got.Kernels.KernelForChannel("amd64", "stable"); !ok {
 		t.Fatal("fetched kernel stable channel did not resolve")
-	}
-	if _, ok := got.Runtimes.RuntimeForChannel("amd64", "stable"); !ok {
-		t.Fatal("fetched runtime stable channel did not resolve")
 	}
 }
 

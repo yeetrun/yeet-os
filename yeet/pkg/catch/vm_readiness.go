@@ -28,6 +28,7 @@ type vmGuestReadyBoundary struct {
 }
 
 type vmGuestReadyWaitInput struct {
+	Timeout     time.Duration
 	Service     string
 	Network     vmNetworkPlan
 	Boundary    vmGuestReadyBoundary
@@ -68,7 +69,11 @@ func waitVMGuestReady(ctx context.Context, input vmGuestReadyWaitInput) (vmGuest
 	service := strings.TrimSpace(input.Service)
 	allowed := vmGuestReadyInterfaces(input.Network)
 	interfaceOrder := vmGuestReadyInterfaceOrder(input.Network)
-	ctx, cancel := context.WithTimeout(ctx, vmGuestReadyTimeout)
+	timeout := input.Timeout
+	if timeout <= 0 {
+		timeout = vmGuestReadyTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	lines, journalErrors, lastErr := startVMGuestReadyJournal(ctx, service, input.Boundary)
@@ -93,7 +98,7 @@ func waitVMGuestReady(ctx context.Context, input vmGuestReadyWaitInput) (vmGuest
 		case err, open := <-journalErrors:
 			journalErrors, lastErr = consumeVMGuestReadyJournalError(journalErrors, lastErr, err, open)
 		case <-ctx.Done():
-			return vmGuestReadyReport{}, vmGuestReadyTimeoutError(service, lastErr)
+			return vmGuestReadyReport{}, vmGuestReadyTimeoutError(service, timeout, lastErr)
 		case <-ticker.C:
 		}
 	}
@@ -121,8 +126,8 @@ func consumeVMGuestReadyJournalError(errors <-chan error, current, next error, o
 	return errors, latestVMGuestReadyError(current, next)
 }
 
-func vmGuestReadyTimeoutError(service string, lastErr error) error {
-	msg := fmt.Sprintf("VM %s started, but guest readiness was not reported within %s; use `yeet vm console %s`", service, vmGuestReadyTimeout, service)
+func vmGuestReadyTimeoutError(service string, timeout time.Duration, lastErr error) error {
+	msg := fmt.Sprintf("VM %s started, but guest readiness was not reported within %s; use `yeet vm console %s`", service, timeout, service)
 	if lastErr != nil {
 		return fmt.Errorf("%s: %w", msg, lastErr)
 	}

@@ -9,13 +9,15 @@
     let
       systems = [ "x86_64-linux" "aarch64-linux" ];
       each = nixpkgs.lib.genAttrs systems;
-      yeetOverlay = import ./yeet/overlay.nix;
+      yeetOverlay = final: prev: (import ./yeet/overlay.nix final prev) // {
+        yeet-vm-runtime = import ./nix/vm-runtime.nix { pkgs = final; };
+      };
       packagesModule.nixpkgs.overlays = [ yeetOverlay ];
       osSource = nixpkgs.lib.fileset.toSource {
         root = ./.;
         fileset = nixpkgs.lib.fileset.unions [
           ./VERSION ./yeet/VERSION ./flake.nix ./flake.lock ./.tack/pins.toml ./.tack/pins.lock.json
-          ./nix ./installer ./tests/lan-container.nix ./tests/live-user-activation.nix ./yeet/cmd ./yeet/pkg
+          ./nix ./installer ./tools/convert-vm-host ./tests/lan-container.nix ./tests/live-user-activation.nix ./tests/vm-host ./yeet/cmd ./yeet/pkg
           ./yeet/flake.nix ./yeet/flake.lock ./yeet/overlay.nix ./yeet/package.nix
           ./yeet/tools/connect-client ./yeet/go.mod ./yeet/go.sum ./yeet/README.md ./yeet/website/docs
         ];
@@ -51,10 +53,12 @@
         };
         updateRuntime = each (system:
           let pkgs = (host system).pkgs;
-          in pkgs.linkFarm "yeet-os-update-runtime" [
+          in pkgs.linkFarm "yeet-os-update-runtime" ([
             { name = "yeet"; path = pkgs.yeet; }
             { name = "switch-to-configuration"; path = pkgs.switch-to-configuration-ng; }
-          ]);
+          ] ++ pkgs.lib.optional pkgs.stdenv.hostPlatform.isx86_64 {
+            name = "vm-host"; path = pkgs.yeet-vm-runtime;
+          }));
         installedSite = { machine, firmware, layout, host }:
           (installed machine firmware).extendModules {
             specialArgs = { inherit layout host; };
@@ -71,6 +75,29 @@
       in { prepare = { type = "app"; program = "${prepare}/bin/yeet-os-prepare"; }; });
       checks.x86_64-linux.lan-container = import ./tests/lan-container.nix {
         pkgs = nixpkgs.legacyPackages.x86_64-linux;
+      };
+      checks.x86_64-linux.vm-host = import ./tests/vm-host {
+        pkgs = nixpkgs.legacyPackages.x86_64-linux;
+        hostModule = self.nixosModules.default;
+      };
+      checks.x86_64-linux.vm-installer = import ./tests/vm-host/installer.nix {
+        pkgs = nixpkgs.legacyPackages.x86_64-linux;
+        hostModule = self.nixosModules.default;
+        yeet = self.packages.x86_64-linux.yeet;
+      };
+      checks.x86_64-linux.vm-catalog = import ./tests/vm-host/catalog.nix {
+        pkgs = nixpkgs.legacyPackages.x86_64-linux;
+        hostModule = self.nixosModules.default;
+        yeet = self.packages.x86_64-linux.yeet;
+      };
+      checks.x86_64-linux.vm-recovery = import ./tests/vm-host/recovery.nix {
+        pkgs = nixpkgs.legacyPackages.x86_64-linux;
+        yeet = self.packages.x86_64-linux.yeet;
+      };
+      checks.x86_64-linux.vm-managed = import ./tests/vm-host/managed.nix {
+        pkgs = nixpkgs.legacyPackages.x86_64-linux;
+        hostModule = self.nixosModules.default;
+        yeet = self.packages.x86_64-linux.yeet;
       };
       checks.x86_64-linux.live-user-activation = import ./tests/live-user-activation.nix {
         pkgs = nixpkgs.legacyPackages.x86_64-linux;

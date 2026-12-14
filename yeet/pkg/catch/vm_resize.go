@@ -103,11 +103,18 @@ func (s *Server) planVMServiceSettings(ctx context.Context, name string, flags c
 	if err != nil {
 		return vmSettingsPlan{}, err
 	}
+	if err := validateBoardSettings(service, flags); err != nil {
+		return vmSettingsPlan{}, err
+	}
 	if err := s.applyVMShapeSettings(service, flags, &plan); err != nil {
 		return vmSettingsPlan{}, err
 	}
 	if err := applyVMDiskSettings(flags, &plan); err != nil {
 		return vmSettingsPlan{}, err
+	}
+	if service.VM.QEMU != nil {
+		plan.NewBalloon = db.VMBalloonConfig{Mode: vmBalloonModeOff, MinBytes: plan.NewMemoryBytes}
+		return plan, nil
 	}
 	if err := s.applyVMNetworkSettings(ctx, dv, name, service, flags, &plan); err != nil {
 		return vmSettingsPlan{}, err
@@ -246,6 +253,13 @@ func applyVMDiskSettings(flags cli.VMSetFlags, plan *vmSettingsPlan) error {
 		if err != nil {
 			return err
 		}
+		if plan.OldVM.QEMU != nil && len(steps) > 0 {
+			if plan.OldVM.Disk.Backend == vmDiskBackendZVOL {
+				steps = steps[:2]
+			} else {
+				steps = []vmDiskPlanStep{{Phase: vmDiskPhaseRawResize, Command: []string{"truncate", "-s", fmt.Sprint(diskBytes), plan.OldVM.Disk.Path}}}
+			}
+		}
 		plan.DiskSteps = steps
 	}
 	return nil
@@ -338,6 +352,11 @@ func (s *Server) runningVMMemoryExcluding(name string) (int64, int64, error) {
 	var minTotal int64
 	for serviceName, service := range dv.AsStruct().Services {
 		if serviceName == name || service == nil || service.VM == nil || service.VM.SetupState != "ready" {
+			continue
+		}
+		if service.VM.QEMU != nil {
+			maxTotal += service.VM.MemoryBytes + qemuOverhead
+			minTotal += service.VM.MemoryBytes + qemuOverhead
 			continue
 		}
 		maxTotal += service.VM.MemoryBytes
@@ -735,6 +754,9 @@ func (s *Server) applyVMServiceSettingsPlan(ctx context.Context, plan vmSettings
 	if err := applyVMServiceDiskSettings(ctx, plan); err != nil {
 		return result, err
 	}
+	if plan.OldVM.QEMU != nil {
+		return result, nil
+	}
 	transition, err := applyVMServiceNetworkSettings(ctx, s, plan)
 	result.network = transition
 	if err != nil {
@@ -1009,6 +1031,9 @@ func (s *Server) commitVMServiceSettingsPlan(name string, plan vmSettingsPlan) e
 		service.VM.MemoryBytes = plan.NewMemoryBytes
 		service.VM.Balloon = plan.NewBalloon
 		service.VM.Disk.Bytes = plan.NewDiskBytes
+		if service.VM.QEMU != nil {
+			return checkVMCommitments(d)
+		}
 		if plan.NetworkChanged {
 			if plan.NewISO != nil {
 				if !sameVMISOAllocation(service.ISO, plan.NewISO) || service.ISO.RemoveRequested || service.ISO.State != string(iso.StateReserved) {
@@ -1041,4 +1066,16 @@ func (s *Server) commitVMServiceSettingsPlan(name string, plan vmSettingsPlan) e
 
 func sameVMISOAllocation(current, planned *db.ISOAllocation) bool {
 	return current != nil && planned != nil && reflect.DeepEqual(current, planned)
+}
+
+func validateBoardSettings(service *db.Service, flags cli.VMSetFlags) error {
+	if service.VM.QEMU != nil {
+		if hasCatchVMSetNetworkChange(flags) {
+			return fmt.Errorf("QEMU networks are fixed at creation")
+		}
+		if flags.MemoryMin != "" || flags.Balloon != "" {
+			return fmt.Errorf("QEMU has fixed memory")
+		}
+	}
+	return nil
 }

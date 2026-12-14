@@ -14,6 +14,7 @@ import (
 
 	"github.com/shayne/yargs/v2"
 	"github.com/yeetrun/yeet/pkg/cronutil"
+	"github.com/yeetrun/yeet/pkg/vm"
 )
 
 type FlagSpec struct {
@@ -62,6 +63,8 @@ func (o SandboxOptions) HasChange() bool {
 }
 
 type RunFlags struct {
+	VM               vm.Options
+	ISO              string
 	Cron             string
 	CronSet          bool
 	RunAs            string
@@ -268,11 +271,13 @@ type DockerUpdateFlags struct {
 }
 
 type VMImagesFlags struct {
-	Format           string
-	AllowLocalKernel bool
-	Stdin            bool
-	Yes              bool
-	DryRun           bool
+	Firmware, DiskFormat, SHA256 string
+	Size                         int64
+	Format                       string
+	AllowLocalKernel             bool
+	Stdin                        bool
+	Yes                          bool
+	DryRun                       bool
 }
 
 type InfoFlags struct {
@@ -363,6 +368,12 @@ type dockerPushFlagsParsed struct {
 }
 
 type runFlagsParsed struct {
+	Engine           string   `flag:"engine" help:"VM engine (firecracker or qemu). Defaults to the image profile."`
+	Firmware         string   `flag:"firmware" help:"QEMU firmware (bios or uefi)"`
+	Machine          string   `flag:"machine" help:"Versioned QEMU Q35 machine type"`
+	NestedKVM        bool     `flag:"nested-kvm" help:"Expose KVM inside the guest (requires QEMU)"`
+	Display          bool     `flag:"display" help:"Enable the private graphical console (requires QEMU)"`
+	ISO              string   `flag:"iso" help:"Install a QEMU guest from a local ISO file"`
 	Cron             string   `flag:"cron" help:"Schedule a native binary or script with a five-field cron expression"`
 	RunAs            string   `flag:"run-as" help:"Run a native service as USER[:GROUP]"`
 	Sandbox          string   `flag:"sandbox" help:"Native sandbox state: on, off"`
@@ -530,6 +541,10 @@ type dockerUpdateFlagsParsed struct {
 }
 
 type vmImagesFlagsParsed struct {
+	Firmware         string `flag:"firmware" help:"Boot firmware for a whole disk (uefi or bios)"`
+	DiskFormat       string `flag:"disk-format" help:"Input format (raw, qcow2, iso or machine)"`
+	SHA256           string `flag:"sha256" help:"Expected SHA-256 for a disk or ISO"`
+	Size             int64  `flag:"size" help:"Input length in bytes"`
 	AllowLocalKernel bool   `flag:"allow-local-kernel" help:"Allow an imported VM image bundle to provide vmlinux"`
 	Stdin            bool   `flag:"stdin" help:"Read an import bundle tar stream from stdin"`
 	Yes              bool   `flag:"yes" short:"y" help:"Skip confirmation prompts"`
@@ -593,6 +608,16 @@ const (
 
 type ServiceArgs struct {
 	Service ServiceName `pos:"0" help:"Service name"`
+}
+
+type StopArgs struct {
+	Service ServiceName `pos:"0" help:"Service name"`
+	Force   bool        `flag:"force" help:"Allow power-off without a clean VM shutdown"`
+}
+
+type AttachArgs struct {
+	Service ServiceName `pos:"0" help:"Stopped QEMU service"`
+	Image   string      `pos:"1" help:"Imported ISO name"`
 }
 
 type InfoArgs struct {
@@ -666,6 +691,8 @@ var remoteCommandInfos = map[string]CommandInfo{
 		"yeet run --publish-reset -p 443:443 <svc> nginx:latest",
 		"yeet run <svc> ./compose.yml --net=svc,ts --ts-tags=tag:app",
 		"yeet run <svc> vm://ubuntu/26.04 --net=svc",
+		"yeet run <svc> vm://ubuntu/26.04 --engine=qemu --display",
+		"yeet run <svc> --iso=./linux.iso --net=lan",
 		"yeet run <svc> vm://ubuntu/26.04 --net=lan",
 		"yeet run <svc> vm://nixos/26.11",
 		"yeet run <svc> vm://ubuntu/26.04 --image-policy=update",
@@ -695,7 +722,7 @@ var remoteCommandInfos = map[string]CommandInfo{
 		"yeet tailscale --setup --client-secret=tskey-client-***",
 		"yeet tailscale <svc> -- serve --bg 8080",
 	}, Aliases: []string{"ts"}, ArgsSchema: ServiceArgs{}},
-	"stop":    {Name: "stop", Description: "Stop a service", ArgsSchema: ServiceArgs{}},
+	"stop":    {Name: "stop", Description: "Stop a service", ArgsSchema: StopArgs{}},
 	"version": {Name: "version", Description: "Show the version of the Catch server"},
 }
 
@@ -716,7 +743,7 @@ var remoteFlagSpecs = map[string]map[string]FlagSpec{
 	"remove":    flagSpecsFromStruct(removeFlagsParsed{}),
 	"restart":   {},
 	"start":     {},
-	"stop":      {},
+	"stop":      flagSpecsFromStruct(StopArgs{}),
 	"tailscale": {},
 	"umount":    {},
 }
@@ -755,6 +782,8 @@ var remoteGroupInfos = map[string]GroupInfo{
 		Description: "Manage VM-specific commands",
 		Commands: map[string]CommandInfo{
 			"console": {Name: "console", Description: "Stream VM serial console output", Usage: "vm console <svc>", ArgsSchema: ServiceArgs{}},
+			"eject":   {Name: "eject", Description: "Remove installation media from a stopped VM", Usage: "vm eject <svc>", ArgsSchema: ServiceArgs{}},
+			"attach":  {Name: "attach", Description: "Boot once from an imported ISO", Usage: "vm attach <svc> <image>", ArgsSchema: AttachArgs{}},
 			"set": {
 				Name:        "set",
 				Description: "Set resources and networking on a stopped VM",
@@ -782,7 +811,7 @@ var remoteGroupInfos = map[string]GroupInfo{
 			"images": {
 				Name:        "images",
 				Description: "Show available VM images and manage VM image cache state",
-				Usage:       "vm images [ls|catalog|update|import <name> <dir>|rm <name>|prune] [--format=table|json|json-pretty]",
+				Usage:       "vm images [ls|catalog|update|import <name> <file-or-dir>|rm <name>|prune] [--format=table|json|json-pretty]",
 				Examples: []string{
 					"yeet vm images catalog",
 					"yeet vm images",
@@ -790,6 +819,8 @@ var remoteGroupInfos = map[string]GroupInfo{
 					"yeet vm images update",
 					"yeet vm images update vm://nixos/26.11",
 					"yeet vm images import foo/bar ./dist/my-vm",
+					"yeet vm images import lab/server ./server.qcow2 --firmware=bios",
+					"yeet vm images import lab/runner ./machine.json --disk-format=machine",
 					"yeet vm images import kernel/test ./dist/my-vm --allow-local-kernel",
 					"yeet vm images rm foo/bar --yes",
 					"yeet vm images prune",
@@ -810,21 +841,9 @@ var remoteGroupInfos = map[string]GroupInfo{
 			},
 			"runtime": {
 				Name:        "runtime",
-				Description: "Manage host Firecracker and jailer runtimes",
-				Usage:       "vm runtime status [<vm>] [--format=table|json|json-pretty] | vm runtime update | vm runtime import <name> <dir> | vm runtime upgrade <vm> [--to=VERSION] [--channel=stable|candidate] [--restart] | vm runtime rollback <vm> [--restart] | vm runtime policy defaults show | vm runtime policy defaults set manual|stage-on-restart [--channel=stable|candidate] | vm runtime policy <vm> inherit|manual|stage-on-restart [--channel=stable|candidate] | vm runtime protect <runtime-id> | vm runtime unprotect <runtime-id> | vm runtime prune [--dry-run]",
-				Examples: []string{
-					"yeet vm runtime status",
-					"yeet vm runtime status <vm> --format=json",
-					"yeet vm runtime update",
-					"yeet vm runtime import local-v1 ./dist/runtime",
-					"yeet vm runtime upgrade <vm>",
-					"yeet vm runtime upgrade <vm> --channel=candidate --restart",
-					"yeet vm runtime rollback <vm> --restart",
-					"yeet vm runtime policy defaults set stage-on-restart --channel=stable",
-					"yeet vm runtime policy <vm> inherit",
-					"yeet vm runtime protect firecracker-v1.16.1-yeet-v1",
-					"yeet vm runtime prune --dry-run",
-				},
+				Hidden:      true,
+				Description: "VM runtimes ship with Yeet OS",
+				Usage:       "vm runtime (retired, update Yeet OS on the host)",
 				ArgsSchema:  VMRuntimeArgs{},
 				FlagsSchema: vmRuntimeFlagsParsed{},
 			},
@@ -1022,6 +1041,8 @@ var remoteGroupFlagSpecs = map[string]map[string]map[string]FlagSpec{
 	},
 	"vm": {
 		"console": {},
+		"eject":   {},
+		"attach":  {},
 		"set":     flagSpecsFromStruct(vmSetFlagsParsed{}),
 		"memory":  flagSpecsFromStruct(vmMemoryFlagsParsed{}),
 		"images":  flagSpecsFromStruct(vmImagesFlagsParsed{}),
@@ -1181,6 +1202,8 @@ func ParseRun(args []string) (RunFlags, []string, error) {
 		RunAsSet:         runAsSet,
 		CPUs:             parsed.Flags.CPUs,
 		Memory:           strings.TrimSpace(parsed.Flags.Memory),
+		VM:               vm.Options{Engine: vm.Engine(strings.TrimSpace(parsed.Flags.Engine)), Firmware: strings.TrimSpace(parsed.Flags.Firmware), Machine: strings.TrimSpace(parsed.Flags.Machine), NestedKVM: parsed.Flags.NestedKVM, Display: parsed.Flags.Display},
+		ISO:              strings.TrimSpace(parsed.Flags.ISO),
 		MemoryMin:        strings.TrimSpace(parsed.Flags.MemoryMin),
 		Balloon:          normalized.Balloon,
 		Disk:             strings.TrimSpace(parsed.Flags.Disk),
@@ -2746,7 +2769,7 @@ func ParseVMImages(args []string) (VMImagesFlags, []string, error) {
 	if err != nil {
 		return VMImagesFlags{}, nil, err
 	}
-	flags := VMImagesFlags{
+	flags := VMImagesFlags{Firmware: parsed.Flags.Firmware, DiskFormat: parsed.Flags.DiskFormat, SHA256: parsed.Flags.SHA256, Size: parsed.Flags.Size,
 		Format:           format,
 		AllowLocalKernel: parsed.Flags.AllowLocalKernel,
 		Stdin:            parsed.Flags.Stdin,

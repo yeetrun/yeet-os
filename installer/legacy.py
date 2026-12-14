@@ -24,6 +24,38 @@ def regular(root, path):
     return False
 
 
+def machine_inputs(vm, root):
+    """All durable guest state, without sockets or executable host artifacts."""
+    hardware = vm.get("QEMU") or {}
+    disks = [vm.get("Disk") or {}, *(hardware.get("DataDisks") or [])]
+    paths = [d.get("Path") for d in disks]
+    if not all(paths) or len(set(paths)) != len(paths):
+        raise SetupError("The saved VM disk list is incomplete or contains duplicates.")
+    inputs = {Path(disk): None for disk in paths if not disk.startswith("/dev/zvol/")}
+    if vm.get("Engine") == "firecracker" and not hardware:
+        kernel = (vm.get("Components") or {}).get("Kernel") or {}
+        if not kernel.get("Path") or not kernel.get("SHA256"):
+            raise SetupError("Restore the saved Firecracker kernel identity.")
+        inputs[root / "run/firecracker.json"] = None
+        inputs[Path(kernel["Path"])] = kernel["SHA256"]
+    elif vm.get("Engine") == "qemu" and hardware:
+        if hardware.get("Firmware") == "uefi":
+            if not hardware.get("Variables"):
+                raise SetupError("Restore the saved UEFI variable store.")
+            inputs[Path(hardware["Variables"])] = None
+        elif hardware.get("Firmware") != "bios":
+            raise SetupError("Unsupported VM firmware.")
+        for key in ("Installer", "Seed"):
+            media = hardware.get(key)
+            if media:
+                if not media.get("Path") or not media.get("SHA256"):
+                    raise SetupError(f"Missing {key} media identity.")
+                inputs[Path(media["Path"])] = media["SHA256"]
+    else:
+        raise SetupError("Convert the original VM inventory before restoring it.")
+    return paths, inputs
+
+
 def inventory(dataset, *, read_units=False):
     # A locked child still owns its mountpoint. Never recover the empty directory
     # underneath it from the parent when resolving a VM artifact or container bind.
@@ -66,7 +98,13 @@ def inventory(dataset, *, read_units=False):
             raise SetupError(
                 f"Yeet couldn’t find its host data on {dataset}. Choose the dataset with db.json at its top level."
             )
-        records = json.loads(db.read_bytes()).get("Services")
+        saved = json.loads(db.read_bytes())
+        records = saved.get("Services")
+        if saved.get("DataVersion", 0) > 16:
+            raise SetupError("This host needs a newer recovery image.")
+        for journal in ("vm-conversion.pending", "vm-restore.pending"):
+            if os.path.lexists(base / journal):
+                raise SetupError(f"Finish the pending recovery operation ({journal}) first.")
         if not isinstance(records, dict):
             raise SetupError("Yeet couldn’t find the saved app list in db.json.")
         data = Path(filesystems[dataset][0])
@@ -139,16 +177,26 @@ def inventory(dataset, *, read_units=False):
                             raise SetupError(f"{name} has an oversized unit file.")
                         entry.setdefault("contents", {})[key] = unit.read_text()
             vm = svc.get("VM") or {}
-            disk = (vm.get("Disk") or {}).get("Path")
-            if disk:
-                entry["disk"] = disk
-                if (
-                    disk.startswith("/dev/zvol/")
-                    and disk.removeprefix("/dev/zvol/") not in volumes
-                ):
-                    entry["problems"].append(
-                        "Import the pool containing the VM disk volume."
-                    )
+            if svc.get("ServiceType") == "vm":
+                if saved.get("DataVersion") != 16:
+                    entry["problems"].append("Convert the VM inventory on the original host first.")
+                    continue
+                try:
+                    entry["disks"], inputs = machine_inputs(vm, path)
+                except SetupError as error:
+                    entry["problems"].append(str(error))
+                    continue
+                for disk in entry["disks"]:
+                    if disk.startswith("/dev/zvol/") and disk.removeprefix("/dev/zvol/") not in volumes:
+                        entry["problems"].append(f"Import the missing VM disk volume {disk}.")
+                for file, expected in inputs.items():
+                    found = locate(file, origins)
+                    if found is None:
+                        entry["problems"].append(f"Restore the VM file {file}.")
+                    elif read_units and expected:
+                        with found.open("rb") as stream:
+                            if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
+                                entry["problems"].append(f"VM file checksum mismatch for {file}.")
             parents = {n.get("Parent") for n in vm.get("Networks") or []}
             parents.add((svc.get("Macvlan") or {}).get("Parent"))
             entry["parents"] = sorted(p for p in parents if p)
@@ -158,24 +206,6 @@ def inventory(dataset, *, read_units=False):
             ) or {}
             if read_units and svc.get("ServiceType") == "vm":
                 entry["vmRecord"] = svc
-                components = vm.get("Components") or {}
-                runtime = (components.get("Runtime") or {}).get("Configured") or {}
-                inputs = [path / "run/firecracker.json", path / "data/vmm-runtime.json"]
-                inputs.extend(
-                    Path(p)
-                    for p in (
-                        runtime.get("Firecracker"),
-                        runtime.get("Jailer"),
-                        (vm.get("Image") or {}).get("Kernel"),
-                        (vm.get("Image") or {}).get("RootFS"),
-                    )
-                    if p
-                )
-                if disk and not disk.startswith("/dev/zvol/"):
-                    inputs.append(Path(disk))
-                for file in inputs:
-                    if locate(file, origins) is None:
-                        entry["problems"].append(f"Restore the VM file {file}.")
             entry["filesystems"] = sorted(origins)
             if name == "catch" and read_units:
                 entry["catchName"] = ""
@@ -279,10 +309,6 @@ def adoption(dataset, hostname, host_id, enabled, engine=None, bridges=None):
             continue
         if row["kind"] == "vm":
             svc = row["vmRecord"]
-            if not (svc.get("VM") or {}).get("Components"):
-                raise SetupError(
-                    f"{name} needs its legacy VM runtime converted to a saved component descriptor."
-                )
             if not Path("/dev/kvm").exists():
                 raise SetupError(f"{name} requires KVM on this host.")
             unit = "yeet-vm-" + name + ".service"
@@ -358,9 +384,10 @@ def adoption(dataset, hostname, host_id, enabled, engine=None, bridges=None):
         units.update(network_units(report["data"], units, docker_helpers))
     volumes = sorted(
         {
-            r["disk"].removeprefix("/dev/zvol/")
+            disk.removeprefix("/dev/zvol/")
             for r in report["workloads"]
-            if r.get("disk", "").startswith("/dev/zvol/")
+            for disk in r.get("disks", [])
+            if disk.startswith("/dev/zvol/")
         }
     )
     if volumes:
@@ -551,8 +578,8 @@ def review(ui, dataset):
             continue
         row = rows[idx - 2]
         details = [row["root"], row["dataset"] or "No backing dataset found"]
-        if row.get("disk"):
-            details.append("VM disk   " + row["disk"])
+        for disk in row.get("disks", []):
+            details.append("VM disk   " + disk)
         if row.get("parents"):
             details.append("Network parent   " + ", ".join(row["parents"]))
         details.extend(row["problems"])

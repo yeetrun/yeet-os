@@ -1004,7 +1004,7 @@ func seedVMForResize(t *testing.T, server *Server, name, root, backend string) {
 			ServiceRoot: root,
 			SvcNetwork:  &db.SvcNetwork{IPv4: netip.MustParseAddr("192.168.100.12")},
 			VM: &db.VMConfig{
-				Runtime: vmRuntimeFirecracker,
+				Engine: vmRuntimeFirecracker,
 				Image: db.VMImageConfig{
 					Payload: testUbuntuVMPayload,
 					Version: testUbuntuVMImageVersion,

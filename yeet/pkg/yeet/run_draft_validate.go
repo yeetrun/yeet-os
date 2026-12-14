@@ -22,6 +22,7 @@ import (
 	"github.com/yeetrun/yeet/pkg/ftdetect"
 	"github.com/yeetrun/yeet/pkg/iso"
 	"github.com/yeetrun/yeet/pkg/serviceid"
+	"github.com/yeetrun/yeet/pkg/vm"
 )
 
 var (
@@ -295,7 +296,11 @@ func validateRunDraftVM(draft *RunDraft, result *RunDraftValidationResult) {
 	}
 	if draft.PayloadKind == serviceTypeVM {
 		validateRunDraftVMBalloon(draft.VM.Balloon, result)
+		validateDraftHardware(draft, result)
 		return
+	}
+	if draft.VM.Options != (vm.Options{}) || draft.VM.ISO != "" {
+		result.addError("vm.engine", "VM hardware flags require a VM payload")
 	}
 	if draft.VM.CPUs != 0 {
 		result.addError("vm.cpus", "--vcpus is only valid for VM payloads")
@@ -856,4 +861,25 @@ func resolveRunDraftPath(cwd, path string) (string, error) {
 	}
 	path = filepath.Clean(path)
 	return path, nil
+}
+
+func validateDraftHardware(draft *RunDraft, result *RunDraftValidationResult) {
+	v := draft.VM
+	if v.Engine != "" && !v.Engine.Valid() {
+		result.addError("vm.engine", "unknown VM engine %q", v.Engine)
+	}
+	full := v.Engine == vm.QEMU || v.RequiresQEMU() || v.ISO != ""
+	if !full {
+		return
+	}
+	if v.Engine == vm.Firecracker {
+		result.addError("vm.engine", "requested VM hardware requires --engine=qemu")
+	}
+	if v.MemoryMin != "" || v.Balloon == "auto" {
+		result.addError("vm.balloon", "QEMU reserves full RAM and does not support ballooning")
+	}
+	if draft.Payload == "vm://nixos/26.11" {
+		result.addError("vm.engine", "image has no qemu variant")
+	}
+
 }

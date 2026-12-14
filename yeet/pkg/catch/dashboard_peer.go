@@ -77,8 +77,17 @@ func (s *Server) serviceActionHeaders(w http.ResponseWriter, r *http.Request, ss
 			actions = append(actions, "cron")
 		}
 	}
-	if ssh && manage && !s.cfg.Standalone {
+	if !s.cfg.Standalone && canOperateVM(ssh, manage) {
 		actions = append(actions, "vm-ssh")
+		if offersLocalMachines(r) {
+			actions = append(actions, "machines")
+		}
 	}
 	w.Header().Set("X-Yeet-Service-Actions", strings.Join(actions, " "))
 }
+
+func offersLocalMachines(r *http.Request) bool {
+	return !pairedServiceOrigin(r) && len(vmCapabilities().Engines) > 0
+}
+
+func canOperateVM(ssh, manage bool) bool { return ssh && manage }

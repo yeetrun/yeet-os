@@ -158,7 +158,7 @@ func (s *Server) reconcileVMNetworks(ctx context.Context) error {
 }
 
 func (s *Server) EnsureVMNetwork(ctx context.Context, service string) error {
-	return WithVMRuntimeTransactionLock(ctx, &s.cfg, func() error {
+	return s.withMachineMutation(ctx, func() error {
 		return s.ensureVMNetworkLocked(ctx, service)
 	})
 }
@@ -212,33 +212,21 @@ func ensureVMNetworkLocked(ctx context.Context, cfg *Config, service string) err
 	})
 }
 
-//nolint:cyclop // Jailer transition, attachment, verification, and cleanup order is security-sensitive.
+//nolint:cyclop // Network attachment, verification, and cleanup order is security-sensitive.
 func ensureVMNetworkFromDataView(ctx context.Context, dv *db.DataView, input vmNetworkEnsureInput) error {
-	identity, err := vmNetworkEnsureRuntimeIdentity()
-	if err != nil {
-		return err
-	}
 	plan, allocation, err := vmNetworkPlanAndISOForService(dv, input.Service)
 	if err != nil {
 		return err
 	}
 	attach := func(currentDV *db.DataView, currentPlan vmNetworkPlan, currentAllocation *db.ISOAllocation) error {
-		currentPlan = currentPlan.WithTapOwner(identity)
-		readiness, err := vmJailerReadinessForRoot(input.ServiceRoot)
-		if err != nil {
-			return err
-		}
-		if readiness == vmJailerPendingRestart {
-			transition, err := newVMJailerTransitionPlan(currentDV, vmJailerTransitionInput{
-				DataRoot: input.DataRoot, Service: input.Service, ServiceRoot: input.ServiceRoot,
-			}, identity)
+		if sv, ok := currentDV.Services().GetOk(input.Service); ok && !sv.VM().QEMU().Valid() {
+			identity, err := vmNetworkEnsureRuntimeIdentity()
 			if err != nil {
 				return err
 			}
-			if err := executeVMJailerTransition(ctx, transition, defaultVMJailerTransitionDeps()); err != nil {
-				return err
-			}
-		} else {
+			currentPlan = currentPlan.WithTapOwner(identity)
+		}
+		{
 			if err := ensureOwnedVMNetwork(currentPlan, input.Service); err != nil {
 				if currentAllocation == nil {
 					return err
@@ -359,7 +347,10 @@ func (s *Server) reconcileOrphanedVMServiceNetworks(ctx context.Context) error {
 
 func (s *Server) vmNetworkDesiredStateFromDB(dv *db.DataView) (vmNetworkDesiredState, error) {
 	var runtimeIdentity *vmRuntimeIdentity
-	return vmNetworkDesiredStateFromDBWithTransform(dv, func(_ db.ServiceView, plan vmNetworkPlan) (vmNetworkPlan, error) {
+	return vmNetworkDesiredStateFromDBWithTransform(dv, func(sv db.ServiceView, plan vmNetworkPlan) (vmNetworkPlan, error) {
+		if sv.VM().QEMU().Valid() {
+			return plan, nil
+		}
 		if runtimeIdentity == nil {
 			identity, err := vmNetworkEnsureRuntimeIdentity()
 			if err != nil {
@@ -404,11 +395,6 @@ func vmNetworkDesiredStateFromDBWithTransform(dv *db.DataView, transform vmNetwo
 		}
 	}
 	return desired, nil
-}
-
-func vmNetworkPlanForVMService(dv *db.DataView, service string) (vmNetworkPlan, error) {
-	plan, _, err := vmNetworkPlanAndISOForService(dv, service)
-	return plan, err
 }
 
 func vmNetworkPlanAndISOForService(dv *db.DataView, service string) (vmNetworkPlan, *db.ISOAllocation, error) {

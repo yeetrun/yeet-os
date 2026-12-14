@@ -11,7 +11,7 @@ import (
 	"tailscale.com/util/mak"
 )
 
-const CurrentDataVersion = 15
+const CurrentDataVersion = 16
 
 var migrators = map[int]func(*Data) error{ // Start DataVersion -> NextStep
 	3:  reinit,
@@ -26,6 +26,7 @@ var migrators = map[int]func(*Data) error{ // Start DataVersion -> NextStep
 	12: addServiceIdentity,
 	13: addVMComponentLifecycle,
 	14: addServiceSandbox,
+	15: requireOfflineVMConversion,
 }
 
 func reinit(d *Data) error {
@@ -78,6 +79,15 @@ func addServiceIdentity(*Data) error {
 }
 
 func addVMComponentLifecycle(*Data) error {
+	return nil
+}
+
+func requireOfflineVMConversion(d *Data) error {
+	for name, service := range d.Services {
+		if service != nil && (service.ServiceType == ServiceTypeVM || service.VM != nil) {
+			return fmt.Errorf("VM %q requires offline conversion with the Yeet OS VM migration tool", name)
+		}
+	}
 	return nil
 }
 

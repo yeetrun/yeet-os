@@ -95,6 +95,11 @@ func (s *Server) registerDashboard(mux *http.ServeMux) {
 		return
 	}
 	register("GET /dashboard/logs", false, permissionRead)
+	register("GET /dashboard/novnc.js", false, permissionRead)
+	register("GET /dashboard/novnc-license.txt", false, permissionRead)
+	mux.HandleFunc("POST /dashboard/display/{name}", s.dashboardDisplay)
+	mux.HandleFunc("POST /dashboard/machines", s.dashboardMachines)
+	mux.HandleFunc("GET /dashboard/display/{name}", s.dashboardDisplay)
 	register("GET /dashboard/images", false, permissionRead)
 	mux.HandleFunc("GET /dashboard/cron/{name}", s.dashboardCron)
 	mux.HandleFunc("POST /dashboard/cron/{name}", s.dashboardCron)

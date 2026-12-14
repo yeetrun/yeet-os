@@ -244,7 +244,7 @@ func seedLANVMService(t *testing.T, server *Server) {
 			Name:        "devbox",
 			ServiceType: db.ServiceTypeVM,
 			VM: &db.VMConfig{
-				Runtime: "firecracker",
+				Engine: "firecracker",
 				Networks: []db.VMNetworkConfig{{
 					Mode:      "lan",
 					Interface: "eth0",
@@ -268,7 +268,7 @@ func seedStaticVMService(t *testing.T, server *Server) {
 			Name:        "nixbox",
 			ServiceType: db.ServiceTypeVM,
 			VM: &db.VMConfig{
-				Runtime: "firecracker",
+				Engine: "firecracker",
 				Networks: []db.VMNetworkConfig{{
 					Mode:      "svc",
 					Interface: "eth0",
