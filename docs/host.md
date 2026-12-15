@@ -274,11 +274,16 @@ Imports and installers require an explicit LAN connection to a host
 bridge. They supply their own users, networking and SSH configuration.
 A successful launch alone does not establish that these guests are ready.
 
-In the dashboard on the VM host, select **New VM** to review the image,
-hardware and network before creation. Use the display on the service page
-for installation. Access requires management and SSH permissions. A new
-connection needs a fresh ticket. The installer boots once. Shut down the
-installed system, eject the ISO and start it from disk.
+Ask the Codex composer to create a VM or use `yeet run`. Open an existing VM
+in the host dashboard to use the power controls beside the tabs. Start and
+QEMU shutdown require management and SSH permissions. Restart requires
+management permission. Use `yeet stop` for graceful Firecracker shutdown
+with your SSH key.
+
+For a graphical QEMU guest, use **Display** to finish installation. Each
+connection requires management and SSH permissions and a fresh ticket.
+The installer boots once. Shut down the guest, eject the ISO in **Display**,
+then start the guest from disk.
 
 ```bash
 yeet stop desktop

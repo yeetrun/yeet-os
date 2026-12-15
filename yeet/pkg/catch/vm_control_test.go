@@ -25,6 +25,44 @@ import (
 	"tailscale.com/tailcfg"
 )
 
+func TestDashboardMachinesOnlyControlsExistingGuests(t *testing.T) {
+	fixtureHost(t)
+	p := newPermissionSet(permissionSSH, permissionManage)
+	s := newAuthzTestServer(t, p)
+	s.cfg.WhoIsFunc = func(context.Context, string) (*apitype.WhoIsResponse, error) {
+		return &apitype.WhoIsResponse{Node: &tailcfg.Node{StableID: "client"}, CapMap: capMapForAuthzTest(p)}, nil
+	}
+	_, err := s.cfg.DB.MutateData(func(d *db.Data) error {
+		d.Services = map[string]*db.Service{"desk": {Name: "desk", ServiceType: db.ServiceTypeVM, VM: &db.VMConfig{Engine: vm.QEMU, QEMU: &db.VMQEMUConfig{Display: true}}}}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		body string
+		want int
+	}{
+		{`{"action":"installers","name":"desk"}`, http.StatusOK},
+		{`{"action":"installers","name":"missing"}`, http.StatusBadRequest},
+		{`{"action":"options"}`, http.StatusBadRequest},
+		{`{"action":"plan","name":"desk"}`, http.StatusBadRequest},
+		{`{"action":"create","name":"desk"}`, http.StatusBadRequest},
+		{`{"action":"create","name":"new","image":"ubuntu/26.04","network":"svc","cpus":2,"memory":"2g","disk":"16g"}`, http.StatusBadRequest},
+		{`{"action":"start","name":"new"}`, http.StatusBadRequest},
+	} {
+		r := httptest.NewRequest("POST", "https://host.example/dashboard/machines", strings.NewReader(tc.body))
+		r.Header.Set("Origin", "https://host.example")
+		r.Header.Set("X-Yeet-Dashboard", "1")
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		s.dashboardMachines(w, r)
+		if w.Code != tc.want {
+			t.Errorf("%s: got %d, want %d: %s", tc.body, w.Code, tc.want, w.Body)
+		}
+	}
+}
+
 func TestDashboardDisplayRejectsForeignPeer(t *testing.T) {
 	fixtureHost(t)
 	t.Chdir(t.TempDir())
@@ -61,15 +99,6 @@ func TestDashboardDisplayRejectsForeignPeer(t *testing.T) {
 		return w
 	}
 	const origin = "https://host.example"
-	r := httptest.NewRequest("POST", origin+"/dashboard/machines", strings.NewReader("{\"action\":\"options\"}"))
-	r.Header.Set("Origin", origin)
-	r.Header.Set("X-Yeet-Dashboard", "1")
-	r.Header.Set("Content-Type", "application/json")
-	choices := httptest.NewRecorder()
-	s.dashboardMachines(choices, r)
-	if choices.Code != 200 || !strings.Contains(choices.Body.String(), "qemu") {
-		t.Fatalf("dashboard engines: %s", choices.Body)
-	}
 	if request("POST", "https://other.example", "").Code != 403 {
 		t.Fatal("allowed foreign origin")
 	}

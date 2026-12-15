@@ -5,6 +5,7 @@
 package catch
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net/http"
@@ -13,6 +14,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yeetrun/yeet/pkg/catchrpc"
+	"github.com/yeetrun/yeet/pkg/cli"
 	"github.com/yeetrun/yeet/pkg/db"
 	"github.com/yeetrun/yeet/pkg/registry"
 	"github.com/yeetrun/yeet/pkg/vm"
@@ -72,20 +75,9 @@ func TestPublishedMachineCatalog(t *testing.T) {
 		name, image string
 		engine      vm.Engine
 	}{{"micro", "ubuntu/26.04", vm.Firecracker}, {"snow", "nixos/26.11", vm.Firecracker}, {"full", "ubuntu/26.04", vm.QEMU}} {
-		req := machineRequest{Name: tc.name, Image: tc.image, Network: "svc", CPUs: 2, Memory: "1280m", Disk: "6g", PublicKey: string(key), Action: "plan"}
-		if tc.engine == vm.QEMU {
-			req.Options.Display = true
-		}
-		if _, err := s.applyMachineRequest(t.Context(), req); err != nil {
-			t.Fatalf("plan %s: %v", tc.name, err)
-		}
-		if _, err := os.Stat(filepath.Join(services, tc.name)); !os.IsNotExist(err) {
-			t.Fatal("plan created service root")
-		}
-		req.Action = "create"
-		if _, err := s.applyMachineRequest(t.Context(), req); err != nil {
-			t.Fatalf("create %s: %v", tc.name, err)
-		}
+		flags := cli.RunFlags{CPUs: 2, Memory: "1280m", Disk: "6g", Net: "svc", Restart: true}
+		flags.VM.Display = tc.engine == vm.QEMU
+		runTestGuest(t, s, tc.name, tc.image, string(key), flags)
 		row, err := s.serviceView(tc.name)
 		if err != nil {
 			t.Fatal(err)
@@ -98,5 +90,15 @@ func TestPublishedMachineCatalog(t *testing.T) {
 		if err := os.WriteFile("/tmp/"+tc.name, []byte(svc.SvcNetwork.IPv4.String()), 0600); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// Exercise the same creation path used by the CLI and the Codex composer.
+func runTestGuest(t *testing.T, s *Server, name, image, key string, flags cli.RunFlags) {
+	t.Helper()
+	var output bytes.Buffer
+	e := &ttyExecer{s: s, ctx: t.Context(), sn: name, user: s.cfg.InstallUser, vmSSHAuthorizedKey: strings.TrimSpace(key), progress: catchrpc.ProgressQuiet, rawRW: &output, rw: &output}
+	if err := e.runCmdFunc(flags, []string{"vm://" + image}); err != nil {
+		t.Fatalf("create %s: %v\n%s", name, err, output.String())
 	}
 }

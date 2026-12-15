@@ -53,6 +53,7 @@ func TestPrivateInstallerDisplay(t *testing.T) {
 	if err := writeFullImage(t.Context(), root, "lab/test", cli.VMImagesFlags{DiskFormat: "iso", Size: int64(len(media)), SHA256: fmt.Sprintf("%x", sha256.Sum256(media))}, bytes.NewReader(media)); err != nil {
 		t.Fatal(err)
 	}
+	runTestGuest(t, s, "desktop", "lab/test", "", cli.RunFlags{CPUs: 2, Memory: "1g", Disk: "2g", Net: "lan", Restart: true})
 	done := make(chan string, 1)
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /dashboard/machines", s.dashboardMachines)

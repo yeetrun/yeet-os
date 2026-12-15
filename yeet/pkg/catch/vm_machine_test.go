@@ -53,12 +53,6 @@ func TestMachineImportToPrivateDisks(t *testing.T) {
 	s := newTestServer(t)
 	e, root, _, _ := newVMProvisionTestExecer(t, s, "worker")
 	h := fixtureHost(t)
-	vmProvisionHostProfileFunc = func(_ *ttyExecer, root resolvedServiceRoot, _ int64) (vmHostProfile, error) {
-		if root.Root != s.cfg.ServicesRoot {
-			t.Fatal("plan must check the parent without creating a guest")
-		}
-		return vmHostProfile{Arch: "x86_64", HasKVM: true, LogicalCPUs: 8, MemoryBytes: 16 << 30, StorageBytes: 128 << 30}, nil
-	}
 	ctx := t.Context()
 	m := vm.Import{Schema: 1, Machine: testQ35, UUID: uuid.NewString(), MAC: "52:54:00:00:00:01", Firmware: "bios", Disks: []vm.ImportFile{{File: "root", Format: "raw"}, {File: "scratch", Format: "raw", Serial: "scratch"}}, Seed: &vm.ImportFile{File: "seed", Format: "iso"}}
 	var body []byte
@@ -80,21 +74,15 @@ func TestMachineImportToPrivateDisks(t *testing.T) {
 	if err := upload(wire); err != nil {
 		t.Fatal(err)
 	}
-	req := machineRequest{Action: "plan", Name: "worker", Image: "lab/runner", CPUs: 2, Disk: "8g", Memory: "2g", Network: "lan"}
-	if _, err := s.applyMachineRequest(ctx, req); err != nil {
+	flags := cli.RunFlags{CPUs: 2, Disk: "8g", Memory: "2g", Net: "lan"}
+	opts, _, err := e.planGuest(flags, "vm://lab/runner")
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(root); !os.IsNotExist(err) {
 		t.Fatal("plan touched service")
 	}
-	flags, err := req.creationFlags(e)
-	if err != nil {
-		t.Fatal(err)
-	}
-	flags.VM, _, err = e.planGuest(flags, "vm://lab/runner")
-	if err != nil {
-		t.Fatal(err)
-	}
+	flags.VM = opts
 	flags.Balloon = "off"
 	image, err := loadFullImage(s.cfg.RootDir, "lab/runner")
 	if err != nil {
@@ -201,8 +189,8 @@ func TestMachineInstallerMediaAndPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	images, err := listFullImages(s.cfg.RootDir)
-	if err != nil || len(images) != 1 || images[0].Name != "lab/iso" {
+	images, err := s.vmInstallers("desk")
+	if err != nil || len(images) != 1 || images[0] != "lab/iso" {
 		t.Fatalf("installer inventory %v: %v", images, err)
 	}
 	withVMRecoveryStatus(t, status.StatusRunning)

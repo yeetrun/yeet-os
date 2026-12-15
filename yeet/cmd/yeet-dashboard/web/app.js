@@ -2650,7 +2650,6 @@ async function refresh(inventory, requestedHost, filter) {
   app.nodes = nodes;
   app.multi = sources.length > 1;
   app.host = host;
-  $("#new-machine").hidden = !!host || !nodes.get("")?.inv.actions.has("machines");
   // A filter-only selection can change while a background refresh is in flight.
   filter ??= app.hostFilter;
   app.hostFilter = filter !== "*" && nodes.has(filter) ? filter : "*";
@@ -3355,172 +3354,34 @@ function schedulePanel(s, run, selected, restart, open) {
   if (run) panel.append(run.panel);
   return panel;
 }
-const machines = (action, request = {}) => api("machines", {}, { action, ...request });
+function actionIcon(d, transform) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(svg.namespaceURI, "path");
+  path.setAttribute("d", d);
+  if (transform) path.setAttribute("transform", transform);
+  svg.append(path);
+  return svg;
+}
 
-$("#new-machine").onclick = async (event) => {
-  const w = openWindow("new-machine", "New virtual machine", dom("span", "grip", "▣"), event);
-  if (w.loading || w.initialized) return;
-  w.host = "";
-  w.serviceActions = new Set(["machines"]);
-  w.loading = true;
-  const status = dom("p", "machine-status", "Loading images…");
-  status.setAttribute("role", "status");
-  w.body.replaceChildren(status);
-  let options;
-  try {
-    options = await machines("options");
-  } catch (err) {
-    status.textContent = err.message;
-    return;
-  } finally {
-    w.loading = false;
-  }
-  w.initialized = true;
-  const form = dom("form", "machine-form");
-  const heading = dom("h3", "wide", "Create on " + $("#hostname").textContent);
-  form.append(heading);
-  function field(title, choices, initial, wide = false) {
-    const label = dom("label", wide ? "wide" : "", title);
-    const el = dom(choices ? "select" : "input");
-    if (choices) for (const [value, text] of choices) el.add(new Option(text, value));
-    if (initial !== undefined) el.value = initial;
-    label.append(el);
-    form.append(label);
-    return el;
-  }
-  const name = field("Name", null, "", true);
-  name.required = true;
-  name.placeholder = "devbox";
-  name.maxLength = 63;
-  const image = field("Image", options.images.map((i) => [i.Name,
-    i.Name === "ubuntu/26.04" ? "Ubuntu 26.04" : i.Name === "nixos/26.11" ?
-      "NixOS 26.11" : (i.Installer ? "Installer · " : "Disk · ") + i.Name]), undefined, true);
-  const engine = field("Engine", [["", "Automatic"], ["firecracker", "Firecracker"], ["qemu", "QEMU / KVM"]]);
-  const network = field("Network", [["svc", "Service network"], ["lan", "LAN bridge"]]);
-  const cpu = field("vCPUs", null, "2");
-  cpu.type = "number";
-  cpu.min = "1";
-  const memory = field("Memory", null, "2g");
-  const disk = field("Root disk", null, "16g");
-  const display = field("Graphical console", null);
-  const nested = field("Nested KVM", null);
-  display.type = nested.type = "checkbox";
-  const key = field("SSH public key", null, "", true);
-  key.placeholder = "ssh-ed25519 …";
-  key.autocomplete = "off";
-  const details = dom("small", "wide");
-  const submit = dom("button", "machine-submit wide", "Review machine");
-  form.append(details, status, submit);
-  w.body.replaceChildren(form);
-  let reviewed = false;
-  function reset() {
-    const source = options.images.find((i) => i.Name === image.value);
-    const direct = source.Name === "nixos/26.11";
-    engine.options[1].disabled = !source.Managed;
-    engine.options[2].disabled = direct;
-    if (engine.selectedOptions[0].disabled) engine.value = "";
-    network.options[0].disabled = !source.Managed;
-    network.options[1].disabled = !options.host.lan;
-    if (!source.Managed) network.value = "lan";
-    else if (!options.host.lan) network.value = "svc";
-    key.parentElement.hidden = !source.Managed;
-    key.required = source.Managed;
-    display.disabled = direct || source.Installer || engine.value === "firecracker";
-    nested.disabled = direct || engine.value === "firecracker" || !options.host.nestedKvm;
-    if (display.disabled) display.checked = source.Installer;
-    if (nested.disabled) nested.checked = false;
-    reviewed = false;
-    status.textContent = "";
-    submit.textContent = "Review machine";
-    submit.disabled = !source.Managed && !options.host.lan;
-    details.textContent = submit.disabled ? "Imported disks and installers need a LAN bridge." :
-      source.Installer ? "QEMU boots the ISO once. Finish setup in the Display tab, then stop and eject the ISO." :
-      !source.Managed ? "QEMU preserves the imported disk and firmware. Guest login is managed inside the image." :
-      direct ? "NixOS uses Firecracker. Add an SSH key for guest access." :
-      "Automatic uses Firecracker for a small Linux guest. A graphical console or nested KVM selects QEMU.";
-  }
-  form.oninput = reset;
-  image.onchange = () => {
-    const source = options.images.find((i) => i.Name === image.value);
-    disk.value = Math.max(16, Math.ceil(source.DiskBytes / 2 ** 30)) + "g";
-    engine.value = "";
-    display.checked = nested.checked = false;
-    network.value = source.Managed ? "svc" : "lan";
-    reset();
-  };
-  form.onsubmit = async (event) => {
-    event.preventDefault();
-    const request = { name: name.value.trim(), image: image.value, network: network.value,
-      cpus: Number(cpu.value), memory: memory.value, disk: disk.value,
-      options: {engine: engine.value, display: display.checked, nestedKvm: nested.checked} };
-    const create = reviewed;
-    if (create && key.required) request.publicKey = key.value.trim();
-    const enabled = [...form.elements].filter((el) => !el.disabled);
-    enabled.forEach((el) => el.disabled = true);
-    status.textContent = create ? "Preparing disks and starting the guest…" : "Checking host capacity…";
-    try {
-      const result = await machines(create ? "create" : "plan", request);
-      if (create) {
-        w.close();
-        report("Created " + result.name);
-        await refresh();
-        return;
-      }
-      const hw = result.hardware;
-      status.textContent = [hw.engine, hw.machine, hw.firmware, result.shape, result.network].filter(Boolean).join(" · ");
-      reviewed = true;
-      submit.textContent = "Create and start";
-    } catch (err) {
-      reset();
-      status.textContent = err.message;
-    } finally {
-      enabled.forEach((el) => el.disabled = false);
-    }
-  };
-  reset();
-  name.focus();
+const powerPaths = {
+  start: "M6 4 20 12 6 20Z",
+  stop: "M5 5H19V19H5Z",
+  restart: "M3 4v6h6M3.5 10a8.5 8.5 0 1 1 1.6 7",
 };
 
-function machineControls(s, event) {
-  const w = openWindow("power/" + serviceKey(s), "Manage " + s.name, serviceIcon(s), event);
-  w.host = "";
-  w.serviceActions = new Set(["machines"]);
-  const status = dom("p", "machine-status", "");
-  const form = dom("div", "machine-form");
-  const send = async (action, image) => {
-    if (action === "stop" && !confirm("Shut down " + s.name + "?")) return;
-    const buttons = [...form.querySelectorAll("button")];
-    buttons.forEach((b) => b.disabled = true);
-    status.textContent = "Working…";
-    try {
-      await machines(action, {name:s.name, image});
-      status.textContent = "Done";
-      await refresh();
-    } catch (err) {
-      status.textContent = err.message;
-    } finally {
-      buttons.forEach((b) => b.disabled = false);
-    }
-  };
-  form.append(button("Start", () => send("start")));
-  if (s.info.vm?.runtime === "qemu") {
-    form.append(button("Shut down…", () => send("stop")));
-    if (s.info.vm.hardware?.display) {
-      form.append(dom("small", "wide", "Stop the guest before changing optical media."));
-      if (s.info.vm.installer) form.append(button("Eject ISO", () => send("eject")));
-      machines("options").then(({images}) => {
-        const isos = images.filter((i) => i.Installer);
-        if (!isos.length) return;
-        const iso = dom("select","wide");
-        iso.setAttribute("aria-label", "Installer image");
-        for (const i of isos) iso.add(new Option(i.Name, i.Name));
-        form.insertBefore(iso, status);
-        form.insertBefore(button("Boot ISO once", () => send("attach", iso.value)), status);
-      }).catch(report);
-    }
-  } else form.append(dom("small", "wide", "Use yeet stop " + s.name + " for guest shutdown over SSH."));
-  form.append(status);
-  w.body.replaceChildren(form);
+function vmStopped(status) {
+  return status === "stopped" || status === "failed";
+}
+
+function powerButton(action, label, run) {
+  const control = button("", run, label);
+  control.className = "vm-power";
+  control.dataset.action = action;
+  control.setAttribute("aria-label", label);
+  control.append(actionIcon(powerPaths[action]));
+  return control;
 }
 
 async function serviceWindow(s, event) {
@@ -3553,7 +3414,7 @@ async function serviceWindow(s, event) {
   const expanded = savedWindow(w.key)?.expanded;
   const open = new Set(Array.isArray(expanded) ? expanded : []);
   w.expanded = open;
-  let shell, run, display;
+  let shell, run, display, displayState, installerAttached;
   w.dispose = () => {
     display?.disconnect();
     shell?.close();
@@ -3583,22 +3444,50 @@ async function serviceWindow(s, event) {
     renderPins();
     renderActions();
   });
-  const restart = button("Restart…", async () => {
+  const isVM = s.type === "vm";
+  const localVM = isVM && !s.host && can("machines");
+  const machine = (action, image) =>
+    api("machines", {}, { action, name: s.name, image });
+  let busy = false;
+  async function operate(action, image) {
+    if (busy) return;
     const target =
       s.name + (serviceKind(currentService()) === "cron" ? ".timer" : "");
-    if (!confirm("Restart " + target + " on " + s.hostLabel + "?")) return;
-    restart.disabled = true;
+    const onHost = target + " on " + s.hostLabel;
+    if (action === "stop" && !confirm("Shut down " + onHost + "?")) return;
+    if (action === "restart" && !confirm("Restart " + onHost + "?")) return;
+    busy = true;
+    renderActions();
     try {
-      await api("restart", { name: s.name }, {}, s.host);
-      report(target + " restarted on " + s.hostLabel);
+      if (action === "restart")
+        await api("restart", { name: s.name }, {}, s.host);
+      else await machine(action, image);
+      const message = {
+        start: " started",
+        stop: " shut down",
+        restart: " restarted",
+        attach: " will boot from " + image + " once",
+        eject: " ejected the ISO",
+      };
+      report(target + message[action] + " on " + s.hostLabel);
       await refresh();
     } finally {
-      restart.disabled = false;
+      busy = false;
+      renderActions();
     }
-  });
+  }
+  const restart = isVM
+    ? powerButton("restart", "Restart " + s.name, () => operate("restart"))
+    : button("Restart…", () => operate("restart"));
   actions.append(link, pin);
-  if (!s.host && can("machines") && s.type === "vm")
-    actions.append(button("Manage…", (event) => machineControls(currentService(), event)));
+  const start =
+    localVM && powerButton("start", "Start " + s.name, () => operate("start"));
+  const stop =
+    localVM &&
+    s.info.vm?.runtime === "qemu" &&
+    powerButton("stop", "Shut down " + s.name, () => operate("stop"));
+  if (start) actions.append(start);
+  if (stop) actions.append(stop);
   function renderActions() {
     const current = currentService();
     link.hidden = pin.hidden = !current.url;
@@ -3609,9 +3498,24 @@ async function serviceWindow(s, event) {
     pin.textContent = pins().includes(serviceKey(s)) ? "Unpin" : "Pin";
     if (serviceKind(current) !== "cron" && restart.parentElement !== actions)
       actions.append(restart);
-    restart.hidden = !can("restart");
-    restart.textContent =
-      serviceKind(current) === "cron" ? "Restart timer…" : "Restart…";
+    const status = state(current);
+    const stopped = vmStopped(status);
+    actions.setAttribute("aria-busy", String(busy));
+    if (start) {
+      start.hidden = !stopped;
+      start.disabled = busy;
+    }
+    if (stop) {
+      stop.hidden = status !== "running";
+      stop.disabled = busy;
+    }
+    restart.hidden = !can("restart") || (localVM && stopped);
+    restart.disabled = busy;
+    if (!isVM)
+      restart.textContent =
+        serviceKind(current) === "cron" ? "Restart timer…" : "Restart…";
+    for (const el of pane.querySelectorAll(".vm-media button, .vm-media select"))
+      el.disabled = busy;
   }
   const savedTimeline = savedWindow(w.key)?.timeline;
   const timeline = {
@@ -3672,6 +3576,32 @@ async function serviceWindow(s, event) {
     }
     pane.classList.toggle("ssh-pane", tab === "SSH");
     if (tab === "Display") {
+      const current = currentService();
+      displayState = state(current);
+      installerAttached = current.info.vm?.installer;
+      if (localVM && vmStopped(displayState)) {
+        display?.disconnect();
+        display = null;
+        const media = dom("div", "vm-screen-tools vm-media");
+        media.append(dom("span", "muted", "VM stopped"));
+        if (installerAttached)
+          media.append(button("Eject ISO", () => operate("eject")));
+        pane.replaceChildren(media);
+        try {
+          const names = await machine("installers");
+          if (!names.length || serial !== version || !w.el.isConnected) return;
+          const iso = dom("select");
+          iso.setAttribute("aria-label", "Installer image");
+          for (const name of names) iso.add(new Option(name, name));
+          media.append(
+            iso,
+            button("Boot ISO once", () => operate("attach", iso.value)),
+          );
+        } catch (err) {
+          report(err);
+        }
+        return;
+      }
       if (display) return;
       const screen = dom("div", "vm-screen");
       const status = dom("span", "muted", "Connecting…");
@@ -3843,7 +3773,12 @@ async function serviceWindow(s, event) {
   }
   w.refresh = async () => {
     w.updateIcon();
-    if (w.tab === "Overview") await draw();
+    const current = currentService();
+    const displayChanged =
+      w.tab === "Display" &&
+      (state(current) !== displayState ||
+        current.info.vm?.installer !== installerAttached);
+    if (w.tab === "Overview" || displayChanged) await draw();
     else renderActions();
   };
   await draw();
@@ -4580,14 +4515,9 @@ function chatRow(c) {
     control.dataset.action = kind;
     control.className = "chat-action";
     control.setAttribute("aria-label", label + " chat · " + c.title);
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("viewBox", "0 0 24 24");
-    svg.setAttribute("aria-hidden", "true");
-    const path = document.createElementNS(svg.namespaceURI, "path");
-    path.setAttribute("d", chatPaths[kind]);
-    if (kind === "pin") path.setAttribute("transform", "rotate(40 12 12)");
-    svg.append(path);
-    control.append(svg);
+    control.append(
+      actionIcon(chatPaths[kind], kind === "pin" ? "rotate(40 12 12)" : ""),
+    );
     row.append(control);
     return control;
   }

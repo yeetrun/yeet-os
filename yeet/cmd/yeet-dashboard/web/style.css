@@ -418,7 +418,8 @@ a {
 .chat-action[data-action="delete"]:is(:hover, :focus-visible) {
   color: #eea09a;
 }
-.chat-action svg {
+.chat-action svg,
+.vm-power svg {
   width: 16px;
   height: 16px;
   fill: none;
@@ -935,6 +936,19 @@ td button.service {
 .service-actions {
   justify-content: flex-end;
   margin-left: auto;
+}
+.vm-power {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 28px;
+  padding: 0;
+}
+.vm-power[data-action="start"]:is(:hover, :focus-visible) {
+  color: var(--green);
+}
+.vm-power[data-action="stop"]:is(:hover, :focus-visible) {
+  color: #eea09a;
 }
 .service-timeline {
   justify-content: flex-end;
@@ -2346,31 +2360,14 @@ header:has(#minimized button) {
   height: 22px;
 }
 
-.machine-form {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 15px 18px;
-  padding: 20px;
-  overflow-y: auto;
-  max-height: 100%;
-}
-.machine-form .wide, .machine-status { grid-column: 1 / -1; margin: 0; }
-.machine-form label:not([hidden]) { display: grid; gap: 7px; color: var(--soft); }
-.machine-form input, .machine-form select, .machine-form button {
-  color: var(--ink);
+.vm-media select {
+  min-width: 0;
+  max-width: 100%;
   background: var(--raised);
   border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 9px;
-  min-width: 0;
-  font: inherit;
+  border-radius: 5px;
+  padding: 4px;
 }
-.machine-form input[type=checkbox] { justify-self: start; accent-color: var(--green); }
-.machine-form small { line-height: 1.55; color: var(--soft); }
-.machine-form button.machine-submit { background: var(--green); color: var(--bg); font-weight: 600; }
-.machine-form :disabled { opacity: .55; }
-.machine-status { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--cyan); }
-.machine-status:empty { display: none; }
 .vm-screen {
   min-height: 0;
   min-width: 0;
