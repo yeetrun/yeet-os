@@ -1,23 +1,23 @@
 { pkgs, hostModule, yeet }:
 let
   test = import ./catch-test.nix yeet;
-  commit = "5b3a287e7e8a21c9161040b7ff31fd1aae9f06ef";
+  commit = "0fca31f1816ce87e804bd78d55a5ac6a04869fe2";
   raw = "https://raw.githubusercontent.com/yeetrun/yeet-vm-images";
   assets = "https://github.com/yeetrun/yeet-vm-images/releases/download";
   catalogs = {
-    "v3/catalog.json" = "3ed1f33237cd57aa5b9729376589702d56d016d09e0811f4a3abca2940e62753";
+    "v3/catalog.json" = "d48ecefefbd575a86b2ac7a3f4c0690e6c7aac407d692e6ad8721f0fd53136c4";
     "v2/catalog.json" = "4c6e1df115401e9007aeb64cc4698a9b50f0c11c5bd7ae71250487b5429ef3af";
-    "v2/guest-catalog.json" = "70d4b1075c414a62561950b61fb6d2b3beac077d37b0572d8a876b053cf00b23";
-    "kernel-catalog.json" = "bc3e349a9a6585d7ac7b7bbda75761d3f8cbc63b465add4e334ca04505ced556";
+    "v2/guest-catalog.json" = "e3a4a928945ca545e2e5a1b1f5b2a5e277e93ca473f5a7b194af1a8f91b0e3bb";
+    "kernel-catalog.json" = "0b92655722a391a8230eed34eeea709591870744197b177dd719eed56a2c848c";
   };
   images = {
-    "guest-ubuntu-26.04-amd64-v4/guest-manifest.json" = "0dc138c40b89d89b7f3403c105e6c8f8a542d3bbdaac556b40681ee65a329fe4";
-    "guest-ubuntu-26.04-amd64-v4/rootfs.ext4.zst" = "bffeb998f7300ba5ca9004592589c39fd4fb5ac6791c1bab47602b63b71bb23f";
-    "guest-nixos-26.11-amd64-v2/guest-manifest.json" = "edf5a8407a835219f0abf58549e58db342ea42fe86d1a215af675bfa316cf971";
-    "guest-nixos-26.11-amd64-v2/rootfs.ext4.zst" = "f3303f2f155d687c76014eee93bce83889c8f81ab50730b1d352e527cfdbbe0e";
-    "kernel-linux-7.3.8-yeet-v1/kernel-manifest.json" = "2f32984ff0f5b5f822010dce11741cb91390398127016b4b5394581123904434";
-    "kernel-linux-7.3.8-yeet-v1/vmlinux" = "902cd5af1c3b28fa9d475bb6d62e746a3235c53f8ceaa50557d87f08ff20c621";
-    "kernel-linux-7.3.8-yeet-v1/kernel.config" = "860a7df516597e62f159d8281787891696d30b64f12ba18d073adc7e67796a70";
+    "guest-ubuntu-26.04-amd64-v5/guest-manifest.json" = "2981c4aa2843ae3e0763413b43ad9ec4f495b7a2e48791efdcf8000865134fb4";
+    "guest-ubuntu-26.04-amd64-v5/rootfs.ext4.zst" = "7149cc43103b239759aa06f04b688edbd2a14d8a61cf689e8395f590f7140c5b";
+    "guest-nixos-26.11-amd64-v3/guest-manifest.json" = "11c40123dffebe4e702af6ee1710b9e1f9ed61b53fea0666ae518805a59bada3";
+    "guest-nixos-26.11-amd64-v3/rootfs.ext4.zst" = "84c60f4e7af0e705a50c6e9ac719ab7b04da2005918a422766f469484c96c429";
+    "kernel-linux-7.3.9-yeet-v1/kernel-manifest.json" = "fe8b42cb975a2934194300de6771008b761e67973b8dc575e461e5698e399ab2";
+    "kernel-linux-7.3.9-yeet-v1/vmlinux" = "522f01a77b9953d2cc51c63d863f3a2ef8dabf67ea32ff131097e591be771745";
+    "kernel-linux-7.3.9-yeet-v1/kernel.config" = "6ba21122127556e07dacd0fc6ce111410304d37d7f5e280f416d1eb519fe6cd4";
     "qemu-ubuntu-26.04-amd64-v1/disk-manifest.json" = "4130304d62325b666c9e1e00c04ecc56ee8edb094cade94d861d5d52cec9a4e0";
     "qemu-ubuntu-26.04-amd64-v1/disk.qcow2" = "28e6cfe70a195c262710462f8047639f7948b48adcb4a3f1417fe1a53850ab6d";
   };
@@ -72,6 +72,17 @@ in pkgs.testers.runNixOSTest {
                 systemctl is-active --quiet yeet-vm-micro
             """)
             machine.wait_until_succeeds("ssh -i /tmp/guest -o StrictHostKeyChecking=yes -o ConnectTimeout=3 ubuntu@$(cat /tmp/micro) true", timeout=90)
+        with subtest("The dashboard shuts down both Firecracker guests without SSH"):
+            machine.succeed("rm /tmp/guest")
+            for guest in ("micro", "snow"):
+                machine.succeed(f"ip rule add priority 5 to $(cat /tmp/{guest}) unreachable")
+                machine.fail(f"ip route get $(cat /tmp/{guest})")
+                print(machine.succeed(f"YEET_TEST_POWER={guest} ${test}/bin/catch-test -test.v -test.run '^TestDashboardGuestPowerOff$'"))
+                unit = f"yeet-vm-{guest}"
+                machine.succeed(f"test $(systemctl show -p ActiveState --value {unit}) = inactive")
+                machine.succeed(f"test $(systemctl show -p Result --value {unit}) = success")
+                # NixOS console escapes make journalctl hide the final line as blob data.
+                machine.wait_until_succeeds(f"journalctl --all -o cat --no-pager -u {unit} | grep -aEi 'reboot: (Power|System halted)'", timeout=10)
     finally:
         print(machine.execute("journalctl --no-pager -u 'yeet-vm-*' -n 80; ip -br a")[1])
   '';

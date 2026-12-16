@@ -19,6 +19,8 @@ import (
 	"github.com/yeetrun/yeet/pkg/db"
 	"github.com/yeetrun/yeet/pkg/registry"
 	"github.com/yeetrun/yeet/pkg/vm"
+	"tailscale.com/client/tailscale/apitype"
+	"tailscale.com/tailcfg"
 )
 
 // Only the HTTP transport is substituted. The Nix test pins the same public
@@ -47,17 +49,11 @@ func (dir catalogFixture) RoundTrip(req *http.Request) (*http.Response, error) {
 	return nil, fmt.Errorf("unexpected request %s", url)
 }
 
-func TestPublishedMachineCatalog(t *testing.T) {
-	dir := os.Getenv("YEET_TEST_CATALOG")
-	if dir == "" {
-		t.Skip("requires catalog NixOS test")
-	}
+func catalogTestServer(t *testing.T) *Server {
+	t.Helper()
 	if _, err := os.Stat("/run/yeet-disposable"); err != nil {
 		t.Fatal(err)
 	}
-	old := http.DefaultTransport
-	http.DefaultTransport = catalogFixture(dir)
-	defer func() { http.DefaultTransport = old }()
 	root, services, reg := "/srv/catalog", "/srv/catalog/services", "/srv/catalog/registry"
 	if err := os.MkdirAll(services, 0755); err != nil {
 		t.Fatal(err)
@@ -66,7 +62,47 @@ func TestPublishedMachineCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := NewUnstartedServer(&Config{RootDir: root, DB: db.NewStore(filepath.Join(root, "db.json"), services), DefaultUser: "root", InstallUser: "root", ServicesRoot: services, MountsRoot: filepath.Join(root, "mounts"), RegistryRoot: reg, RegistryStorage: storage, InternalRegistryAddr: "127.0.0.1:0", AuthorizeFunc: func(context.Context, string) error { return nil }})
+	return NewUnstartedServer(&Config{
+		RootDir: root, DB: db.NewStore(filepath.Join(root, "db.json"), services),
+		DefaultUser: "root", InstallUser: "root", ServicesRoot: services, MountsRoot: filepath.Join(root, "mounts"),
+		RegistryRoot: reg, RegistryStorage: storage, InternalRegistryAddr: "127.0.0.1:0",
+		AuthorizeFunc: func(context.Context, string) error { return nil },
+		WhoIsFunc: func(context.Context, string) (*apitype.WhoIsResponse, error) {
+			return &apitype.WhoIsResponse{Node: &tailcfg.Node{StableID: "browser"}}, nil
+		},
+	})
+}
+
+func TestDashboardGuestPowerOff(t *testing.T) {
+	name := os.Getenv("YEET_TEST_POWER")
+	if name == "" {
+		t.Skip("requires catalog NixOS test")
+	}
+	if name != "micro" && name != "snow" {
+		t.Fatalf("unexpected guest %q", name)
+	}
+	s := catalogTestServer(t)
+	info, err := s.serviceInfo(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.Found || info.Info.VM == nil || !info.Info.VM.AgentPowerOff {
+		t.Fatalf("%s does not advertise graceful shutdown", name)
+	}
+	if w := dashboardStopGuest(s, name); w.Code != http.StatusOK {
+		t.Fatalf("shutdown %s: %d %s", name, w.Code, w.Body)
+	}
+}
+
+func TestPublishedMachineCatalog(t *testing.T) {
+	dir := os.Getenv("YEET_TEST_CATALOG")
+	if dir == "" {
+		t.Skip("requires catalog NixOS test")
+	}
+	old := http.DefaultTransport
+	http.DefaultTransport = catalogFixture(dir)
+	defer func() { http.DefaultTransport = old }()
+	s := catalogTestServer(t)
 	key, err := os.ReadFile("/tmp/guest.pub")
 	if err != nil {
 		t.Fatal(err)

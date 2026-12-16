@@ -83,8 +83,10 @@ history. Use the configuration paths and payload already present in the project.
   Choose QEMU for a whole disk, display, installation media or nested KVM.
   Stop QEMU before a snapshot, restore or media change. Keep existing
   owners offline when importing a machine identity. Host VMM updates ship
-  with the OS. The dashboard requires manage and SSH for VM creation
-  and display. CLI media changes require manage.
+  with the OS. Create VMs with the CLI. Dashboard shutdown and
+  display require manage and SSH grants. A current Firecracker guest agent
+  handles shutdown over vsock without a guest SSH key. CLI media changes
+  require manage.
 - Reuse the workspace's saved deployment to redeploy a service when it
   contains the payload and settings you intend to apply. For Compose image
   maintenance, `yeet docker outdated` checks images, `yeet docker pull` fetches

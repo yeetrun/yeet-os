@@ -31,14 +31,14 @@ func TestDashboardShutdownRequiresBothGrants(t *testing.T) {
 		s.cfg.WhoIsFunc = func(context.Context, string) (*apitype.WhoIsResponse, error) {
 			return &apitype.WhoIsResponse{Node: &tailcfg.Node{StableID: "client"}, CapMap: capMapForAuthzTest(perms)}, nil
 		}
-		if w := dashboardStopMicro(s); w.Code != http.StatusForbidden {
+		if w := dashboardStopGuest(s, "micro"); w.Code != http.StatusForbidden {
 			t.Fatalf("single grant allowed stop: %d %s", w.Code, w.Body)
 		}
 	}
 }
 
-func dashboardStopMicro(s *Server) *httptest.ResponseRecorder {
-	r := httptest.NewRequest("POST", "https://host.example/dashboard/machines", strings.NewReader(`{"action":"stop","name":"micro"}`))
+func dashboardStopGuest(s *Server, name string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest("POST", "https://host.example/dashboard/machines", strings.NewReader(`{"action":"stop","name":"`+name+`"}`))
 	r.Header.Set("Origin", "https://host.example")
 	r.Header.Set("X-Yeet-Dashboard", "1")
 	r.Header.Set("Content-Type", "application/json")
@@ -89,7 +89,7 @@ echo yes > "$STATE_DIR/seen"
 			if err := os.WriteFile(filepath.Join(dir, "systemctl"), []byte(script), 0755); err != nil {
 				t.Fatal(err)
 			}
-			w := dashboardStopMicro(s)
+			w := dashboardStopGuest(s, "micro")
 			if w.Code != tc.want {
 				t.Fatalf("status %d: %s", w.Code, w.Body)
 			}
