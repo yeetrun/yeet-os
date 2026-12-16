@@ -150,4 +150,7 @@ Client:
 
 ## Editor
 
-`yeet edit` uses `$EDITOR` if set, otherwise `vim`.
+`yeet edit` and `yeet env edit` open a terminal editor on the target host.
+Catch uses its own `EDITOR` setting and defaults to `vim`. Yeet OS includes
+Vim in Catch's search path. Setting `EDITOR` on your workstation or in a
+`yeet ssh` shell only affects that shell and its child processes.

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yeetrun/yeet/pkg/cli"
 	"github.com/yeetrun/yeet/pkg/db"
@@ -422,6 +423,65 @@ func TestPrepareEnvEditSessionCopiesLatestEnvFile(t *testing.T) {
 	}
 	if string(got) != "FOO=one\n" {
 		t.Fatalf("temp env content = %q", got)
+	}
+}
+
+func TestYeetOSEditors(t *testing.T) {
+	path := os.Getenv("YEET_TEST_CATCH_PATH")
+	if path == "" {
+		t.Skip("needs the Yeet OS Catch unit's search path")
+	}
+	dir := t.TempDir()
+	env := filepath.Join(dir, "sample.env")
+	compose := filepath.Join(dir, "compose.yaml")
+	if err := os.WriteFile(env, []byte("COLOR=blue\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(compose, []byte("services: {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	server := newTestServer(t)
+	seedService(t, server, "svc", db.ServiceTypeDockerCompose, db.ArtifactStore{
+		db.ArtifactEnvFile:           {Refs: map[db.ArtifactRef]string{"latest": env}},
+		db.ArtifactDockerComposeFile: {Refs: map[db.ArtifactRef]string{"latest": compose}},
+	})
+
+	t.Setenv("PATH", path)
+	t.Setenv("EDITOR", "")
+	for _, tc := range []struct {
+		name, want string
+		run        func(*ttyExecer) error
+	}{
+		{"env edit", "COLOR=blue", func(e *ttyExecer) error { return e.envCmdFunc([]string{"edit"}) }},
+		{"edit", "services: {}", func(e *ttyExecer) error { return e.editCmdFunc(cli.EditFlags{}) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			master, tty, err := openPty()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = master.Close() }()
+			defer func() { _ = tty.Close() }()
+			go func() { _, _ = io.Copy(io.Discard, master) }()
+
+			// Have real Vim report what it opened and quit without saving.
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("VIMINIT", "autocmd VimEnter * call writefile([getline(1)], $HOME . '/opened') | qall!")
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			execer := &ttyExecer{ctx: ctx, s: server, sn: "svc", rw: tty, isPty: true}
+			if err := tc.run(execer); err != nil {
+				t.Fatal(err)
+			}
+			line, err := os.ReadFile(filepath.Join(home, "opened"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(line) != tc.want+"\n" {
+				t.Fatalf("Vim opened %q, want %q", line, tc.want)
+			}
+		})
 	}
 }
 

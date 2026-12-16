@@ -209,7 +209,8 @@ in {
       after = [ "network-online.target" "containerd.service" "systemd-tmpfiles-setup.service" ];
       requires = [ "catch.socket" "containerd.service" "yeet-ns.service" "yeet-dns.service" ];
       environment.SYSTEMD_UNIT_PATH = "/etc/systemd/system:${unitDir}:";
-      path = runtimeTools ++ [ config.virtualisation.docker.package config.systemd.package ];
+      # Catch launches the editor directly, outside the host login shell.
+      path = runtimeTools ++ [ config.virtualisation.docker.package config.systemd.package pkgs.vim ];
       unitConfig.ConditionPathExists = enrollmentFiles;
       preStart = ''
         # The resolver migration verifies a stable, singly linked executable.

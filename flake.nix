@@ -73,6 +73,16 @@
           exec ${pkgs.python3}/bin/python3 -B ${./installer}/prepare.py --source "path:${self.outPath}" "$@"
         '';
       in { prepare = { type = "app"; program = "${prepare}/bin/yeet-os-prepare"; }; });
+      checks.x86_64-linux.catch-editor =
+        let
+          inherit (host "x86_64-linux") config pkgs;
+          test = import ./tests/vm-host/catch-test.nix pkgs.yeet;
+        in pkgs.runCommand "yeet-catch-editor" {
+          YEET_TEST_CATCH_PATH = config.systemd.services.catch.environment.PATH;
+        } ''
+          ${test}/bin/catch-test -test.run '^TestYeetOSEditors$' -test.v
+          touch "$out"
+        '';
       checks.x86_64-linux.lan-container = import ./tests/lan-container.nix {
         pkgs = nixpkgs.legacyPackages.x86_64-linux;
       };
