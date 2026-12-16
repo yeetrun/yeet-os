@@ -144,12 +144,7 @@ func (e *ttyExecer) stopService(force bool) error {
 			if err != nil {
 				return fmt.Errorf("failed to get service runner: %w", err)
 			}
-			if _, vm := runner.(*vmRunner); vm && !force {
-				if err := e.requestQEMUStop(e.vmProvisionContext()); err != nil {
-					return err
-				}
-			}
-			if err := runner.Stop(); err != nil {
+			if err := e.stopRunner(runner, force); err != nil {
 				return fmt.Errorf("failed to stop %s: %w", target, err)
 			}
 			if e.s != nil {
@@ -160,6 +155,28 @@ func (e *ttyExecer) stopService(force bool) error {
 			return nil
 		})
 	})
+}
+
+func (e *ttyExecer) stopRunner(runner ServiceRunner, force bool) error {
+	vm, ok := runner.(*vmRunner)
+	if force || !ok {
+		return runner.Stop()
+	}
+	ctx := e.vmProvisionContext()
+	row, err := e.s.serviceView(e.sn)
+	if err != nil {
+		return err
+	}
+	if !row.VM().Valid() {
+		return errors.New("missing VM configuration")
+	}
+	if !row.VM().QEMU().Valid() {
+		return vm.powerOffGuest(ctx, row.VM().Sockets().VsockSocketPath)
+	}
+	if err := e.requestQEMUStop(ctx); err != nil {
+		return err
+	}
+	return runner.Stop()
 }
 
 const vmGenerationRollbackUnsupportedMessage = "VM services do not support generation rollback; use yeet snapshots restore for VM disk recovery"

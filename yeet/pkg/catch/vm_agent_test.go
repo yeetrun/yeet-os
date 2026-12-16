@@ -106,6 +106,22 @@ func startFakeVsockAgentWithoutAck(t *testing.T) string {
 	return socketPath
 }
 
+func TestAgentPowerOffRequiresExplicitSupport(t *testing.T) {
+	for _, tc := range []struct {
+		reply string
+		want  bool
+	}{
+		{`{"protocol":1,"type":"hello","request_id":"test"}`, false},
+		{`{"protocol":1,"type":"hello","request_id":"test","can_poweroff":true}`, true},
+		{`{"protocol":1,"type":"hello","request_id":"wrong","can_poweroff":true}`, false},
+	} {
+		socket, _ := startFakeVsockAgentWithRequests(t, tc.reply)
+		if got := agentCanPowerOff(t.Context(), socket); got != tc.want {
+			t.Errorf("poweroff capability for %s: got %v", tc.reply, got)
+		}
+	}
+}
+
 func TestQueryVMNetworkStateUsesVsockConnectAndJSONProtocol(t *testing.T) {
 	socketPath := startFakeVsockAgent(t, `{"protocol":1,"type":"network_state","request_id":"test","interfaces":[{"name":"eth0","mac":"02:fc:00:00:00:12","up":true,"ips":["10.0.4.183"]}]}`)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)

@@ -5,12 +5,14 @@
 package catch
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/yeetrun/yeet/pkg/svc"
 )
@@ -61,6 +63,47 @@ func clearVMCommandOutput(cmd *exec.Cmd) {
 
 func (r *vmRunner) Start() error {
 	return r.systemctl("start", r.unit())
+}
+
+// The guest agent only queues poweroff. Wait for the supervisor to exit
+// cleanly. Never turn a timeout, reboot, or failed probe into a hard stop.
+func (r *vmRunner) powerOffGuest(ctx context.Context, socket string) error {
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	state, err := r.powerState(ctx)
+	if err != nil {
+		return err
+	}
+	if state == "active" {
+		if _, err := queryVMAgent(ctx, socket, "poweroff"); err != nil {
+			return fmt.Errorf("guest poweroff: %w", err)
+		}
+	}
+	for state != "inactive" {
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("waiting for guest poweroff: %w", ctx.Err())
+		case <-time.After(400 * time.Millisecond):
+			state, err = r.powerState(ctx)
+			if err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (r *vmRunner) powerState(ctx context.Context) (string, error) {
+	out, err := exec.CommandContext(ctx, "systemctl", "show", "--property=ActiveState", "--value", r.unit()).Output()
+	if err != nil {
+		return "", fmt.Errorf("check guest power state: %w", err)
+	}
+	switch state := strings.TrimSpace(string(out)); state {
+	case "active", "deactivating", "inactive":
+		return state, nil
+	default:
+		return "", fmt.Errorf("unexpected VM state %q during shutdown", state)
+	}
 }
 
 func (r *vmRunner) Stop() error {

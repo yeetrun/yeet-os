@@ -37,6 +37,8 @@ pub struct AgentResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ssh_ready: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub can_poweroff: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<AgentError>,
 }
 
@@ -115,15 +117,17 @@ fn usable_ipv4(raw: &str) -> Option<String> {
     Some(ip.to_string())
 }
 
-pub fn handle_one_request<R: BufRead, W: Write, F, S>(
+pub fn handle_one_request<R: BufRead, W: Write, F, S, P>(
     mut reader: R,
     mut writer: W,
     mut network_state: F,
     mut ssh_ready: S,
+    poweroff: P,
 ) -> io::Result<()>
 where
     F: FnMut() -> io::Result<Vec<AgentInterface>>,
     S: FnMut() -> bool,
+    P: FnOnce() -> io::Result<()>,
 {
     let mut line = String::new();
     if reader.read_line(&mut line)? == 0 {
@@ -135,6 +139,15 @@ where
     let req: AgentRequest = serde_json::from_str(&line)
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
 
+    let empty = || AgentResponse {
+        protocol: PROTOCOL_VERSION,
+        response_type: req.request_type.clone(),
+        request_id: req.request_id.clone(),
+        interfaces: Vec::new(),
+        ssh_ready: None,
+        can_poweroff: None,
+        error: None,
+    };
     let resp = if req.protocol != PROTOCOL_VERSION {
         response_error(
             &req,
@@ -146,35 +159,22 @@ where
         )
     } else {
         match req.request_type.as_str() {
-            "network_state" => match network_state() {
+            "network_state" | "guest_ready" => match network_state() {
                 Ok(interfaces) => AgentResponse {
-                    protocol: PROTOCOL_VERSION,
-                    response_type: req.request_type.clone(),
-                    request_id: req.request_id.clone(),
                     interfaces: usable_interfaces(&interfaces),
-                    ssh_ready: None,
-                    error: None,
+                    ssh_ready: (req.request_type == "guest_ready").then(&mut ssh_ready),
+                    ..empty()
                 },
                 Err(err) => response_error(&req, "network_state_failed", err.to_string()),
             },
-            "guest_ready" => match network_state() {
-                Ok(interfaces) => AgentResponse {
-                    protocol: PROTOCOL_VERSION,
-                    response_type: req.request_type.clone(),
-                    request_id: req.request_id.clone(),
-                    interfaces: usable_interfaces(&interfaces),
-                    ssh_ready: Some(ssh_ready()),
-                    error: None,
-                },
-                Err(err) => response_error(&req, "network_state_failed", err.to_string()),
+            "ping" => empty(),
+            "hello" => AgentResponse {
+                can_poweroff: Some(true),
+                ..empty()
             },
-            "ping" | "hello" => AgentResponse {
-                protocol: PROTOCOL_VERSION,
-                response_type: req.request_type.clone(),
-                request_id: req.request_id.clone(),
-                interfaces: Vec::new(),
-                ssh_ready: None,
-                error: None,
+            "poweroff" => match poweroff() {
+                Ok(()) => empty(),
+                Err(err) => response_error(&req, "poweroff_failed", err.to_string()),
             },
             _ => response_error(&req, "unknown_request", "unknown request type".to_string()),
         }
@@ -192,6 +192,7 @@ fn response_error(req: &AgentRequest, code: &str, message: String) -> AgentRespo
         request_id: req.request_id.clone(),
         interfaces: Vec::new(),
         ssh_ready: None,
+        can_poweroff: None,
         error: Some(AgentError {
             code: code.to_string(),
             message,
@@ -303,11 +304,12 @@ pub fn serve_vsock_forever(_port: u32) -> io::Result<()> {
     let fd = listen_vsock(_port)?;
     loop {
         match accept_vsock(fd) {
-            Ok(conn_fd) => {
-                if let Err(err) = handle_stream_fd(conn_fd) {
+            Ok(Some(stream)) => {
+                if let Err(err) = handle_stream(stream) {
                     eprintln!("yeet-agent: connection error: {err}");
                 }
             }
+            Ok(None) => continue,
             Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
             Err(err) => return Err(err),
         }
@@ -320,21 +322,53 @@ pub fn serve_vsock_forever(_port: u32) -> io::Result<()> {
 }
 
 #[cfg(target_os = "linux")]
-fn accept_vsock(fd: RawFd) -> io::Result<RawFd> {
-    let conn_fd = unsafe { libc::accept(fd, std::ptr::null_mut(), std::ptr::null_mut()) };
+fn accept_vsock(fd: RawFd) -> io::Result<Option<File>> {
+    // Local guest processes can connect over loopback vsock too. Only the
+    // host may use this control channel.
+    let mut peer: libc::sockaddr_vm = unsafe { mem::zeroed() };
+    let mut len = mem::size_of_val(&peer) as libc::socklen_t;
+    let conn_fd = unsafe {
+        libc::accept4(
+            fd,
+            (&mut peer as *mut libc::sockaddr_vm).cast(),
+            &mut len,
+            libc::SOCK_CLOEXEC,
+        )
+    };
     if conn_fd < 0 {
-        Err(io::Error::last_os_error())
-    } else {
-        Ok(conn_fd)
+        return Err(io::Error::last_os_error());
     }
+    let stream = unsafe { File::from_raw_fd(conn_fd) };
+    if len as usize != mem::size_of_val(&peer)
+        || peer.svm_family != libc::AF_VSOCK as libc::sa_family_t
+        || peer.svm_cid != libc::VMADDR_CID_HOST
+    {
+        return Ok(None);
+    }
+    Ok(Some(stream))
 }
 
 #[cfg(target_os = "linux")]
-fn handle_stream_fd(fd: RawFd) -> io::Result<()> {
-    let stream = unsafe { File::from_raw_fd(fd) };
+fn handle_stream(stream: File) -> io::Result<()> {
     let reader = BufReader::new(stream.try_clone()?);
     let writer = BufWriter::new(stream);
-    handle_one_request(reader, writer, collect_network_state, ssh_ready)
+    handle_one_request(reader, writer, collect_network_state, ssh_ready, poweroff)
+}
+
+#[cfg(target_os = "linux")]
+fn poweroff() -> io::Result<()> {
+    let systemctl = if Path::new("/run/current-system/sw/bin/systemctl").exists() {
+        "/run/current-system/sw/bin/systemctl"
+    } else {
+        "/usr/bin/systemctl"
+    };
+    let status = Command::new(systemctl)
+        .args(["--no-block", "--no-wall", "poweroff"])
+        .status()?;
+    if !status.success() {
+        return Err(io::Error::other(format!("systemctl poweroff: {status}")));
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
@@ -432,6 +466,7 @@ mod tests {
                 }])
             },
             || false,
+            || panic!("unexpected poweroff"),
         )
         .expect("handle request");
 
@@ -461,6 +496,7 @@ mod tests {
                 }])
             },
             || true,
+            || panic!("unexpected poweroff"),
         )
         .expect("handle request");
 
@@ -475,6 +511,34 @@ mod tests {
     }
 
     #[test]
+    fn poweroff_is_a_fixed_operation_and_reports_failure() {
+        for fail in [false, true] {
+            let mut out = Vec::new();
+            let called = Cell::new(false);
+            handle_one_request(
+                br#"{"protocol":1,"type":"poweroff","request_id":"stop"}"#.as_slice(),
+                &mut out,
+                || panic!("shutdown must not require networking"),
+                || panic!("shutdown must not require SSH"),
+                || {
+                    called.set(true);
+                    if fail {
+                        Err(io::Error::other("refused"))
+                    } else {
+                        Ok(())
+                    }
+                },
+            )
+            .unwrap();
+            assert!(called.get());
+            let resp: Value = serde_json::from_slice(&out).unwrap();
+            assert_eq!(resp["type"], "poweroff");
+            assert_eq!(resp["request_id"], "stop");
+            assert_eq!(resp.get("error").is_some(), fail);
+        }
+    }
+
+    #[test]
     fn handles_ping_and_hello_requests() {
         for request_type in ["ping", "hello"] {
             let mut out = Vec::new();
@@ -482,8 +546,14 @@ mod tests {
                 r#"{{"protocol":1,"type":"{request_type}","request_id":"r2"}}
 "#
             );
-            handle_one_request(input.as_bytes(), &mut out, || Ok(Vec::new()), || false)
-                .expect("handle request");
+            handle_one_request(
+                input.as_bytes(),
+                &mut out,
+                || Ok(Vec::new()),
+                || false,
+                || panic!("unexpected poweroff"),
+            )
+            .expect("handle request");
 
             let resp: Value = serde_json::from_slice(&out).expect("response json");
             assert_eq!(resp["protocol"], PROTOCOL_VERSION);
@@ -508,6 +578,7 @@ mod tests {
                 Ok(Vec::new())
             },
             || false,
+            || panic!("unexpected poweroff"),
         )
         .expect("handle request");
 
@@ -529,6 +600,7 @@ mod tests {
             &mut out,
             || Ok(Vec::new()),
             || false,
+            || panic!("unexpected poweroff"),
         )
         .expect("handle request");
 

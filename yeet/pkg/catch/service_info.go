@@ -93,6 +93,9 @@ func (s *Server) serviceInfoWithContext(ctx context.Context, sn string) (catchrp
 		return resp, err
 	}
 	info.Status = s.serviceStatusInfo(sn, sv)
+	if info.VM != nil && info.VM.Runtime == "firecracker" && len(info.Status.Components) == 1 && info.Status.Components[0].Status == "running" {
+		info.VM.AgentPowerOff = agentCanPowerOff(ctx, sv.VM().Sockets().VsockSocketPath)
+	}
 	info.Images = serviceImageInfo(dv, sn)
 	snapshots, err := s.serviceSnapshotInfo(dv, sv)
 	if err != nil {

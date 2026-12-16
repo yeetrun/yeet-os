@@ -36,12 +36,13 @@ type vmAgentError struct {
 }
 
 type vmAgentResponse struct {
-	Protocol   int                `json:"protocol"`
-	Type       string             `json:"type"`
-	RequestID  string             `json:"request_id"`
-	Interfaces []vmAgentInterface `json:"interfaces,omitempty"`
-	SSHReady   *bool              `json:"ssh_ready,omitempty"`
-	Error      *vmAgentError      `json:"error,omitempty"`
+	CanPowerOff bool               `json:"can_poweroff,omitempty"`
+	Protocol    int                `json:"protocol"`
+	Type        string             `json:"type"`
+	RequestID   string             `json:"request_id"`
+	Interfaces  []vmAgentInterface `json:"interfaces,omitempty"`
+	SSHReady    *bool              `json:"ssh_ready,omitempty"`
+	Error       *vmAgentError      `json:"error,omitempty"`
 }
 
 type vmAgentInterface struct {
@@ -65,18 +66,12 @@ func queryVMNetworkState(ctx context.Context, socketPath string) (vmAgentNetwork
 	if err != nil {
 		return vmAgentNetworkState{}, err
 	}
-	if err := validateVMAgentNetworkStateResponse(resp, "network_state"); err != nil {
-		return vmAgentNetworkState{}, err
-	}
 	return vmAgentNetworkState{Interfaces: usableVMAgentInterfaces(resp.Interfaces)}, nil
 }
 
 func queryVMGuestReady(ctx context.Context, socketPath string) (vmAgentGuestReadyState, error) {
 	resp, err := queryVMAgent(ctx, socketPath, "guest_ready")
 	if err != nil {
-		return vmAgentGuestReadyState{}, err
-	}
-	if err := validateVMAgentNetworkStateResponse(resp, "guest_ready"); err != nil {
 		return vmAgentGuestReadyState{}, err
 	}
 	if resp.SSHReady == nil {
@@ -86,6 +81,11 @@ func queryVMGuestReady(ctx context.Context, socketPath string) (vmAgentGuestRead
 		Network:  vmAgentNetworkState{Interfaces: usableVMAgentInterfaces(resp.Interfaces)},
 		SSHReady: *resp.SSHReady,
 	}, nil
+}
+
+func agentCanPowerOff(ctx context.Context, socket string) bool {
+	resp, err := queryVMAgent(ctx, socket, "hello")
+	return err == nil && resp.CanPowerOff
 }
 
 func queryVMAgent(ctx context.Context, socketPath string, requestType string) (vmAgentResponse, error) {
@@ -107,7 +107,7 @@ func queryVMAgent(ctx context.Context, socketPath string, requestType string) (v
 	if err := json.NewDecoder(r).Decode(&resp); err != nil {
 		return vmAgentResponse{}, fmt.Errorf("read VM agent response: %w", err)
 	}
-	return resp, nil
+	return resp, validateVMAgentResponse(resp, requestType)
 }
 
 func connectVMAgent(ctx context.Context, socketPath string) (net.Conn, *bufio.Reader, func(), error) {
@@ -160,7 +160,7 @@ func sendVMAgentRequest(conn net.Conn, r *bufio.Reader, req vmAgentRequest) erro
 	return nil
 }
 
-func validateVMAgentNetworkStateResponse(resp vmAgentResponse, requestType string) error {
+func validateVMAgentResponse(resp vmAgentResponse, requestType string) error {
 	if resp.Protocol != vmAgentProtocolVersion {
 		return fmt.Errorf("VM agent protocol version = %d, want %d", resp.Protocol, vmAgentProtocolVersion)
 	}
@@ -173,7 +173,7 @@ func validateVMAgentNetworkStateResponse(resp vmAgentResponse, requestType strin
 	if resp.Error != nil {
 		return fmt.Errorf("VM agent error %s: %s", resp.Error.Code, resp.Error.Message)
 	}
-	if len(usableVMAgentInterfaces(resp.Interfaces)) == 0 {
+	if (requestType == "network_state" || requestType == "guest_ready") && len(usableVMAgentInterfaces(resp.Interfaces)) == 0 {
 		return fmt.Errorf("VM agent returned no usable addresses")
 	}
 	return nil

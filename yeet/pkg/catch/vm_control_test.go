@@ -25,6 +25,89 @@ import (
 	"tailscale.com/tailcfg"
 )
 
+func TestDashboardShutdownRequiresBothGrants(t *testing.T) {
+	for _, perms := range []permissionSet{newPermissionSet(permissionManage), newPermissionSet(permissionSSH)} {
+		s := newAuthzTestServer(t, perms)
+		s.cfg.WhoIsFunc = func(context.Context, string) (*apitype.WhoIsResponse, error) {
+			return &apitype.WhoIsResponse{Node: &tailcfg.Node{StableID: "client"}, CapMap: capMapForAuthzTest(perms)}, nil
+		}
+		if w := dashboardStopMicro(s); w.Code != http.StatusForbidden {
+			t.Fatalf("single grant allowed stop: %d %s", w.Code, w.Body)
+		}
+	}
+}
+
+func dashboardStopMicro(s *Server) *httptest.ResponseRecorder {
+	r := httptest.NewRequest("POST", "https://host.example/dashboard/machines", strings.NewReader(`{"action":"stop","name":"micro"}`))
+	r.Header.Set("Origin", "https://host.example")
+	r.Header.Set("X-Yeet-Dashboard", "1")
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	s.dashboardMachines(w, r)
+	return w
+}
+
+func TestDashboardFirecrackerShutdown(t *testing.T) {
+	fixtureHost(t)
+	perms := newPermissionSet(permissionSSH, permissionManage)
+	s := newAuthzTestServer(t, perms)
+	s.cfg.WhoIsFunc = func(context.Context, string) (*apitype.WhoIsResponse, error) {
+		return &apitype.WhoIsResponse{Node: &tailcfg.Node{StableID: "client"}, CapMap: capMapForAuthzTest(perms)}, nil
+	}
+	const ack = `{"protocol":1,"type":"poweroff","request_id":"test"}`
+	for _, tc := range []struct {
+		name, response, state string
+		want                  int
+	}{
+		{"clean halt", ack, "inactive", 200},
+		{"unexpected reboot", ack, "activating", 400},
+		{"agent refused", `{"protocol":1,"type":"poweroff","request_id":"test","error":{"code":"unknown_request"}}`, "active", 400},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			socket, requests := startFakeVsockAgentWithRequests(t, tc.response)
+			guest := &db.VMConfig{Engine: vm.Firecracker}
+			guest.Sockets.VsockSocketPath = socket
+			_, err := s.cfg.DB.MutateData(func(d *db.Data) error {
+				d.Services = map[string]*db.Service{"micro": {Name: "micro", ServiceType: db.ServiceTypeVM, VM: guest}}
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			t.Setenv("PATH", dir)
+			t.Setenv("STATE_DIR", dir)
+			t.Setenv("NEXT_STATE", tc.state)
+			script := `#!/bin/sh
+if [ "$1" != show ]; then
+  echo "$@" >> "$STATE_DIR/mutation"
+  exit 1
+fi
+if [ -f "$STATE_DIR/seen" ]; then echo "$NEXT_STATE"; else echo active; fi
+echo yes > "$STATE_DIR/seen"
+`
+			if err := os.WriteFile(filepath.Join(dir, "systemctl"), []byte(script), 0755); err != nil {
+				t.Fatal(err)
+			}
+			w := dashboardStopMicro(s)
+			if w.Code != tc.want {
+				t.Fatalf("status %d: %s", w.Code, w.Body)
+			}
+			select {
+			case req := <-requests:
+				if req.Type != "poweroff" {
+					t.Fatalf("request: %+v", req)
+				}
+			default:
+				t.Fatal("no poweroff request")
+			}
+			if _, err := os.Stat(filepath.Join(dir, "mutation")); !os.IsNotExist(err) {
+				t.Fatal("forced systemd action on graceful stop")
+			}
+		})
+	}
+}
+
 func TestDashboardMachinesOnlyControlsExistingGuests(t *testing.T) {
 	fixtureHost(t)
 	p := newPermissionSet(permissionSSH, permissionManage)

@@ -223,7 +223,7 @@ func gracefullyStopVMGuest(ctx context.Context, host, service string) error {
 	if err != nil {
 		return fmt.Errorf("inspect service before stop: %w", err)
 	}
-	if !runningVMService(resp) || (resp.Info.VM != nil && resp.Info.VM.Runtime == "qemu") {
+	if !runningVMService(resp) || (resp.Info.VM != nil && (resp.Info.VM.Runtime == "qemu" || resp.Info.VM.AgentPowerOff)) {
 		return nil
 	}
 

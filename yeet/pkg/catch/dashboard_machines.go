@@ -123,8 +123,5 @@ func (in machineRequest) validateOperation(e *ttyExecer) error {
 	if row.ServiceType() != db.ServiceTypeVM || !row.VM().Valid() {
 		return errors.New("select a VM")
 	}
-	if in.Action == "stop" && !row.VM().QEMU().Valid() {
-		return errors.New("use yeet stop to shut down a Firecracker guest over SSH")
-	}
 	return nil
 }

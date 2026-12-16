@@ -85,9 +85,14 @@ A successful launch alone does not establish that these guests are ready.
 
 Ask the Codex composer to create a VM or use `yeet run`. Open an existing VM
 in the host dashboard to use the power controls beside the tabs. Start and
-QEMU shutdown require management and SSH permissions. Restart requires
-management permission. Use `yeet stop` for graceful Firecracker shutdown
-with your SSH key.
+Shut Down require the management and SSH grants. Restart requires the
+management grant. Shut Down asks the guest to power off and waits for it
+to stop. It never forces a shutdown.
+
+Firecracker guests with a poweroff-capable `yeet-agent` use vsock for both
+dashboard shutdown and `yeet stop`. No guest SSH key or network connection
+is needed. On older guests the dashboard hides Shut Down and `yeet stop`
+uses your SSH key. Upgrading Yeet OS alone leaves the guest agent unchanged.
 
 For a graphical QEMU guest, use **Display** to finish installation. Each
 connection requires management and SSH permissions and a fresh ticket.

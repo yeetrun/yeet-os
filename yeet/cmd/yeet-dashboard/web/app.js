@@ -3483,9 +3483,7 @@ async function serviceWindow(s, event) {
   const start =
     localVM && powerButton("start", "Start " + s.name, () => operate("start"));
   const stop =
-    localVM &&
-    s.info.vm?.runtime === "qemu" &&
-    powerButton("stop", "Shut down " + s.name, () => operate("stop"));
+    localVM && powerButton("stop", "Shut down " + s.name, () => operate("stop"));
   if (start) actions.append(start);
   if (stop) actions.append(stop);
   function renderActions() {
@@ -3506,7 +3504,9 @@ async function serviceWindow(s, event) {
       start.disabled = busy;
     }
     if (stop) {
-      stop.hidden = status !== "running";
+      const vm = current.info.vm;
+      stop.hidden =
+        status !== "running" || !(vm?.runtime === "qemu" || vm?.agentPowerOff);
       stop.disabled = busy;
     }
     restart.hidden = !can("restart") || (localVM && stopped);

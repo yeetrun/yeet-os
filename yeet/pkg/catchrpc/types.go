@@ -456,6 +456,7 @@ type ServiceIdentity struct {
 }
 
 type ServiceVM struct {
+	AgentPowerOff  bool       `json:"agentPowerOff,omitempty"`
 	UUID           string     `json:"uuid,omitempty"`
 	Hardware       vm.Options `json:"hardware,omitempty"`
 	RunningVersion string     `json:"runningVersion,omitempty"`

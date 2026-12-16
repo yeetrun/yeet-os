@@ -115,6 +115,21 @@ func TestHandleSvcCmdDefaultsToStatus(t *testing.T) {
 	}
 }
 
+func TestStopUsesAgentWithoutGuestSSH(t *testing.T) {
+	old := fetchSSHServiceInfoFunc
+	t.Cleanup(func() { fetchSSHServiceInfoFunc = old })
+	fetchSSHServiceInfoFunc = func(context.Context, string, string) (catchrpc.ServiceInfoResponse, error) {
+		return catchrpc.ServiceInfoResponse{Found: true, Info: catchrpc.ServiceInfo{
+			ServiceType: serviceTypeVM,
+			Status:      catchrpc.ServiceStatus{Components: []catchrpc.ServiceComponentStatus{{Status: "running"}}},
+			VM:          &catchrpc.ServiceVM{Runtime: "firecracker", AgentPowerOff: true},
+		}}, nil
+	}
+	if err := gracefullyStopVMGuest(t.Context(), "host-a", "micro"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestHandleSvcStopGracefullyPowersOffVMBeforeRemoteStop(t *testing.T) {
 	preserveSvcCommandGlobals(t)
 	oldFetchServerInfo := fetchSSHServerInfoFunc
