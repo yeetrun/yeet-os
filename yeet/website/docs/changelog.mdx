@@ -5,6 +5,11 @@ description: Release notes for users deciding whether to install or upgrade.
 
 ## December 15, 2026
 
+### v0.13.5
+
+- Use **Shut Down** in the dashboard or `yeet stop` to ask a Firecracker guest to power off cleanly over vsock. No guest SSH key or network connection is needed. The dashboard still requires both management and SSH grants.
+- Run `yeet vm images update` to refresh the Ubuntu 26.04 and NixOS 26.11 images for new Firecracker VMs. Existing VMs need an updated `yeet-agent` inside the guest. Until then, the dashboard hides **Shut Down** and `yeet stop` uses SSH.
+
 ### v0.13.4
 
 - Create VMs through the Codex composer or `yeet run`. The dashboard now shows power icons beside each VM’s tabs. Use `yeet stop` for graceful Firecracker shutdown.
