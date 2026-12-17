@@ -24,6 +24,7 @@ import (
 	"github.com/yeetrun/yeet/pkg/cmdutil"
 	"github.com/yeetrun/yeet/pkg/copyutil"
 	"github.com/yeetrun/yeet/pkg/ftdetect"
+	"github.com/yeetrun/yeet/pkg/serviceid"
 )
 
 var remoteRegistry = cli.RemoteCommandRegistry()
@@ -541,6 +542,89 @@ type parsedSvcRun struct {
 	ForceDeploy             bool
 }
 
+// Decide before constructing a draft: even an unused draft resolves saved
+// env paths. Configuration-only runs and explicit settings retain normal run
+// semantics. A matching --net is only an assertion, never a configuration.
+func tryNativeBinaryUpdate(ctx context.Context, req svcCommandRequest) (bool, error) {
+	payload, mode, ok := nativeBinaryCandidate(req)
+	if !ok {
+		return false, nil
+	}
+	if err := serviceid.Validate(req.Service); err != nil {
+		return true, err
+	}
+	response, err := fetchRunChangeServiceInfoFn(ctx, serviceConfigHost(req.HostOverride), req.Service)
+	if err != nil {
+		return true, err
+	}
+	if !response.Found || response.Info.ServiceType != "systemd" {
+		return false, nil
+	}
+	return true, sendNativeBinary(ctx, req.Service, payload, mode, response.Info.Network)
+}
+
+func nativeBinaryCandidate(req svcCommandRequest) (string, string, bool) {
+	payload, args, err := splitRunPayloadArgs(req.Command.Args)
+	if err != nil || req.Service == systemServiceName || req.Service == catchServiceName {
+		return "", "", false
+	}
+	mode, eligible := binaryUpdateOptions(args)
+	if !eligible {
+		return "", "", false
+	}
+	info, err := os.Stat(payload)
+	if err != nil || !info.Mode().IsRegular() {
+		return "", "", false
+	}
+	kind, _ := ftdetect.DetectFile(payload, "", "")
+	if kind != ftdetect.Binary {
+		return "", "", false
+	}
+	return payload, mode, true
+}
+
+func sendNativeBinary(ctx context.Context, service, payload, mode string, network catchrpc.ServiceNetwork) error {
+	wire := []string{catchrpc.ExecReplaceNativeBinary}
+	if mode != "" {
+		requested, err := normalizeRunNetworkModes(mode)
+		if err != nil {
+			return err
+		}
+		if !slices.Equal(requested, authoritativeRunNetworkSettings(network).Modes) {
+			return errors.New("network changes for existing services require yeet service set")
+		}
+		wire = append(wire, strings.Join(requested, ","))
+	}
+	upload, err := prepareRunFileUpload(payload, nil)
+	if err != nil {
+		return err
+	}
+	defer upload.cleanup()
+	if upload.ft != ftdetect.Binary {
+		return errors.New("binary payload changed during deployment")
+	}
+	return execRemoteFn(ctx, service, wire, upload.payload, false)
+}
+
+func binaryUpdateOptions(args []string) (string, bool) {
+	var mode string
+	for len(args) > 0 {
+		arg := args[0]
+		args = args[1:]
+		switch {
+		case arg == "--force":
+			continue
+		case arg == "--net" && len(args) > 0:
+			mode, args = args[0], args[1:]
+		case strings.HasPrefix(arg, "--net="):
+			mode = strings.TrimPrefix(arg, "--net=")
+		default:
+			return "", false
+		}
+	}
+	return mode, true
+}
+
 func handleSvcRun(req svcCommandRequest) error {
 	cmdArgs := req.Command.Args
 	webArgs, web, err := extractRunWebFlag(cmdArgs)
@@ -575,7 +659,15 @@ func handleSvcRun(req svcCommandRequest) error {
 	if forceFromConfig {
 		return runFromProjectConfigWithForce(req.Config, req.HostOverride, true)
 	}
-	draft, err := runDraftFromCLI(cmdArgs, req.Config, req.HostOverride)
+	req.Command.Args = cmdArgs
+	return runExplicitPayload(req)
+}
+
+func runExplicitPayload(req svcCommandRequest) error {
+	if handled, err := tryNativeBinaryUpdate(context.Background(), req); handled || err != nil {
+		return err
+	}
+	draft, err := runDraftFromCLI(req.Command.Args, req.Config, req.HostOverride)
 	if err != nil {
 		return err
 	}

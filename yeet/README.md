@@ -159,6 +159,10 @@ GOOS=linux GOARCH=amd64 go build -o ./bin/<svc> ./cmd/<svc>
 yeet run <svc> ./bin/<svc>
 ```
 
+For an existing native service, that command replaces the executable and
+keeps the active configuration, including after a rollback. It skips saved
+environment files. Supply an env file explicitly to update it.
+
 ### Script
 
 ```bash

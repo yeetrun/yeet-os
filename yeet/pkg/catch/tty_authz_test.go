@@ -50,6 +50,7 @@ func TestTTYAuthorizationCommandPermissions(t *testing.T) {
 		{name: "version", args: []string{"version"}, want: permissionRead},
 		{name: "ip", args: []string{"ip"}, want: permissionRead},
 		{name: "docker outdated", args: []string{"docker", "outdated"}, want: permissionRead},
+		{name: "binary replacement", args: []string{catchrpc.ExecReplaceNativeBinary}, want: permissionManage},
 		{name: "docker update", args: []string{"docker", "update"}, want: permissionManage},
 		{name: "snapshots list", args: []string{"snapshots", "list"}, want: permissionRead},
 		{name: "snapshots defaults show", args: []string{"snapshots", "defaults", "show"}, want: permissionRead},

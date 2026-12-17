@@ -182,6 +182,10 @@ func prepareServiceSandboxMutationTarget(
 			return serviceSandboxPolicy{}, nil, err
 		}
 	}
+	return validateSandboxMutationTarget(name, request, active)
+}
+
+func validateSandboxMutationTarget(name string, request serviceSandboxPlanRequest, active bool) (serviceSandboxPolicy, *serviceSandboxPlan, error) {
 	targetPolicy, err := validateServiceSandboxPolicyForMutation(request, active)
 	if err != nil {
 		return serviceSandboxPolicy{}, nil, fmt.Errorf("validate service %q sandbox policy: %w", name, err)

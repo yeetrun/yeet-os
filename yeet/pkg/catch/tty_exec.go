@@ -313,7 +313,7 @@ func (e *ttyExecer) shouldBypassPtyInput() bool {
 		return false
 	}
 	switch e.args[0] {
-	case "run", "copy", "stage":
+	case "run", catchrpc.ExecReplaceNativeBinary, "copy", "stage":
 		return true
 	case "vm":
 		return vmCommandShouldBypassPtyInput(e.args[1:])
@@ -449,6 +449,7 @@ var ttyCommandHandlers = map[string]ttyCommandHandler{
 	"restart": func(e *ttyExecer, _ []string) error {
 		return e.restartCmdFunc()
 	},
+	catchrpc.ExecReplaceNativeBinary: (*ttyExecer).runBinaryCmdFunc,
 	"run": func(e *ttyExecer, args []string) error {
 		flags, runArgs, err := cli.ParseRun(args)
 		if err != nil {

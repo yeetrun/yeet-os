@@ -61,6 +61,9 @@ func validateExplicitRunAsForPayloadType(runAsSet bool, binFT ftdetect.FileType)
 // The service is configured via `cfg`, an InstallerCfg struct. Client output
 // can be written to `out`. An error is returned if the installation fails.
 func (e *ttyExecer) install(action string, in io.Reader, cfg FileInstallerCfg) (retErr error) {
+	if cfg.binaryOnly && runtime.GOOS != "linux" {
+		return errors.New("binary replacement requires a Linux host")
+	}
 	if runtime.GOOS == "darwin" {
 		// Don't do anything on macOS yet.
 		return nil
@@ -309,6 +312,23 @@ func (e *ttyExecer) installerCfg() InstallerCfg {
 		ClientOut:    e.rw,
 		ClientCloser: sessionCloser{e.rawCloser},
 	}
+}
+
+func (e *ttyExecer) runBinaryCmdFunc(args []string) error {
+	if len(args) > 1 || e.sn == SystemService || e.sn == CatchService {
+		return errors.New("binary replacement requires a native workload and at most one network assertion")
+	}
+	if err := serviceid.Validate(e.sn); err != nil {
+		return err
+	}
+	cfg := FileInstallerCfg{InstallerCfg: e.installerCfg(), binaryOnly: true}
+	if len(args) == 1 {
+		if args[0] == "" {
+			return errors.New("empty network assertion")
+		}
+		cfg.Network.Interfaces = args[0]
+	}
+	return e.runInstall("run", e.payloadReader(), cfg)
 }
 
 func (e *ttyExecer) runCmdFunc(flags cli.RunFlags, argsIn []string) error {

@@ -2006,3 +2006,33 @@ func TestAdaptLegacySandboxOnEveryRender(t *testing.T) {
 		t.Fatal("accepted unknown legacy runtime")
 	}
 }
+
+func TestActivateBinaryUnitRestoresRunningServiceOnCommitFailure(t *testing.T) {
+	root := t.TempDir()
+	log := installFakeSystemctl(t, root)
+	units := t.TempDir()
+	service := func(name, content string) *SystemdService {
+		src := writeTempFile(t, root, name, content)
+		cfg := db.Service{Name: "demo", Generation: 1, Artifacts: db.ArtifactStore{
+			db.ArtifactSystemdUnit: artifactAt(1, src),
+		}}
+		return &SystemdService{cfg: cfg.View(), runDir: root, systemdDir: units}
+	}
+	old := service("old", "ExecStart=/old\n")
+	next := service("next", "ExecStart=/next\n")
+	if _, err := old.StageInstallForReload(); err != nil {
+		t.Fatal(err)
+	}
+	failed := errors.New("commit failed")
+	err := old.ActivateBinaryUnit(next, func() error {
+		assertFileContent(t, old.servicePath(), "ExecStart=/next\n")
+		return failed
+	})
+	if !errors.Is(err, failed) || errors.Is(err, ErrBinaryUnitRestore) {
+		t.Fatalf("expected commit failure and successful recovery, got %v", err)
+	}
+	assertFileContent(t, old.servicePath(), "ExecStart=/old\n")
+	if got := strings.Count(strings.Join(readSystemctlLog(t, log), "\n"), "restart demo.service"); got != 2 {
+		t.Fatalf("got %d restarts, want replacement and restoration", got)
+	}
+}

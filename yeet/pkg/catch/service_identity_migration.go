@@ -3896,15 +3896,19 @@ func serviceIdentityUsesTimer(service *db.Service) bool {
 }
 
 func (m *serviceIdentityMigration) commit(previous, target *db.Service) error {
-	_, err := m.server.cfg.DB.MutateData(func(data *db.Data) error {
-		current, ok := data.Services[m.req.Service]
+	return m.server.commitServiceIfUnchanged(m.req.Service, previous, target)
+}
+
+func (s *Server) commitServiceIfUnchanged(name string, previous, target *db.Service) error {
+	_, err := s.cfg.DB.MutateData(func(data *db.Data) error {
+		current, ok := data.Services[name]
 		if !ok {
-			return fmt.Errorf("service %q disappeared during migration", m.req.Service)
+			return fmt.Errorf("service %q disappeared during migration", name)
 		}
 		if !reflect.DeepEqual(current, previous) {
-			return fmt.Errorf("service %q changed during migration", m.req.Service)
+			return fmt.Errorf("service %q changed during migration", name)
 		}
-		data.Services[m.req.Service] = target.Clone()
+		data.Services[name] = target.Clone()
 		return nil
 	})
 	return err

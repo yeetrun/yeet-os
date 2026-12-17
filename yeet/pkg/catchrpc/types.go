@@ -109,6 +109,10 @@ type Event struct {
 	Data        any              `json:"data,omitempty"`
 }
 
+// ExecReplaceNativeBinary is an internal manage operation for plain binary
+// runs. An older Catch must reject it, never treat it as an application flag.
+const ExecReplaceNativeBinary = "replace-native-binary"
+
 type ServiceInfoRequest struct {
 	Service string `json:"service"`
 }

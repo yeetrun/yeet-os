@@ -94,6 +94,12 @@ Common flags:
 - `--vcpus`, `--memory`, `--disk`: set initial VM resources.
 - `--image-policy=prompt|update|cached`: choose stale VM image behavior.
 
+For an existing native workload, `yeet run <svc> ./bin/<svc>` replaces only
+the binary using the active generation, even after a rollback. An optional
+matching `--net` checks the mode. The CLI skips saved environment files and
+deployment settings. Catch requires `manage` and support for binary replacement.
+The CLI never retries with a full deployment on an older server.
+
 Network flags on `run` define an initial deployment. For an existing non-VM
 service, a network difference stops before redeployment and directs you to
 `yeet service set <svc> ...`. Payload and unrelated configuration updates still

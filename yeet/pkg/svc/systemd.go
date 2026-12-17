@@ -741,15 +741,92 @@ func isManagedUnitPathBoundary(next byte) bool {
 	return strings.ContainsRune(" \t\r\n\"':,;)]}", rune(next))
 }
 
+// ErrBinaryUnitRestore means the runtime might still reference the new binary.
+var ErrBinaryUnitRestore = errors.New("could not restore previous service unit")
+
+// ActivateBinaryUnit replaces only the installed service unit. Running the
+// general installation plan would reopen credentials, rewrite network units,
+// and change enablement. A scheduled job picks up its new executable next run.
+func (s *SystemdService) ActivateBinaryUnit(next *SystemdService, commit func() error) error {
+	step := installStep{artifact: db.ArtifactSystemdUnit, artifactInstall: s.artifactInstaller()[db.ArtifactSystemdUnit]}
+	old, mode, err := s.primaryUnitBytes(step)
+	if err != nil {
+		return err
+	}
+	replacement, newMode, err := next.primaryUnitBytes(step)
+	if err != nil {
+		return err
+	}
+	restart, err := s.checkBinaryUnit(next, step, old, mode, newMode)
+	if err != nil {
+		return err
+	}
+	err = s.applyBinaryUnit(replacement, mode, restart)
+	if err == nil {
+		err = commit()
+	}
+	if err != nil {
+		if restoreErr := s.applyBinaryUnit(old, mode, restart); restoreErr != nil {
+			return errors.Join(err, ErrBinaryUnitRestore, restoreErr)
+		}
+	}
+	return err
+}
+
+func (s *SystemdService) checkBinaryUnit(next *SystemdService, step installStep, old []byte, mode, newMode os.FileMode) (bool, error) {
+	if s.Name() != next.Name() || s.keepsStableRuntimeBinary() || s.isTimer() != next.isTimer() {
+		return false, errors.New("binary replacement requires the same native service and schedule")
+	}
+	if mode != newMode || !installedUnitMatches(step, old, mode) {
+		return false, fmt.Errorf("installed unit for %q differs from its active generation", s.Name())
+	}
+	if fileExists(s.timerPath()) != s.isTimer() {
+		return false, fmt.Errorf("installed timer for %q differs from its active generation", s.Name())
+	}
+	if s.isTimer() {
+		return false, nil
+	}
+	return s.binaryRestartRequired()
+}
+
+func (s *SystemdService) binaryRestartRequired() (bool, error) {
+	// A failed state query cannot be treated as a stopped service.
+	out, err := exec.Command("systemctl", "is-active", s.serviceUnit()).Output()
+	if err != nil && strings.TrimSpace(string(out)) != "inactive" {
+		return false, fmt.Errorf("inspect %s before binary replacement: %w", s.serviceUnit(), err)
+	}
+	return err == nil, nil
+}
+
+func (s *SystemdService) applyBinaryUnit(raw []byte, mode os.FileMode, restart bool) error {
+	if err := writeInstalledSystemdUnit(s.servicePath(), raw, mode); err != nil {
+		return err
+	}
+	if err := s.run("daemon-reload"); err != nil {
+		return err
+	}
+	if restart {
+		if err := s.run("restart", s.serviceUnit()); err != nil {
+			return err
+		}
+		return s.run("is-active", s.serviceUnit())
+	}
+	return nil
+}
+
+func (s *SystemdService) primaryUnitBytes(step installStep) ([]byte, os.FileMode, error) {
+	source, ok := s.cfg.AsStruct().Artifacts.Gen(step.artifact, s.cfg.Generation())
+	if !ok {
+		return nil, 0, fmt.Errorf("service %q generation %d has no systemd unit artifact", s.Name(), s.cfg.Generation())
+	}
+	return s.renderSystemdUnitArtifact(step, source)
+}
+
 // RenderedPrimaryUnit returns the exact primary unit content that installation
 // would publish for the current generation.
 func (s *SystemdService) RenderedPrimaryUnit() (string, error) {
 	step := installStep{artifact: db.ArtifactSystemdUnit, artifactInstall: s.artifactInstaller()[db.ArtifactSystemdUnit]}
-	source, ok := s.cfg.AsStruct().Artifacts.Gen(step.artifact, s.cfg.Generation())
-	if !ok {
-		return "", fmt.Errorf("service %q generation %d has no systemd unit artifact", s.Name(), s.cfg.Generation())
-	}
-	raw, _, err := s.renderSystemdUnitArtifact(step, source)
+	raw, _, err := s.primaryUnitBytes(step)
 	if err != nil {
 		return "", err
 	}

@@ -627,6 +627,88 @@ func TestHandleSvcCmdRunPullBeforePayload(t *testing.T) {
 	}
 }
 
+func TestBinaryReplacementIgnoresSavedEnvironment(t *testing.T) {
+	oldExec, oldArch, oldHashes := execRemoteFn, remoteCatchOSAndArchFn, fetchRemoteArtifactHashesFn
+	oldInfo, oldService := fetchRunChangeServiceInfoFn, serviceOverride
+	serviceOverride = "api"
+	fetchRunChangeServiceInfoFn = func(context.Context, string, string) (catchrpc.ServiceInfoResponse, error) {
+		return catchrpc.ServiceInfoResponse{Found: true, Info: catchrpc.ServiceInfo{ServiceType: "systemd", Generation: 1, LatestGeneration: 3, Network: catchrpc.ServiceNetwork{Modes: []string{"svc", "ts"}}}}, nil
+	}
+	t.Cleanup(func() {
+		fetchRunChangeServiceInfoFn, serviceOverride = oldInfo, oldService
+		execRemoteFn, remoteCatchOSAndArchFn, fetchRemoteArtifactHashesFn = oldExec, oldArch, oldHashes
+	})
+	dir := t.TempDir()
+	bin := buildTestELF(t, dir)
+	cfg := &ProjectConfig{Version: projectConfigVersion}
+	cfg.SetServiceEntry(ServiceEntry{Name: "api", Host: "test-host", Type: serviceTypeRun,
+		Payload: "missing", EnvFile: "saved.env", Args: []string{"--net=ts", "--cron=0 0 * * *"}})
+	req := svcCommandRequest{Service: "api", HostOverride: "test-host", Command: svcCommandFromArgs([]string{"run", bin}),
+		Config: &projectConfigLocation{Dir: dir, Path: filepath.Join(dir, projectConfigName), Config: cfg}}
+	remoteCatchOSAndArchFn = func() (string, string, error) { return "linux", "amd64", nil }
+	fetchRemoteArtifactHashesFn = func(context.Context, string) (catchrpc.ArtifactHashesResponse, bool, error) {
+		t.Fatal("requested remote hashes during binary replacement")
+		return catchrpc.ArtifactHashesResponse{}, false, nil
+	}
+	calls := 0
+	wantArgs := []string{catchrpc.ExecReplaceNativeBinary}
+	execRemoteFn = func(_ context.Context, service string, args []string, in io.Reader, tty bool) error {
+		calls++
+		if service != "api" || !reflect.DeepEqual(args, wantArgs) || tty {
+			t.Fatalf("unexpected remote operation: %s %q tty=%v", service, args, tty)
+		}
+		body, err := io.ReadAll(in)
+		if err != nil || !bytes.HasPrefix(body, []byte{0x28, 0xb5, 0x2f, 0xfd}) || bytes.Contains(body, []byte("dummy-value")) {
+			t.Fatal("expected only the compressed binary")
+		}
+		return nil
+	}
+	for _, present := range []bool{false, true} {
+		if present {
+			req.Command.Args = []string{bin, "--net=ts,svc"}
+			wantArgs = append(wantArgs, "svc,ts")
+			if err := os.WriteFile(filepath.Join(dir, "saved.env"), []byte("TEST=dummy-value"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := handleSvcCommand(t.Context(), req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, args := range [][]string{{bin, "--net=ts"}, {"--net", "lan", bin}} {
+		req.Command.Args = args
+		if err := handleSvcCommand(t.Context(), req); err == nil {
+			t.Fatalf("accepted %q", args)
+		}
+	}
+	// Explicit configuration and new installs still use the full run flow.
+	for _, args := range [][]string{{bin, "--env-file=explicit.env"}, {bin, "--", "job"}, {bin, "--cron=0 1 * * *"}} {
+		req.Command.Args = args
+		if handled, err := tryNativeBinaryUpdate(t.Context(), req); handled || err != nil {
+			t.Fatalf("intercepted explicit options %q", args)
+		}
+	}
+	req.Command.Args = []string{bin}
+	fetchRunChangeServiceInfoFn = func(context.Context, string, string) (catchrpc.ServiceInfoResponse, error) {
+		return catchrpc.ServiceInfoResponse{}, nil
+	}
+	if handled, err := tryNativeBinaryUpdate(t.Context(), req); handled || err != nil {
+		t.Fatal("intercepted initial install")
+	}
+	fetchRunChangeServiceInfoFn = func(context.Context, string, string) (catchrpc.ServiceInfoResponse, error) {
+		return catchrpc.ServiceInfoResponse{}, errors.New("unavailable")
+	}
+	if err := handleSvcCommand(t.Context(), req); err == nil {
+		t.Fatal("fell back after failed inspection")
+	}
+	if calls != 2 {
+		t.Fatalf("got %d remote calls, want two binary uploads", calls)
+	}
+	if _, err := os.Stat(req.Config.Path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("project config was written")
+	}
+}
+
 func TestRunBinaryUploadsZstd(t *testing.T) {
 	oldExec := execRemoteFn
 	oldArch := remoteCatchOSAndArchFn

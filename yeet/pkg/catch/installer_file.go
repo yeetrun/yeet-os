@@ -45,10 +45,11 @@ import (
 
 type FileInstallerCfg struct {
 	InstallerCfg
-	EnvFile  bool
-	RunAs    string
-	RunAsSet bool
-	Sandbox  cli.SandboxOptions
+	binaryOnly bool
+	EnvFile    bool
+	RunAs      string
+	RunAsSet   bool
+	Sandbox    cli.SandboxOptions
 
 	Args                 []string
 	Network              NetworkOpts
@@ -492,6 +493,9 @@ func validateFileInstallerServiceName(name string) error {
 }
 
 func applyHostNetworkDefaults(cfg *FileInstallerCfg, existing db.ServiceView) {
+	if cfg.binaryOnly {
+		return
+	}
 	tag := os.Getenv("YEET_SERVICE_TS_TAG")
 	if tag == "" || cfg.EnvFile || cfg.ServiceName == CatchService || cfg.ServiceName == SystemService {
 		return
@@ -501,10 +505,14 @@ func applyHostNetworkDefaults(cfg *FileInstallerCfg, existing db.ServiceView) {
 		cfg.Network = networkOptsFromDesired(desiredServiceNetworkConfig(existing), "")
 		return
 	}
-	if !initialized && cfg.Network.Interfaces == "" && os.Getenv("YEET_AUTO_SERVICE_TS") == "1" {
-		cfg.Network.Interfaces = "svc,ts"
+	applyServiceNetworkDefaults(&cfg.Network, initialized, tag)
+}
+
+func applyServiceNetworkDefaults(network *NetworkOpts, initialized bool, tag string) {
+	if !initialized && network.Interfaces == "" && os.Getenv("YEET_AUTO_SERVICE_TS") == "1" {
+		network.Interfaces = "svc,ts"
 	}
-	applyDefaultServiceTag(&cfg.Network, tag)
+	applyDefaultServiceTag(network, tag)
 }
 
 func applyDefaultServiceTag(network *NetworkOpts, tag string) {
@@ -514,6 +522,16 @@ func applyDefaultServiceTag(network *NetworkOpts, tag string) {
 }
 
 func prepareNewFileInstaller(s *Server, cfg FileInstallerCfg, existing db.ServiceView) (resolvedServiceRoot, bool, error) {
+	if cfg.binaryOnly {
+		if err := validateBinaryReplacement(cfg.ServiceName, existing, cfg.Network.Interfaces); err != nil {
+			return resolvedServiceRoot{}, false, err
+		}
+		root := s.serviceRootFromView(existing)
+		if err := validateHostControlledServiceRootPath(serviceBinDirForRoot(root)); err != nil {
+			return resolvedServiceRoot{}, false, err
+		}
+		return resolvedServiceRoot{Root: root}, true, nil
+	}
 	if err := validateFileInstallerSandboxCarrier(cfg, existing); err != nil {
 		return resolvedServiceRoot{}, false, err
 	}
@@ -659,9 +677,11 @@ func (i *FileInstaller) initializePreparedFileInstaller(root resolvedServiceRoot
 	if err := i.capturePreparedServiceDataset(root); err != nil {
 		return err
 	}
-	if err := ensureDirsForRoot(root.Root, ""); err != nil {
-		captureErr := i.capturePreparedServiceRootIdentity()
-		return errors.Join(fmt.Errorf("failed to ensure directories: %w", err), captureErr)
+	if !i.cfg.binaryOnly {
+		if err := ensureDirsForRoot(root.Root, ""); err != nil {
+			captureErr := i.capturePreparedServiceRootIdentity()
+			return errors.Join(fmt.Errorf("failed to ensure directories: %w", err), captureErr)
+		}
 	}
 	if err := i.capturePreparedServiceRootIdentity(); err != nil {
 		return err
@@ -1693,6 +1713,9 @@ type fileInstallPlan struct {
 func (i *FileInstaller) installOnClose() error {
 	if i.File == nil {
 		return fmt.Errorf("no temporary file")
+	}
+	if i.cfg.binaryOnly {
+		return i.replaceNativeBinary()
 	}
 	plan, err := i.prepareAndInstallTempFile(i.tempFilePath())
 	if err != nil {

@@ -409,6 +409,7 @@ func TestBridgeServiceArgsRunAsCanonicalShapes(t *testing.T) {
 		wantService string
 		want        []string
 	}{
+		{args: []string{"run", "api", "./api", "--net=svc"}, wantService: "api", want: []string{"run", "./api", "--net=svc"}},
 		{args: []string{"run", "api", "--run-as=app", "./api", "--", "--serve"}, wantService: "api", want: []string{"run", "--run-as=app", "./api", "--", "--serve"}},
 		{args: []string{"run", "backup", `--cron=0 3 * * *`, "./backup", "--", "--daily"}, wantService: "backup", want: []string{"run", `--cron=0 3 * * *`, "./backup", "--", "--daily"}},
 		{args: []string{"service", "set", "api", "--run-as=app"}, wantService: "api", want: []string{"service", "set", "--run-as=app"}},

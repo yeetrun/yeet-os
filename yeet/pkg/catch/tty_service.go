@@ -315,6 +315,10 @@ func (s *Server) preflightCanonicalSandboxGenerationActivation(
 	if err != nil {
 		return err
 	}
+	return verifySandboxActivationTarget(ctx, service, generation, target, validatedPolicy, plan)
+}
+
+func verifySandboxActivationTarget(ctx context.Context, service *db.Service, generation int, target sandboxGenerationActivationTarget, validatedPolicy serviceSandboxPolicy, plan *serviceSandboxPlan) error {
 	if err := serviceSandboxMutationContext(ctx); err != nil {
 		return err
 	}

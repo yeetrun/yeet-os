@@ -380,31 +380,43 @@ func cloneActiveServiceGeneration(previous *db.Service, stagedTimer string) (*db
 	if previous == nil {
 		return nil, errors.New(scheduledServiceSetOnlyMessage)
 	}
-	target := previous.Clone()
-	for _, artifact := range target.Artifacts {
-		if artifact == nil {
-			continue
-		}
-		delete(artifact.Refs, db.ArtifactRef("staged"))
-		if path, ok := artifact.Refs[db.Gen(previous.Generation)]; ok {
-			artifact.Refs[db.ArtifactRef("staged")] = path
-		}
-	}
-	if target.Sandbox != nil {
-		delete(target.Sandbox.Refs, db.ArtifactRef("staged"))
-		if policy, ok := target.Sandbox.Refs[db.Gen(previous.Generation)]; ok {
-			if policy == nil {
-				return nil, fmt.Errorf("active schedule generation has a nil exact sandbox policy")
-			}
-			target.Sandbox.Refs[db.ArtifactRef("staged")] = policy.Clone()
-		}
+	target, err := stageActiveServiceGeneration(previous)
+	if err != nil {
+		return nil, err
 	}
 	timer := target.Artifacts[db.ArtifactSystemdTimerFile]
 	if timer == nil || timer.Refs == nil {
 		return nil, errors.New(scheduledServiceSetOnlyMessage)
 	}
-	timer.Refs[db.ArtifactRef("staged")] = stagedTimer
+	timer.Refs["staged"] = stagedTimer
 	commitGeneratedServiceRefs(nil, target, target.Name, generatedServiceCommitForGen(0, target.LatestGeneration))
+	return target, nil
+}
+
+// stageActiveServiceGeneration works only on a clone. A rollback leaves staged
+// refs behind, and even latest can contain entries absent from the active gen.
+func stageActiveServiceGeneration(previous *db.Service) (*db.Service, error) {
+	target := previous.Clone()
+	for _, artifact := range target.Artifacts {
+		if artifact == nil {
+			continue
+		}
+		delete(artifact.Refs, "staged")
+		delete(artifact.Refs, "latest")
+		if path, ok := artifact.Refs[db.Gen(previous.Generation)]; ok {
+			artifact.Refs[db.ArtifactRef("staged")] = path
+		}
+	}
+	if target.Sandbox != nil {
+		delete(target.Sandbox.Refs, "staged")
+		delete(target.Sandbox.Refs, "latest")
+		if policy, ok := target.Sandbox.Refs[db.Gen(previous.Generation)]; ok {
+			if policy == nil {
+				return nil, fmt.Errorf("active generation has a nil exact sandbox policy")
+			}
+			target.Sandbox.Refs[db.ArtifactRef("staged")] = policy.Clone()
+		}
+	}
 	return target, nil
 }
 
