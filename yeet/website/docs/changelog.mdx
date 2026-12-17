@@ -5,6 +5,11 @@ description: Release notes for users deciding whether to install or upgrade.
 
 ## December 16, 2026
 
+### v0.13.7
+
+- Upgrade both the CLI and host to update an existing native service with `yeet run myapp ./myapp`. Yeet sends only the binary and leaves the saved env file untouched. You can also pass a matching `--net`.
+- After a rollback, binary updates keep the active generation’s arguments, environment, network, sandbox, identity, firewall, and schedule. Apply any intended staged changes separately.
+
 ### v0.13.6
 
 - Upgrade the Yeet OS host to fix a missing Vim error in `yeet env edit` and `yeet edit`. Both commands use the editor configured for Catch and default to Vim.
