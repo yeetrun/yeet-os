@@ -97,6 +97,8 @@ type DockerNetwork struct {
 	NetworkID string
 	NetNS     string
 	Mode      string
+	// Optional LAN source-port policy. Older records retain normal masquerading.
+	PreserveUDPPorts []uint16 `json:",omitempty"`
 
 	IPv4Gateway netip.Prefix
 	IPv4Range   netip.Prefix

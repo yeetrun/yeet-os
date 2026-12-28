@@ -315,6 +315,7 @@ func (src *DockerNetwork) Clone() *DockerNetwork {
 	}
 	dst := new(DockerNetwork)
 	*dst = *src
+	dst.PreserveUDPPorts = append(src.PreserveUDPPorts[:0:0], src.PreserveUDPPorts...)
 	if dst.Endpoints != nil {
 		dst.Endpoints = map[string]*DockerEndpoint{}
 		for k, v := range src.Endpoints {
@@ -341,14 +342,15 @@ func (src *DockerNetwork) Clone() *DockerNetwork {
 
 // A compilation failure here means this code must be regenerated, with the command at the top of this file.
 var _DockerNetworkCloneNeedsRegeneration = DockerNetwork(struct {
-	NetworkID     string
-	NetNS         string
-	Mode          string
-	IPv4Gateway   netip.Prefix
-	IPv4Range     netip.Prefix
-	Endpoints     map[string]*DockerEndpoint
-	EndpointAddrs map[string]netip.Prefix
-	PortMap       map[string]*EndpointPort
+	NetworkID        string
+	NetNS            string
+	Mode             string
+	PreserveUDPPorts []uint16
+	IPv4Gateway      netip.Prefix
+	IPv4Range        netip.Prefix
+	Endpoints        map[string]*DockerEndpoint
+	EndpointAddrs    map[string]netip.Prefix
+	PortMap          map[string]*EndpointPort
 }{})
 
 // Clone makes a deep copy of DockerEndpoint.

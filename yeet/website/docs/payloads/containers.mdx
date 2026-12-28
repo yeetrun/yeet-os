@@ -179,6 +179,31 @@ project may communicate; other projects cannot. See
 [Networking](/docs/concepts/networking#isolated-network-iso) for the complete
 contract and limitations.
 
+### Preserve a dedicated UDP port on the LAN
+
+Some peer-to-peer apps use one UDP socket for address discovery and peer
+connections. If the service publishes `9000:9000/udp` and has exclusive use of
+that port, add this to your Compose file to keep the same source port when
+connecting to new peers over the LAN.
+
+```yaml
+networks:
+  default:
+    driver_opts:
+      dev.catchit.preserve-udp-ports: "9000"
+```
+
+Separate multiple ports with commas. The setting applies to IPv4 traffic
+leaving the service's LAN interface. Each port must have a single mapping
+with matching host and container numbers. Leave this off if another process
+in the service network can use that port to reach the same peer. In that
+case, forcing a fixed port can cause packet loss.
+
+Docker reads the option when creating the network. Recreate the service
+network to enable it or remove it. Existing connections keep their mappings
+until they expire. The setting leaves inbound access unchanged. Routers and
+mobile carriers can still translate ports.
+
 ## Inspect and clean up
 
 ```bash

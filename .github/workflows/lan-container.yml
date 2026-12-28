@@ -2,6 +2,7 @@ name: Container LAN networking
 on:
   pull_request:
     paths: &network
+      - 'yeet/pkg/dnet/**'
       - 'yeet/pkg/netns/**'
       - 'yeet/pkg/catch/**'
       - 'nix/host.nix'

@@ -21,6 +21,8 @@ import (
 )
 
 type fakeNatRuleBackend struct {
+	udpSources []portForwardRule
+	udpErr     error
 	prerouting []string
 	yeetOutput []string
 	output     []string
@@ -109,6 +111,19 @@ func (f *fakeNatRuleBackend) DeleteRule(chain string, rule ...string) error {
 }
 
 func (f *fakeNatRuleBackend) EnsureChains() error { return f.ensureErr }
+
+func (f *fakeNatRuleBackend) SyncUDPSources(desired []portForwardRule) error {
+	if f.udpErr != nil {
+		return f.udpErr
+	}
+	f.udpSources = nil
+	for _, rule := range desired {
+		if rule.PreserveUDP {
+			f.udpSources = append(f.udpSources, rule)
+		}
+	}
+	return nil
+}
 
 func deleteRuleLine(lines []string, target string) []string {
 	out := make([]string, 0, len(lines))
@@ -379,7 +394,7 @@ func TestPruneMissingDockerNetworksRemovesOnlyMissingNetworks(t *testing.T) {
 		},
 	})
 
-	pruned, err := pruneMissingDockerNetworks(store, map[string]struct{}{"live": {}})
+	pruned, err := (&plugin{db: store}).pruneMissingDockerNetworks(map[string]struct{}{"live": {}})
 	if err != nil {
 		t.Fatalf("pruneMissingDockerNetworks returned error: %v", err)
 	}

@@ -970,9 +970,14 @@ func (v *DockerNetworkView) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	return nil
 }
 
-func (v DockerNetworkView) NetworkID() string         { return v.ж.NetworkID }
-func (v DockerNetworkView) NetNS() string             { return v.ж.NetNS }
-func (v DockerNetworkView) Mode() string              { return v.ж.Mode }
+func (v DockerNetworkView) NetworkID() string { return v.ж.NetworkID }
+func (v DockerNetworkView) NetNS() string     { return v.ж.NetNS }
+func (v DockerNetworkView) Mode() string      { return v.ж.Mode }
+
+// Optional LAN source-port policy. Older records retain normal masquerading.
+func (v DockerNetworkView) PreserveUDPPorts() views.Slice[uint16] {
+	return views.SliceOf(v.ж.PreserveUDPPorts)
+}
 func (v DockerNetworkView) IPv4Gateway() netip.Prefix { return v.ж.IPv4Gateway }
 func (v DockerNetworkView) IPv4Range() netip.Prefix   { return v.ж.IPv4Range }
 func (v DockerNetworkView) Endpoints() views.MapFn[string, *DockerEndpoint, DockerEndpointView] {
@@ -995,14 +1000,15 @@ func (v DockerNetworkView) PortMap() views.MapFn[string, *EndpointPort, Endpoint
 
 // A compilation failure here means this code must be regenerated, with the command at the top of this file.
 var _DockerNetworkViewNeedsRegeneration = DockerNetwork(struct {
-	NetworkID     string
-	NetNS         string
-	Mode          string
-	IPv4Gateway   netip.Prefix
-	IPv4Range     netip.Prefix
-	Endpoints     map[string]*DockerEndpoint
-	EndpointAddrs map[string]netip.Prefix
-	PortMap       map[string]*EndpointPort
+	NetworkID        string
+	NetNS            string
+	Mode             string
+	PreserveUDPPorts []uint16
+	IPv4Gateway      netip.Prefix
+	IPv4Range        netip.Prefix
+	Endpoints        map[string]*DockerEndpoint
+	EndpointAddrs    map[string]netip.Prefix
+	PortMap          map[string]*EndpointPort
 }{})
 
 // View returns a read-only view of DockerEndpoint.

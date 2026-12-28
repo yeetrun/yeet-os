@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -26,11 +27,12 @@ import (
 	"tailscale.com/util/mak"
 )
 
+// Startup reconciliation and Docker callbacks use separate plugin instances.
+// Serialize their firewall transactions per namespace.
+var netnsSema syncs.Map[string, *syncs.Semaphore]
+
 type plugin struct {
 	db *db.Store
-
-	// netnsSema ensures that only one goroutine is running in a given network namespace at a time.
-	netnsSema syncs.Map[string, *syncs.Semaphore]
 
 	syncPortForwardsFunc func(netns string, desired []portForwardRule) error
 	runInNetNSFunc       func(netns string, f func() error) error
@@ -65,7 +67,7 @@ func (p *plugin) runInNetNS(nsName string, f func() error) error {
 }
 
 func (p *plugin) runInNetNSLocked(nsName string, f func() error) error {
-	sem, _ := p.netnsSema.LoadOrInit(nsName, func() *syncs.Semaphore { return new(syncs.NewSemaphore(1)) })
+	sem, _ := netnsSema.LoadOrInit(nsName, func() *syncs.Semaphore { return new(syncs.NewSemaphore(1)) })
 	sem.Acquire()
 	defer sem.Release()
 
@@ -256,10 +258,11 @@ func ensureNatRule(run commandRunner, rule natEnsureRule) error {
 }
 
 type portForwardRule struct {
-	Proto      string
-	HostPort   uint16
-	TargetIP   string
-	TargetPort uint16
+	Proto       string
+	HostPort    uint16
+	TargetIP    string
+	TargetPort  uint16
+	PreserveUDP bool
 }
 
 type natRuleBackend interface {
@@ -268,6 +271,7 @@ type natRuleBackend interface {
 	AppendRule(chain string, rule ...string) error
 	DeleteRule(chain string, rule ...string) error
 	EnsureChains() error
+	SyncUDPSources([]portForwardRule) error
 }
 
 type iptablesBackend struct{}
@@ -326,10 +330,11 @@ func desiredPortForwards(n *db.DockerNetwork) []portForwardRule {
 			continue
 		}
 		rules = append(rules, portForwardRule{
-			Proto:      proto,
-			HostPort:   hpProto.Port,
-			TargetIP:   ep.IPv4.Addr().String(),
-			TargetPort: pm.Port,
+			Proto:       proto,
+			HostPort:    hpProto.Port,
+			TargetIP:    ep.IPv4.Addr().String(),
+			TargetPort:  pm.Port,
+			PreserveUDP: proto == "udp" && slices.Contains(n.PreserveUDPPorts, hpProto.Port),
 		})
 	}
 	sortPortForwardRules(rules)
@@ -377,6 +382,7 @@ func desiredPortForwardsForNetNS(d *db.Data, netns string) []portForwardRule {
 		}
 		rules = append(rules, desiredPortForwards(network)...)
 	}
+	filterUDPSourceOwners(rules)
 	return dedupePortForwardRules(rules)
 }
 
@@ -508,10 +514,11 @@ func ReconcilePortForwards(store *db.Store) error {
 	if store == nil {
 		return fmt.Errorf("nil db store")
 	}
+	p := &plugin{db: store}
 	liveIDs, err := listDockerNetworkIDsFunc()
 	if err != nil {
 		log.Printf("skipping stale docker network DB prune: %v", err)
-	} else if pruned, err := pruneMissingDockerNetworks(store, liveIDs); err != nil {
+	} else if pruned, err := p.pruneMissingDockerNetworks(liveIDs); err != nil {
 		return err
 	} else if pruned > 0 {
 		log.Printf("pruned %d stale docker network DB record(s)", pruned)
@@ -520,22 +527,23 @@ func ReconcilePortForwards(store *db.Store) error {
 	if err != nil {
 		return err
 	}
-	p := &plugin{db: store}
 	return reconcilePortForwardsFromData(dv.AsStruct(), netnsPathExists, func(netns string, _ []portForwardRule) error {
 		return p.syncCurrentPortForwards(netns)
 	})
 }
 
-func pruneMissingDockerNetworks(store *db.Store, liveIDs map[string]struct{}) (int, error) {
-	if store == nil {
-		return 0, fmt.Errorf("nil db store")
+func (p *plugin) pruneMissingDockerNetworks(liveIDs map[string]struct{}) (int, error) {
+	view, err := p.db.Get()
+	if err != nil {
+		return 0, err
 	}
-	if liveIDs == nil {
-		liveIDs = map[string]struct{}{}
+	networks := view.AsStruct().DockerNetworks
+	if err := p.clearOrphanedUDPSources(networks, liveIDs); err != nil {
+		return 0, err
 	}
 	pruned := 0
-	if _, err := store.MutateData(func(d *db.Data) error {
-		for id := range d.DockerNetworks {
+	if _, err := p.db.MutateData(func(d *db.Data) error {
+		for id := range networks {
 			if _, ok := liveIDs[id]; ok {
 				continue
 			}
@@ -567,10 +575,12 @@ func syncNetNSPortForwards(netns string, desired []portForwardRule, backend natR
 	if err := deleteLegacyDirectOutputRules(netns, backend); err != nil {
 		return err
 	}
-	if err := replaceManagedPortForwardChains(netns, desired, backend); err != nil {
-		return err
+	// Failure in the optional egress policy must not strand stale DNAT targets.
+	sourceErr := backend.SyncUDPSources(desired)
+	if sourceErr != nil {
+		sourceErr = fmt.Errorf("sync UDP source ports for %q: %w", netns, sourceErr)
 	}
-	return nil
+	return errors.Join(sourceErr, replaceManagedPortForwardChains(netns, desired, backend))
 }
 
 func deleteLegacyDirectOutputRules(netns string, backend natRuleBackend) error {
@@ -691,16 +701,19 @@ func (p *plugin) currentPortForwardsForNetNS(netns string) ([]portForwardRule, e
 }
 
 func (p *plugin) syncCurrentPortForwards(netns string) error {
-	dv, err := p.db.Get()
-	if err != nil {
-		return err
-	}
-	data := dv.AsStruct()
-	desired := desiredPortForwardsForNetNS(data, netns)
 	if p.syncPortForwardsFunc != nil {
+		desired, err := p.currentPortForwardsForNetNS(netns)
+		if err != nil {
+			return err
+		}
 		return p.syncPortForwardsFunc(netns, desired)
 	}
 	return p.inNetNS(netns, func() error {
+		// A later endpoint mutation can finish while this callback waits for the namespace.
+		desired, err := p.currentPortForwardsForNetNS(netns)
+		if err != nil {
+			return err
+		}
 		return syncNetNSPortForwards(netns, desired, p.natBackend())
 	})
 }
@@ -1053,8 +1066,9 @@ type createNetworkRequest struct {
 	NetworkID string `json:"NetworkID"`
 	Options   struct {
 		Generic struct {
-			NetNS string `json:"dev.catchit.netns"`
-			Mode  string `json:"dev.catchit.mode"`
+			NetNS            string `json:"dev.catchit.netns"`
+			Mode             string `json:"dev.catchit.mode"`
+			PreserveUDPPorts string `json:"dev.catchit.preserve-udp-ports"`
 		} `json:"com.docker.network.generic"`
 	} `json:"Options"`
 	IPv4Data []struct {
@@ -1094,11 +1108,18 @@ func (p *plugin) CreateNetwork(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	ports, err := parseUDPSourcePorts(req.Options.Generic.PreserveUDPPorts, req.Options.Generic.Mode)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	network := req.dockerNetwork()
+	network.PreserveUDPPorts = ports
 	if _, err := p.db.MutateData(func(d *db.Data) error {
 		if _, ok := d.DockerNetworks[req.NetworkID]; ok {
 			return fmt.Errorf("network already exists")
 		}
-		mak.Set(&d.DockerNetworks, req.NetworkID, req.dockerNetwork())
+		mak.Set(&d.DockerNetworks, req.NetworkID, network)
 		return nil
 	}); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
