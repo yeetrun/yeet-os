@@ -1224,7 +1224,7 @@ func (i *FileInstaller) writeDockerComposeNetwork(env netns.Service) error {
 
 func (i *FileInstaller) composeDNSOverlayServices(env netns.Service) ([]composeDNSService, error) {
 	composePath, ok := i.artifacts[db.ArtifactDockerComposeFile]
-	if !ok || !env.ServiceIP.IsValid() {
+	if !ok || (!env.ServiceIP.IsValid() && env.MacvlanParent == "") {
 		return nil, nil
 	}
 	raw, err := os.ReadFile(composePath)

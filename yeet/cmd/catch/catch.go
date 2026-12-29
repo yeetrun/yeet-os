@@ -797,6 +797,7 @@ func runServer(dataDir string, scfg *catch.Config) {
 	regln := must.Get(ts.ListenTLS("tcp", ":443"))
 	dockerPluginSock := dockerPluginSocket()
 	runtime := must.Get(startCatchServerWithDockerPlugin(scfg, dockerPluginSock, catch.NewServer))
+	go dnet.ServeUDPLeases(scfg.DB)
 	defer logRemove(dockerPluginSock)
 	defer logClose("Docker network plugin listener", runtime.dockerPluginListener)
 	server := runtime.server

@@ -13,6 +13,46 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+func TestComposeLeaseOptInOnLANOnly(t *testing.T) {
+	raw := []byte(`services:
+  app:
+    image: example
+    x-yeet-udp-leases: true
+  other:
+    image: example
+    x-yeet-udp-leases: false
+  unchanged:
+    image: example
+  preview:
+    image: example
+    x-yeet-udp-leases: true
+    network_mode: none
+  quoted:
+    image: example
+    x-yeet-udp-leases: "true"
+`)
+	services, err := composeDNSServices(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, parent := range []string{"", "lanbr"} {
+		out, err := renderDockerComposeNetwork(netns.Service{ServiceName: "game", MacvlanParent: parent}, services)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var overlay composeNetworkOverlay
+		if err := yaml.Unmarshal([]byte(out), &overlay); err != nil {
+			t.Fatal(err)
+		}
+		if parent == "" && len(overlay.Services) != 0 {
+			t.Fatalf("injected without LAN: %s", out)
+		}
+		if parent != "" && (len(overlay.Services) != 1 || strings.Join(overlay.Services["app"].Volumes, ",") != "/run/yeet/udp:/run/yeet/udp:ro") {
+			t.Fatalf("wrong mount scope: %s", out)
+		}
+	}
+}
+
 func TestComposeDNSServicesDetectsServicesAndCustomResolvers(t *testing.T) {
 	raw := []byte(`
 services:

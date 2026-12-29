@@ -697,7 +697,11 @@ func (p *plugin) currentPortForwardsForNetNS(netns string) ([]portForwardRule, e
 	if err != nil {
 		return nil, err
 	}
-	return desiredPortForwardsForNetNS(dv.AsStruct(), netns), nil
+	d := dv.AsStruct()
+	if err := reconcileLeases(netns, d); err != nil {
+		return nil, err
+	}
+	return desiredPortForwardsForNetNS(d, netns), nil
 }
 
 func (p *plugin) syncCurrentPortForwards(netns string) error {

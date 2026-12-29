@@ -179,6 +179,35 @@ project may communicate; other projects cannot. See
 [Networking](/docs/concepts/networking#isolated-network-iso) for the complete
 contract and limitations.
 
+### Let an application request a temporary LAN UDP port
+
+An application that supports Yeet UDP leases can include this in its
+packaged Compose file.
+
+```yaml
+services:
+  app:
+    image: example/app
+    x-yeet-udp-leases: true
+```
+
+On a service with a dedicated LAN interface, deploying this file grants the
+application permission to accept UDP from private IPv4 networks on ports it
+owns. This uses the existing `manage` permission for deployment. Other
+containers receive no socket mount. The broker does not change router settings.
+
+The application binds an unconnected IPv4 UDP socket on a free port above
+1023. From the same process, it opens a Unix stream to
+`/run/yeet/udp/lease.sock` and writes `MAP 35217\n`, substituting the bound
+port. Each successful reply contains the service address and port, for example
+`OK 192.168.1.12:35217\n`. Advertise only that address. Read replies every
+15 seconds and replace the address if it changes. Close the stream to release
+the port. Withdraw the address on disconnect or after 45 seconds of silence.
+
+Use a separate stream for each socket. Each service can hold up to 32 leases.
+The broker rejects ports already published or in use. Applications should
+keep their normal fallback when the broker is absent or a request fails.
+
 ### Preserve a dedicated UDP port on the LAN
 
 Some peer-to-peer apps use one UDP socket for address discovery and peer

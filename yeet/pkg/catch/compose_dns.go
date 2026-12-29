@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/yeetrun/yeet/pkg/dnet"
 	"github.com/yeetrun/yeet/pkg/netns"
 	"gopkg.in/yaml.v3"
 )
@@ -16,11 +17,13 @@ import (
 type composeDNSService struct {
 	Name           string
 	CustomResolver bool
+	UDPLeases      bool
 }
 
 type composeDNSOverlayService struct {
 	DNS       []string `yaml:"dns,omitempty"`
 	DNSSearch []string `yaml:"dns_search,omitempty"`
+	Volumes   []string `yaml:"volumes,omitempty"`
 }
 
 type composeNetworkOverlay struct {
@@ -59,8 +62,11 @@ func composeDNSServices(raw []byte) ([]composeDNSService, error) {
 		if value.Kind != yaml.MappingNode {
 			return nil, fmt.Errorf("compose service %q is malformed", key.Value)
 		}
+		// A port lease is a capability of the managed deployment. Require an
+		// explicit boolean on this container, never an inferred image default.
 		out = append(out, composeDNSService{
 			Name:           key.Value,
+			UDPLeases:      composeUDPLeaseRequested(value),
 			CustomResolver: composeServiceHasResolver(value, nil),
 		})
 	}
@@ -68,6 +74,11 @@ func composeDNSServices(raw []byte) ([]composeDNSService, error) {
 		return nil, fmt.Errorf("compose file has no services")
 	}
 	return out, nil
+}
+
+func composeUDPLeaseRequested(service *yaml.Node) bool {
+	lease := yamlMappingValue(service, "x-yeet-udp-leases")
+	return lease != nil && lease.ShortTag() == "!!bool" && lease.Value == "true" && yamlMappingValue(service, "network_mode") == nil
 }
 
 func renderDockerComposeNetwork(env netns.Service, services []composeDNSService) (string, error) {
@@ -81,18 +92,20 @@ func renderDockerComposeNetwork(env netns.Service, services []composeDNSService)
 			},
 		},
 	}
-	if env.ServiceIP.IsValid() {
-		for _, service := range services {
-			if service.CustomResolver {
-				continue
-			}
+	for _, service := range services {
+		var cfg composeDNSOverlayService
+		if env.ServiceIP.IsValid() && !service.CustomResolver {
+			cfg.DNS = []string{yeetDNSHostIP}
+			cfg.DNSSearch = []string{strings.TrimSuffix(yeetDNSDomain, ".")}
+		}
+		if env.MacvlanParent != "" && service.UDPLeases {
+			cfg.Volumes = []string{dnet.UDPLeaseDir + ":" + dnet.UDPLeaseDir + ":ro"}
+		}
+		if cfg.DNS != nil || cfg.Volumes != nil {
 			if overlay.Services == nil {
 				overlay.Services = map[string]composeDNSOverlayService{}
 			}
-			overlay.Services[service.Name] = composeDNSOverlayService{
-				DNS:       []string{yeetDNSHostIP},
-				DNSSearch: []string{strings.TrimSuffix(yeetDNSDomain, ".")},
-			}
+			overlay.Services[service.Name] = cfg
 		}
 	}
 	raw, err := yaml.Marshal(overlay)
