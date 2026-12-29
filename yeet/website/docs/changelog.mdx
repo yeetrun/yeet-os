@@ -3,6 +3,13 @@ title: Changelog
 description: Release notes for users deciding whether to install or upgrade.
 ---
 
+## December 28, 2026
+
+### v0.13.8
+
+- Upgrade the Yeet OS host to let compatible apps request temporary UDP ports on a dedicated LAN interface. Apps that include `x-yeet-udp-leases: true` in their Compose file can accept traffic from private IPv4 networks without a fixed port mapping.
+- Peer-to-peer apps can keep the same UDP port for discovery and direct connections on the LAN. For a dedicated port with matching host and container numbers, set `dev.catchit.preserve-udp-ports` in the Compose network’s driver options and recreate the network.
+
 ## December 16, 2026
 
 ### v0.13.7
