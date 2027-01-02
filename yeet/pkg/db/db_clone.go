@@ -348,6 +348,7 @@ var _DockerNetworkCloneNeedsRegeneration = DockerNetwork(struct {
 	PreserveUDPPorts []uint16
 	IPv4Gateway      netip.Prefix
 	IPv4Range        netip.Prefix
+	IPv6Gateway      netip.Prefix
 	Endpoints        map[string]*DockerEndpoint
 	EndpointAddrs    map[string]netip.Prefix
 	PortMap          map[string]*EndpointPort
@@ -551,6 +552,7 @@ func (src *VMNetworkConfig) Clone() *VMNetworkConfig {
 
 // A compilation failure here means this code must be regenerated, with the command at the top of this file.
 var _VMNetworkConfigCloneNeedsRegeneration = VMNetworkConfig(struct {
+	IPv6      bool
 	Mode      string
 	Interface string
 	Tap       string
@@ -874,6 +876,7 @@ func (src *ServiceNetworkConfig) Clone() *ServiceNetworkConfig {
 
 // A compilation failure here means this code must be regenerated, with the command at the top of this file.
 var _ServiceNetworkConfigCloneNeedsRegeneration = ServiceNetworkConfig(struct {
+	IPv6          bool
 	Modes         []string
 	TSVersion     string
 	TSExitNode    string

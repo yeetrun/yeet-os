@@ -416,6 +416,7 @@ Networking gets confusing when a mode is described only by who can connect to it
 
 - `--net=svc`: private service network, yeet DNS, normal outbound internet through the catch host.
 - `--net=svc,ts`: `svc` behavior plus a service-owned Tailscale identity. Use this for most Tailscale-exposed services.
+- LAN IPv6 defaults to off. Add `--ipv6=on` to a mode including `lan` for dual-stack services, scheduled jobs, containers or VMs.
 - `--net=lan`: LAN or VLAN address. Outbound internet comes from that network's DHCP gateway.
 - `--net=ts`: tailnet-only unless you configure a Tailscale exit node.
 - `--net=iso`: stable private address with public IPv4 egress, public-only DNS,

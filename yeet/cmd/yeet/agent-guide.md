@@ -75,6 +75,7 @@ history. Use the configuration paths and payload already present in the project.
   requested. New native services use the sandbox by default. Grant only the
   specific path access the workload needs and prefer read-only access when
   it suffices.
+- LAN IPv6 defaults to off. Use `--ipv6=on` only with a LAN attachment when requested.
 - Choose network exposure deliberately. Verify the mode and access needed
   before publishing ports, using the host network, or adding a Tailscale
   identity. Use `yeet vm set` for VM settings. Use `yeet service set` for

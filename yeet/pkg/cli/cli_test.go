@@ -1826,7 +1826,7 @@ func TestRemoteCommandRegistryAndFlagSpecs(t *testing.T) {
 	if reg.SubCommands["run"].Info.Name != "run" {
 		t.Fatalf("registry run command = %#v", reg.SubCommands["run"])
 	}
-	if got := reg.SubCommands["run"].Info.Usage; got != "SVC [PAYLOAD] [--cron=\"M H DOM MON DOW\"] [--run-as=USER[:GROUP]] [--sandbox=on|off] [--sandbox-ro=SOURCE[:DEST]] [--sandbox-rw=SOURCE[:DEST]] [--net=svc|ts|lan|iso] [-p HOST:CONTAINER] [--publish-reset] [--service-root=/abs/path|dataset] [--zfs] [--snapshots=on|off|inherit] [-- <payload args>] | --web [SVC] [PAYLOAD]" {
+	if got := reg.SubCommands["run"].Info.Usage; got != "SVC [PAYLOAD] [--cron=\"M H DOM MON DOW\"] [--run-as=USER[:GROUP]] [--sandbox=on|off] [--sandbox-ro=SOURCE[:DEST]] [--sandbox-rw=SOURCE[:DEST]] [--net=svc|ts|lan|iso] [--ipv6=on|off] [-p HOST:CONTAINER] [--publish-reset] [--service-root=/abs/path|dataset] [--zfs] [--snapshots=on|off|inherit] [-- <payload args>] | --web [SVC] [PAYLOAD]" {
 		t.Fatalf("run usage = %q", got)
 	}
 	if !containsString(reg.SubCommands["run"].Info.Examples, `yeet run <svc> ./job --cron="0 3 * * *" --run-as=backup --net=iso -- --daily`) {
@@ -1850,7 +1850,7 @@ func TestRemoteCommandRegistryAndFlagSpecs(t *testing.T) {
 	if reg.Groups["service"].Commands["set"].Info.Name != "set" {
 		t.Fatalf("registry service set command = %#v", reg.Groups["service"].Commands["set"])
 	}
-	if reg.Groups["service"].Commands["set"].Info.Usage != "service set <svc> [--cron=\"M H DOM MON DOW\"] [--run-as=USER[:GROUP]] [--sandbox=on|off] [--sandbox-ro=SOURCE[:DEST]] [--sandbox-rw=SOURCE[:DEST]] [-p HOST:CONTAINER] [--publish-reset] [--service-root=/abs/path|dataset] [--zfs] [--copy|--empty] [--snapshots=on|off|inherit] [--snapshot-keep-last=N] [--snapshot-max-age=7d] [--snapshot-events=run,docker-update] [--snapshot-required=true|false] [--net=host|svc|ts|lan|iso] [--ts-ver=VERSION] [--ts-exit=HOST] [--ts-tags=TAG] [--ts-auth-key=KEY] [--macvlan-parent=IFACE] [--macvlan-vlan=ID] [--macvlan-mac=MAC]" {
+	if reg.Groups["service"].Commands["set"].Info.Usage != "service set <svc> [--cron=\"M H DOM MON DOW\"] [--run-as=USER[:GROUP]] [--sandbox=on|off] [--sandbox-ro=SOURCE[:DEST]] [--sandbox-rw=SOURCE[:DEST]] [-p HOST:CONTAINER] [--publish-reset] [--service-root=/abs/path|dataset] [--zfs] [--copy|--empty] [--snapshots=on|off|inherit] [--snapshot-keep-last=N] [--snapshot-max-age=7d] [--snapshot-events=run,docker-update] [--snapshot-required=true|false] [--net=host|svc|ts|lan|iso] [--ts-ver=VERSION] [--ts-exit=HOST] [--ts-tags=TAG] [--ts-auth-key=KEY] [--ipv6=on|off] [--macvlan-parent=IFACE] [--macvlan-vlan=ID] [--macvlan-mac=MAC]" {
 		t.Fatalf("service set usage = %q", reg.Groups["service"].Commands["set"].Info.Usage)
 	}
 	hostSet, ok := reg.Groups["host"].Commands["set"]
@@ -1942,7 +1942,7 @@ func TestRemoteCommandRegistryAndFlagSpecs(t *testing.T) {
 			t.Fatalf("service set help missing %q:\n%s", want, serviceSetHelp)
 		}
 	}
-	if reg.Groups["vm"].Commands["set"].Info.Usage != "vm set <vm> [--vcpus=N] [--memory=SIZE] [--memory-min=SIZE] [--balloon=auto|off] [--disk=SIZE] [--net=svc|lan|svc,lan|iso] [--macvlan-parent=IFACE] [--macvlan-vlan=ID] [--macvlan-mac=MAC]" {
+	if reg.Groups["vm"].Commands["set"].Info.Usage != "vm set <vm> [--vcpus=N] [--memory=SIZE] [--memory-min=SIZE] [--balloon=auto|off] [--disk=SIZE] [--net=svc|lan|svc,lan|iso] [--ipv6=on|off] [--macvlan-parent=IFACE] [--macvlan-vlan=ID] [--macvlan-mac=MAC]" {
 		t.Fatalf("vm set usage = %q", reg.Groups["vm"].Commands["set"].Info.Usage)
 	}
 	if got := reg.Groups["vm"].Commands["set"].Info.Description; got != "Set resources and networking on a stopped VM" {
@@ -2890,4 +2890,41 @@ func containsString(xs []string, want string) bool {
 		}
 	}
 	return false
+}
+
+func TestLANIPv6Flags(t *testing.T) {
+	for _, network := range []string{"lan", "lan,ts", "svc,lan"} {
+		args := []string{"--net=" + network, "--ipv6=on"}
+		f, _, err := ParseRun(args)
+		if err != nil || f.IPv6 != "on" {
+			t.Fatalf("run %s: %v, %q", network, err, f.IPv6)
+		}
+		st, _, _, err := ParseStage(append(args, "commit"))
+		if err != nil || st.IPv6 != "on" {
+			t.Fatalf("stage %s: %v, %q", network, err, st.IPv6)
+		}
+	}
+	for _, args := range [][]string{{"--net=iso", "--ipv6=on"}, {"--net=svc", "--ipv6=on"}, {"--net=host", "--ipv6=on"}, {"--net=ts", "--ipv6=on"}, {"--net=lan", "--ipv6=maybe"}} {
+		if _, _, err := ParseRun(args); err == nil {
+			t.Errorf("accepted %v", args)
+		}
+	}
+	f, _, err := ParseRun([]string{"--net=lan", "--", "--ipv6=on"})
+	if err != nil || f.IPv6 != "" {
+		t.Fatalf("payload changed LAN settings: %v, %q", err, f.IPv6)
+	}
+}
+
+func TestPatchLANIPv6(t *testing.T) {
+	for _, value := range []string{"on", "off"} {
+		args := []string{"--ipv6=" + value}
+		svc, _, err := ParseServiceSet(args)
+		if err != nil || svc.IPv6 != value || !svc.HasNetworkChange() {
+			t.Fatalf("service set %s: %v", value, err)
+		}
+		vm, _, err := ParseVMSet(args)
+		if err != nil || vm.IPv6 != value || !hasVMSetChange(vm) {
+			t.Fatalf("vm set %s: %v", value, err)
+		}
+	}
 }

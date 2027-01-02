@@ -560,6 +560,7 @@ func storedLockedRunFlagsPrefix(storedFlags cli.RunFlags, runArgs []string) []st
 		}
 	}
 	appendValue("--net", storedFlags.Net)
+	appendValue("--ipv6", storedFlags.IPv6)
 	appendValue("--ts-ver", storedFlags.TsVer)
 	appendValue("--ts-exit", storedFlags.TsExit)
 	if len(storedFlags.TsTags) != 0 && !runArgsHaveFlag(runArgs, "--ts-tags") {
@@ -772,7 +773,7 @@ func hasRunNetworkOptions(args []string) bool {
 	flags, _ := splitRunArgsForParsing(args)
 	for i := 0; i < len(flags); i++ {
 		switch flagName(flags[i]) {
-		case "--net", "--ts-ver", "--ts-exit", "--ts-tags", "--ts-auth-key", "--macvlan-parent", "--macvlan-mac", "--macvlan-vlan":
+		case "--net", "--ipv6", "--ts-ver", "--ts-exit", "--ts-tags", "--ts-auth-key", "--macvlan-parent", "--macvlan-mac", "--macvlan-vlan":
 			return true
 		}
 		scanRunFlag(flags, &i, true)
@@ -854,7 +855,7 @@ func requestedRunNetworkSettingsFromFlags(flags cli.RunFlags, runArgs []string) 
 		return catchrpc.ServiceNetworkSettings{}, false, err
 	}
 	return normalizeRunNetworkSettings(catchrpc.ServiceNetworkSettings{
-		Modes: modes, TSVersion: flags.TsVer, TSExitNode: flags.TsExit, TSTags: flags.TsTags,
+		IPv6: flags.IPv6 == "on", Modes: modes, TSVersion: flags.TsVer, TSExitNode: flags.TsExit, TSTags: flags.TsTags,
 		MacvlanParent: flags.MacvlanParent, MacvlanVLAN: flags.MacvlanVlan, MacvlanMAC: flags.MacvlanMac,
 	}), runArgsHaveFlag(runArgs, "--ts-auth-key"), nil
 }

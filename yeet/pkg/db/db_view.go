@@ -980,6 +980,7 @@ func (v DockerNetworkView) PreserveUDPPorts() views.Slice[uint16] {
 }
 func (v DockerNetworkView) IPv4Gateway() netip.Prefix { return v.ж.IPv4Gateway }
 func (v DockerNetworkView) IPv4Range() netip.Prefix   { return v.ж.IPv4Range }
+func (v DockerNetworkView) IPv6Gateway() netip.Prefix { return v.ж.IPv6Gateway }
 func (v DockerNetworkView) Endpoints() views.MapFn[string, *DockerEndpoint, DockerEndpointView] {
 	return views.MapFnOf(v.ж.Endpoints, func(t *DockerEndpoint) DockerEndpointView {
 		return t.View()
@@ -1006,6 +1007,7 @@ var _DockerNetworkViewNeedsRegeneration = DockerNetwork(struct {
 	PreserveUDPPorts []uint16
 	IPv4Gateway      netip.Prefix
 	IPv4Range        netip.Prefix
+	IPv6Gateway      netip.Prefix
 	Endpoints        map[string]*DockerEndpoint
 	EndpointAddrs    map[string]netip.Prefix
 	PortMap          map[string]*EndpointPort
@@ -1762,6 +1764,7 @@ func (v *VMNetworkConfigView) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	return nil
 }
 
+func (v VMNetworkConfigView) IPv6() bool        { return v.ж.IPv6 }
 func (v VMNetworkConfigView) Mode() string      { return v.ж.Mode }
 func (v VMNetworkConfigView) Interface() string { return v.ж.Interface }
 func (v VMNetworkConfigView) Tap() string       { return v.ж.Tap }
@@ -1772,6 +1775,7 @@ func (v VMNetworkConfigView) VLAN() int         { return v.ж.VLAN }
 
 // A compilation failure here means this code must be regenerated, with the command at the top of this file.
 var _VMNetworkConfigViewNeedsRegeneration = VMNetworkConfig(struct {
+	IPv6      bool
 	Mode      string
 	Interface string
 	Tap       string
@@ -3016,6 +3020,7 @@ func (v *ServiceNetworkConfigView) UnmarshalJSONFrom(dec *jsontext.Decoder) erro
 	return nil
 }
 
+func (v ServiceNetworkConfigView) IPv6() bool                  { return v.ж.IPv6 }
 func (v ServiceNetworkConfigView) Modes() views.Slice[string]  { return views.SliceOf(v.ж.Modes) }
 func (v ServiceNetworkConfigView) TSVersion() string           { return v.ж.TSVersion }
 func (v ServiceNetworkConfigView) TSExitNode() string          { return v.ж.TSExitNode }
@@ -3026,6 +3031,7 @@ func (v ServiceNetworkConfigView) MacvlanMAC() string          { return v.ж.Mac
 
 // A compilation failure here means this code must be regenerated, with the command at the top of this file.
 var _ServiceNetworkConfigViewNeedsRegeneration = ServiceNetworkConfig(struct {
+	IPv6          bool
 	Modes         []string
 	TSVersion     string
 	TSExitNode    string

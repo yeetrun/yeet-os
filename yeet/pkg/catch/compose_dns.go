@@ -32,6 +32,7 @@ type composeNetworkOverlay struct {
 }
 
 type composeOverlayNetwork struct {
+	IPv6       bool              `yaml:"enable_ipv6"`
 	Driver     string            `yaml:"driver"`
 	DriverOpts map[string]string `yaml:"driver_opts"`
 }
@@ -85,7 +86,7 @@ func renderDockerComposeNetwork(env netns.Service, services []composeDNSService)
 	overlay := composeNetworkOverlay{
 		Networks: map[string]composeOverlayNetwork{
 			"default": {
-				Driver: "yeet",
+				Driver: "yeet", IPv6: env.IPv6,
 				DriverOpts: map[string]string{
 					"dev.catchit.netns": filepath.Join("/var/run/netns", env.NetNS()),
 				},

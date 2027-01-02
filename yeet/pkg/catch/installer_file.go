@@ -81,6 +81,7 @@ type MacvlanOpts struct {
 }
 
 type NetworkOpts struct {
+	IPv6       bool
 	Interfaces string
 	Tailscale  TailscaleOpts
 	Macvlan    MacvlanOpts
@@ -628,7 +629,7 @@ func desiredNetworkConfigFromOpts(opts NetworkOpts) (db.ServiceNetworkConfig, er
 		modes = strings.Split(interfaces, ",")
 	}
 	return normalizeServiceNetworkConfig(db.ServiceNetworkConfig{
-		Modes: modes, TSVersion: opts.Tailscale.Version, TSExitNode: opts.Tailscale.ExitNode,
+		IPv6: opts.IPv6, Modes: modes, TSVersion: opts.Tailscale.Version, TSExitNode: opts.Tailscale.ExitNode,
 		TSTags: slices.Clone(opts.Tailscale.Tags), MacvlanParent: opts.Macvlan.Parent,
 		MacvlanVLAN: opts.Macvlan.VLAN, MacvlanMAC: opts.Macvlan.Mac,
 	})
@@ -1065,7 +1066,7 @@ func networkInterfacesEnabled(interfaces string) bool {
 }
 
 func (i *FileInstaller) netNSServiceEnv() netns.Service {
-	env := netns.Service{ServiceName: i.cfg.ServiceName}
+	env := netns.Service{ServiceName: i.cfg.ServiceName, IPv6: i.cfg.Network.IPv6}
 	applySvcNetwork(&env, i.svcNet)
 	applyMacvlanNetwork(&env, i.macvlan)
 	return env

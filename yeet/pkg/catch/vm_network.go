@@ -34,6 +34,7 @@ var errVMLANBridgePreparationRequired = errors.New("configure services.yeet-host
 var resolveHostVMLANBridgeFn = HostVMLANBridge
 
 type vmNetworkInputs struct {
+	LANIPv6           bool
 	ServiceIP         string
 	LANParent         string
 	LANParentIsBridge bool
@@ -53,6 +54,7 @@ type vmNetworkPlan struct {
 }
 
 type vmNetworkInterfacePlan struct {
+	IPv6       bool
 	Mode       string
 	GuestName  string
 	Tap        string
@@ -156,12 +158,14 @@ func configureVMLANNetworkInterface(iface *vmNetworkInterfacePlan, short string,
 	iface.MAC = strings.TrimSpace(in.LANMAC)
 	iface.DHCP = true
 	iface.VLAN = in.LANVLAN
+	iface.IPv6 = in.LANIPv6
 }
 
 func (p vmNetworkPlan) DBNetworks() []db.VMNetworkConfig {
 	out := make([]db.VMNetworkConfig, 0, len(p.Interfaces))
 	for _, iface := range p.Interfaces {
 		cfg := db.VMNetworkConfig{
+			IPv6:      iface.IPv6,
 			Mode:      iface.Mode,
 			Interface: iface.GuestName,
 			Tap:       iface.Tap,
@@ -216,6 +220,7 @@ func (p vmNetworkPlan) MetadataNetworks() []vmGuestNetwork {
 			dnsDefaultRoute = &value
 		}
 		out = append(out, vmGuestNetwork{
+			IPv6:            iface.IPv6,
 			Name:            iface.GuestName,
 			Mode:            iface.Mode,
 			Address:         iface.GuestIP,
@@ -611,28 +616,7 @@ func (p vmNetworkPlan) SetupCommands() [][]string {
 				[]string{"ip", "netns", "exec", vmSvcNetNS, "ip", "link", "set", nsPeer, "up"},
 			)
 		case "lan":
-			if iface.VLAN != 0 && iface.VLANDevice != "" {
-				cmds = append(cmds,
-					[]string{"ip", "link", "add", "link", iface.Parent, "name", iface.VLANDevice, "type", "vlan", "id", strconv.Itoa(iface.VLAN)},
-					[]string{"ip", "link", "add", iface.Bridge, "type", "bridge"},
-					[]string{"ip", "link", "set", iface.VLANDevice, "master", iface.Bridge},
-					[]string{"ip", "link", "set", iface.VLANDevice, "up"},
-					[]string{"ip", "link", "set", iface.Bridge, "up"},
-					p.tapCreateCommand(iface.Tap),
-					[]string{"ip", "link", "set", iface.Tap, "master", iface.Bridge},
-					[]string{"ip", "link", "set", iface.Tap, "up"},
-				)
-				continue
-			}
-			if iface.Bridge == "" {
-				cmds = append(cmds, unsupportedVMNetworkCommand(iface))
-				continue
-			}
-			cmds = append(cmds,
-				p.tapCreateCommand(iface.Tap),
-				[]string{"ip", "link", "set", iface.Tap, "master", iface.Bridge},
-				[]string{"ip", "link", "set", iface.Tap, "up"},
-			)
+			cmds = append(cmds, p.lanSetupCommands(iface)...)
 		case "iso":
 			cmds = append(cmds, p.tapCreateCommand(iface.Tap))
 			cmds = append(cmds,
@@ -643,6 +627,33 @@ func (p vmNetworkPlan) SetupCommands() [][]string {
 		}
 	}
 	return cmds
+}
+
+// A bridged TAP forwards Ethernet frames independently of the host's
+// disable_ipv6 sysctl. Apply the default before attaching the guest, including
+// guests booted from installation media that do not consume Yeet metadata.
+// These filters live on the per-VM TAP and disappear with that TAP.
+func (p vmNetworkPlan) lanSetupCommands(iface vmNetworkInterfacePlan) [][]string {
+	if iface.Bridge == "" {
+		return [][]string{unsupportedVMNetworkCommand(iface)}
+	}
+	var cmds [][]string
+	if iface.VLAN != 0 && iface.VLANDevice != "" {
+		cmds = append(cmds,
+			[]string{"ip", "link", "add", "link", iface.Parent, "name", iface.VLANDevice, "type", "vlan", "id", strconv.Itoa(iface.VLAN)},
+			[]string{"ip", "link", "add", iface.Bridge, "type", "bridge"},
+			[]string{"ip", "link", "set", iface.VLANDevice, "master", iface.Bridge},
+			[]string{"ip", "link", "set", iface.VLANDevice, "up"},
+			[]string{"ip", "link", "set", iface.Bridge, "up"})
+	}
+	cmds = append(cmds, p.tapCreateCommand(iface.Tap))
+	if !iface.IPv6 {
+		cmds = append(cmds, []string{"tc", "qdisc", "replace", "dev", iface.Tap, "clsact"})
+		for _, direction := range []string{"ingress", "egress"} {
+			cmds = append(cmds, []string{"tc", "filter", "replace", "dev", iface.Tap, direction, "protocol", "ipv6", "pref", "6", "handle", "1", "flower", "action", "drop"})
+		}
+	}
+	return append(cmds, []string{"ip", "link", "set", iface.Tap, "master", iface.Bridge}, []string{"ip", "link", "set", iface.Tap, "up"})
 }
 
 // vmISOInterfaceSysctlCommands is safe to replay against a running VM TAP.

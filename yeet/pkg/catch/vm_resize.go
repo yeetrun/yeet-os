@@ -380,7 +380,7 @@ func vmDiskResizeStepsFromConfig(disk db.VMDiskConfig, requestedBytes int64) ([]
 }
 
 func hasCatchVMSetNetworkChange(flags cli.VMSetFlags) bool {
-	return flags.NetworkChange ||
+	return flags.IPv6 != "" || flags.NetworkChange ||
 		strings.TrimSpace(flags.MacvlanMac) != "" ||
 		flags.MacvlanVlan != 0 ||
 		strings.TrimSpace(flags.MacvlanParent) != ""
@@ -443,15 +443,13 @@ func svcNetworkForVMServiceSet(dv *db.DataView, current *db.SvcNetwork, modes []
 
 func vmNetworkInputForServiceSet(current []db.VMNetworkConfig, svcNet *db.SvcNetwork, allocation *db.ISOAllocation, modes []string, flags cli.VMSetFlags) (vmNetworkInputs, error) {
 	input := existingVMLANNetworkInput(current)
-	if parent := strings.TrimSpace(flags.MacvlanParent); parent != "" {
-		input.LANParent = parent
+	if err := cli.ValidateLANIPv6(flags.IPv6, strings.Join(modes, ","), false); err != nil {
+		return vmNetworkInputs{}, err
 	}
-	if flags.MacvlanVlan != 0 {
-		input.LANVLAN = flags.MacvlanVlan
+	if flags.IPv6 != "" {
+		input.LANIPv6 = flags.IPv6 == "on"
 	}
-	if mac := strings.TrimSpace(flags.MacvlanMac); mac != "" {
-		input.LANMAC = mac
-	}
+	patchVMLANOptions(&input, flags)
 	if svcNet != nil && svcNet.IPv4.IsValid() {
 		input.ServiceIP = svcNet.IPv4.String()
 	}
@@ -476,6 +474,7 @@ func existingVMLANNetworkInput(networks []db.VMNetworkConfig) vmNetworkInputs {
 	for _, network := range networks {
 		if strings.EqualFold(strings.TrimSpace(network.Mode), "lan") {
 			return vmNetworkInputs{
+				LANIPv6:   network.IPv6,
 				LANParent: network.Parent,
 				LANVLAN:   network.VLAN,
 				LANMAC:    network.MAC,
@@ -524,7 +523,7 @@ func vmNetworkPlanFromDB(service string, networks []db.VMNetworkConfig, isoAlloc
 func vmNetworkInterfaceFromDB(short string, index int, network db.VMNetworkConfig, allocation *db.ISOAllocation) vmNetworkInterfacePlan {
 	iface := vmNetworkInterfacePlan{
 		Mode: network.Mode, GuestName: network.Interface, Tap: network.Tap,
-		MAC: network.MAC, Parent: network.Parent, VLAN: network.VLAN,
+		MAC: network.MAC, Parent: network.Parent, VLAN: network.VLAN, IPv6: network.IPv6,
 	}
 	switch network.Mode {
 	case "svc":
@@ -1078,4 +1077,16 @@ func validateBoardSettings(service *db.Service, flags cli.VMSetFlags) error {
 		}
 	}
 	return nil
+}
+
+func patchVMLANOptions(input *vmNetworkInputs, flags cli.VMSetFlags) {
+	if parent := strings.TrimSpace(flags.MacvlanParent); parent != "" {
+		input.LANParent = parent
+	}
+	if flags.MacvlanVlan != 0 {
+		input.LANVLAN = flags.MacvlanVlan
+	}
+	if mac := strings.TrimSpace(flags.MacvlanMac); mac != "" {
+		input.LANMAC = mac
+	}
 }

@@ -1033,3 +1033,13 @@ func TestBridgeServiceArgsLogsServiceAfterFollowFlag(t *testing.T) {
 		t.Fatalf("unexpected bridged args: %s", got)
 	}
 }
+
+func TestBridgeLANIPv6(t *testing.T) {
+	for _, group := range []string{"service", "vm"} {
+		args := []string{group, "set", "--ipv6", "on", "demo"}
+		svc, _, out, ok := bridgeServiceArgs(args, cli.RemoteFlagSpecs(), cli.RemoteGroupFlagSpecs(), "")
+		if !ok || svc != "demo" || strings.Join(out, " ") != group+" set --ipv6 on" {
+			t.Fatalf("%s: service=%q args=%q", group, svc, out)
+		}
+	}
+}

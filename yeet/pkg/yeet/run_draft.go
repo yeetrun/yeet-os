@@ -44,6 +44,7 @@ type RunDraft struct {
 }
 
 type RunDraftNetwork struct {
+	IPv6          string   `json:"ipv6,omitempty"`
 	Modes         []string `json:"modes,omitempty"`
 	TSVersion     string   `json:"tsVersion,omitempty"`
 	TSExitNode    string   `json:"tsExitNode,omitempty"`
@@ -217,6 +218,7 @@ func runArgsFromDraftNetwork(n RunDraftNetwork) []string {
 	args = appendRunDraftStringFlag(args, "--ts-exit", n.TSExitNode)
 	args = appendRunDraftRepeatedFlag(args, "--ts-tags", n.TSTags)
 	args = appendRunDraftStringFlag(args, "--ts-auth-key", n.TSAuthKey)
+	args = appendRunDraftStringFlag(args, "--ipv6", n.IPv6)
 	args = appendRunDraftStringFlag(args, "--macvlan-mac", n.MacvlanMAC)
 	args = appendRunDraftIntFlag(args, "--macvlan-vlan", n.MacvlanVLAN)
 	args = appendRunDraftStringFlag(args, "--macvlan-parent", n.MacvlanParent)
@@ -321,6 +323,7 @@ func runDraftNetworkFromRunFlags(flags cli.RunFlags) RunDraftNetwork {
 		TSExitNode:    flags.TsExit,
 		TSTags:        append([]string{}, flags.TsTags...),
 		TSAuthKey:     flags.TsAuthKey,
+		IPv6:          flags.IPv6,
 		MacvlanMAC:    flags.MacvlanMac,
 		MacvlanVLAN:   flags.MacvlanVlan,
 		MacvlanParent: flags.MacvlanParent,

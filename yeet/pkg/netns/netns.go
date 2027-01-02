@@ -28,6 +28,7 @@ const (
 )
 
 type Service struct {
+	IPv6        bool         `env:"LAN_IPV6"`
 	ServiceName string       `env:"SERVICE_NAME"`
 	ServiceIP   netip.Prefix `env:"SERVICE_IP"`
 	Range       netip.Prefix `env:"RANGE"`

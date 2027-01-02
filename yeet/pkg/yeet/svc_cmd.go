@@ -2962,6 +2962,7 @@ func serviceSetNetworkRunFlagChanges(flags cli.ServiceSetFlags) (map[string]bool
 		}
 	}
 	set(flags.NetSet, "--net", flags.Net)
+	updateStoredIPv6(flags.IPv6, flags.NetSet, flags.Net, removals, &updates)
 	set(flags.TsVerSet, "--ts-ver", flags.TsVer)
 	set(flags.TsExitSet, "--ts-exit", flags.TsExit)
 	if flags.TsTagsSet {
@@ -3058,6 +3059,7 @@ func addVMSetShapeRunFlagChanges(flags cli.VMSetFlags, add func(string, string))
 }
 
 func addVMSetNetworkRunFlagChanges(flags cli.VMSetFlags, removals map[string]bool, updates *[]runFlagUpdate, add func(string, string)) {
+	updateStoredIPv6(flags.IPv6, flags.NetworkChange, flags.Net, removals, updates)
 	if flags.NetworkChange {
 		removals["--net"] = true
 		removals["--macvlan-parent"] = true
@@ -3255,4 +3257,15 @@ func uploadVMFile(ctx context.Context, flags cli.VMImagesFlags, name, dir string
 	_, err := uploadFullImage(ctx, flags, name, dir)
 	return err
 
+}
+
+// Preserve an existing opt-in on unrelated updates. Dropping LAN clears it.
+func updateStoredIPv6(value string, netSet bool, modes string, removals map[string]bool, updates *[]runFlagUpdate) {
+	if value == "" && (!netSet || slices.Contains(strings.Split(modes, ","), "lan")) {
+		return
+	}
+	removals["--ipv6"] = true
+	if value == "on" {
+		*updates = append(*updates, runFlagUpdate{Name: "--ipv6", Value: "on"})
+	}
 }

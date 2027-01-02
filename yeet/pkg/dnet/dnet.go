@@ -903,6 +903,9 @@ func (p *plugin) JoinNetwork(w http.ResponseWriter, r *http.Request) {
 		},
 		"Gateway": join.gateway.String(),
 	}
+	if join.gateway6.IsValid() {
+		resp["GatewayIPv6"] = join.gateway6.Addr().String()
+	}
 	writeJSON(w, resp)
 }
 
@@ -913,6 +916,7 @@ type joinNetworkState struct {
 	peerName      string
 	gateway       netip.Addr
 	gatewayPrefix netip.Prefix
+	gateway6      netip.Prefix
 }
 
 func (p *plugin) joinNetworkState(networkID, endpointID string, dbpm map[db.ProtoPort]*db.EndpointPort, updatePortMap bool) (joinNetworkState, int, error) {
@@ -938,6 +942,7 @@ func (p *plugin) joinNetworkState(networkID, endpointID string, dbpm map[db.Prot
 		peerName:      ifName + "p",
 		gateway:       n.IPv4Gateway.Addr(),
 		gatewayPrefix: n.IPv4Gateway,
+		gateway6:      n.IPv6Gateway,
 	}
 	if updatePortMap {
 		if _, err := p.db.MutateData(func(d *db.Data) error {
@@ -982,6 +987,11 @@ func (p *plugin) configureJoinedNetwork(join joinNetworkState) error {
 	if join.mode == dockerNetworkModeISO {
 		return nil
 	}
+	if join.gateway6.IsValid() {
+		if err := configureLANIPv6(run, join.gateway6, true); err != nil {
+			return err
+		}
+	}
 	if err := ensurePostroutingChainWithRunner(run); err != nil {
 		return err
 	}
@@ -1012,6 +1022,14 @@ func (p *plugin) DeleteNetwork(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if state.gateway6.IsValid() && state.mode != dockerNetworkModeISO {
+		if err := p.inNetNS(state.netns, func() error {
+			return configureLANIPv6(p.commandRunner(), state.gateway6, false)
+		}); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+	}
 	if err := p.deleteNetwork(state); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -1020,6 +1038,7 @@ func (p *plugin) DeleteNetwork(w http.ResponseWriter, r *http.Request) {
 }
 
 type deleteNetworkState struct {
+	gateway6  netip.Prefix
 	networkID string
 	netns     string
 	mode      string
@@ -1034,7 +1053,7 @@ func (p *plugin) inspectDeleteNetwork(networkID string) (deleteNetworkState, err
 	if err != nil {
 		return deleteNetworkState{}, fmt.Errorf("failed to mutate data: %w", err)
 	}
-	return deleteNetworkState{networkID: networkID, netns: network.NetNS, mode: network.Mode}, nil
+	return deleteNetworkState{gateway6: network.IPv6Gateway, networkID: networkID, netns: network.NetNS, mode: network.Mode}, nil
 }
 
 func (p *plugin) deleteNetwork(state deleteNetworkState) error {
@@ -1080,6 +1099,7 @@ type createNetworkRequest struct {
 		Gateway      netip.Prefix `json:"Gateway"`
 		Pool         netip.Prefix `json:"Pool"`
 	} `json:"IPv4Data"`
+	IPv6Data []ipv6IPAM `json:"IPv6Data"`
 }
 
 func (req createNetworkRequest) validate() error {
@@ -1089,17 +1109,25 @@ func (req createNetworkRequest) validate() error {
 	if len(req.IPv4Data) == 0 {
 		return fmt.Errorf("IPv4Data is required")
 	}
-	return validateDockerNetworkMode(req.Options.Generic.Mode)
+	if err := validateDockerNetworkMode(req.Options.Generic.Mode); err != nil {
+		return err
+	}
+	return req.validateIPv6()
 }
 
 func (req createNetworkRequest) dockerNetwork() *db.DockerNetwork {
-	return &db.DockerNetwork{
+	network := &db.DockerNetwork{
 		NetNS:       req.Options.Generic.NetNS,
 		Mode:        req.Options.Generic.Mode,
 		NetworkID:   req.NetworkID,
 		IPv4Gateway: req.IPv4Data[0].Gateway,
 		IPv4Range:   req.IPv4Data[0].Pool,
 	}
+	if len(req.IPv6Data) == 1 {
+		v6 := req.IPv6Data[0]
+		network.IPv6Gateway = netip.PrefixFrom(v6.Gateway.Addr(), v6.Pool.Bits())
+	}
+	return network
 }
 
 // CreateNetwork creates a network
