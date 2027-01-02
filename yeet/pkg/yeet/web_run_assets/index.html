@@ -255,7 +255,7 @@
               </div>
 
               <details class="advanced-block conditional-options" id="lanOptions" hidden>
-                <summary>LAN settings <button type="button" class="help" tabindex="-1" data-help="Optional macvlan settings used when the LAN network mode is selected." aria-label="Help for LAN settings">?</button></summary>
+                <summary>LAN settings <button type="button" class="help" tabindex="-1" data-help="Configure the LAN interface and opt in to IPv6." aria-label="Help for LAN settings">?</button></summary>
                 <div class="split-fields">
                   <label for="macvlanParent">
                     <span>Parent</span>
@@ -266,6 +266,10 @@
                     <input id="macvlanVlan" name="macvlanVlan" inputmode="numeric" autocomplete="off">
                   </label>
                 </div>
+                <label for="lanIPv6">
+                  <span>LAN IPv6</span>
+                  <select id="lanIPv6" name="lanIPv6"><option value="">Off</option><option value="on">On</option></select>
+                </label>
                 <label for="macvlanMac">
                   <span>MAC address</span>
                   <input id="macvlanMac" name="macvlanMac" autocomplete="off" spellcheck="false" placeholder="02:00:00:00:00:07">

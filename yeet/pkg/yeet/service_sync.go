@@ -303,7 +303,11 @@ func syncServiceNetwork(cfg *ProjectConfig, target serviceSyncTarget, network ca
 
 func serviceSetFlagsForNetworkSettings(settings catchrpc.ServiceNetworkSettings) cli.ServiceSetFlags {
 	settings = normalizeRunNetworkSettings(settings)
-	return cli.ServiceSetFlags{
+	ipv6 := "off"
+	if settings.IPv6 {
+		ipv6 = "on"
+	}
+	return cli.ServiceSetFlags{IPv6: ipv6,
 		Net: strings.Join(settings.Modes, ","), NetSet: true,
 		TsVer: settings.TSVersion, TsVerSet: true,
 		TsExit: settings.TSExitNode, TsExitSet: true,
@@ -411,6 +415,12 @@ func serviceSyncVMArgs(vm *catchrpc.ServiceVM) []string {
 	}
 	if disk := serviceSyncSizeArg(vm.DiskBytes); disk != "" {
 		args = append(args, "--disk="+disk)
+	}
+	for _, network := range vm.Networks {
+		if network.Mode == "lan" && network.IPv6 {
+			args = append(args, "--ipv6=on")
+			break
+		}
 	}
 	if modes := serviceSyncVMNetworkModes(vm.Networks); len(modes) != 0 {
 		args = append(args, "--net="+strings.Join(modes, ","))

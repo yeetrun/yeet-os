@@ -237,6 +237,7 @@ type netFlags struct {
 	tsExit        string
 	tsTags        []string
 	tsAuthKey     string
+	ipv6          bool
 	macvlanMac    string
 	macvlanVlan   int
 	macvlanParent string
@@ -251,6 +252,7 @@ func netFlagsFromRun(flags cli.RunFlags) netFlags {
 		tsExit:        flags.TsExit,
 		tsTags:        flags.TsTags,
 		tsAuthKey:     flags.TsAuthKey,
+		ipv6:          flags.IPv6 == "on",
 		macvlanMac:    flags.MacvlanMac,
 		macvlanVlan:   flags.MacvlanVlan,
 		macvlanParent: flags.MacvlanParent,
@@ -266,6 +268,7 @@ func netFlagsFromStage(flags cli.StageFlags) netFlags {
 		tsExit:        flags.TsExit,
 		tsTags:        flags.TsTags,
 		tsAuthKey:     flags.TsAuthKey,
+		ipv6:          flags.IPv6 == "on",
 		macvlanMac:    flags.MacvlanMac,
 		macvlanVlan:   flags.MacvlanVlan,
 		macvlanParent: flags.MacvlanParent,
@@ -282,7 +285,7 @@ func (e *ttyExecer) fileInstaller(flags netFlags, argsIn []string) FileInstaller
 	ic := e.installerCfg()
 	return FileInstallerCfg{
 		InstallerCfg: ic,
-		Network: NetworkOpts{
+		Network: NetworkOpts{IPv6: flags.ipv6,
 			Interfaces: flags.net,
 			Tailscale: TailscaleOpts{
 				Version:  flags.tsVer,

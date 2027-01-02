@@ -333,7 +333,7 @@ func serviceNetworkInfo(sv db.ServiceView) catchrpc.ServiceNetwork {
 		TSTags:        slices.Clone(desired.TSTags),
 		MacvlanParent: desired.MacvlanParent,
 		MacvlanVLAN:   desired.MacvlanVLAN,
-		MacvlanMAC:    desired.MacvlanMAC,
+		IPv6:          desired.IPv6, MacvlanMAC: desired.MacvlanMAC,
 	}}
 	out.ISO = serviceISOInfo(sv.ISO())
 	if svcNet, ok := sv.SvcNetwork().GetOk(); ok && svcNet.IPv4.IsValid() {
@@ -614,7 +614,7 @@ func vmSSHHostFromNetworks(vm db.VMConfigView, discovered map[string]vmDiscovere
 
 func serviceVMNetworkInfo(network db.VMNetworkConfig, discovered map[string]vmDiscoveredIP) catchrpc.ServiceVMNetwork {
 	out := catchrpc.ServiceVMNetwork{
-		HostTap:   network.Tap,
+		IPv6: network.IPv6, HostTap: network.Tap,
 		Mode:      network.Mode,
 		Interface: network.Interface,
 		MAC:       network.MAC,

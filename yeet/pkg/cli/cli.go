@@ -79,6 +79,7 @@ type RunFlags struct {
 	TsExit           string
 	TsTags           []string
 	TsAuthKey        string
+	IPv6             string
 	MacvlanMac       string
 	MacvlanVlan      int
 	MacvlanParent    string
@@ -116,6 +117,7 @@ type ServiceSetFlags struct {
 	TsTagsSet        bool
 	TsAuthKey        string
 	TsAuthKeySet     bool
+	IPv6             string
 	MacvlanMac       string
 	MacvlanMacSet    bool
 	MacvlanVlan      int
@@ -140,7 +142,7 @@ type ServiceSetFlags struct {
 // HasNetworkChange reports whether any network setting was explicitly supplied.
 func (f ServiceSetFlags) HasNetworkChange() bool {
 	return f.NetSet || f.TsVerSet || f.TsExitSet || f.TsTagsSet ||
-		f.TsAuthKeySet || f.MacvlanMacSet || f.MacvlanVlanSet ||
+		f.IPv6 != "" || f.TsAuthKeySet || f.MacvlanMacSet || f.MacvlanVlanSet ||
 		f.MacvlanParentSet
 }
 
@@ -167,6 +169,7 @@ type VMSetFlags struct {
 	Disk          string
 	Net           string
 	NetworkChange bool
+	IPv6          string
 	MacvlanMac    string
 	MacvlanVlan   int
 	MacvlanParent string
@@ -232,6 +235,7 @@ type StageFlags struct {
 	TsExit        string
 	TsTags        []string
 	TsAuthKey     string
+	IPv6          string
 	MacvlanMac    string
 	MacvlanVlan   int
 	MacvlanParent string
@@ -389,6 +393,7 @@ type runFlagsParsed struct {
 	TsExit           string   `flag:"ts-exit"`
 	TsTags           []string `flag:"ts-tags"`
 	TsAuthKey        string   `flag:"ts-auth-key"`
+	IPv6             string   `flag:"ipv6" help:"LAN IPv6 on or off (default off)"`
 	MacvlanMac       string   `flag:"macvlan-mac"`
 	MacvlanVlan      int      `flag:"macvlan-vlan"`
 	MacvlanParent    string   `flag:"macvlan-parent"`
@@ -425,6 +430,7 @@ type serviceSetFlagsParsed struct {
 	TsExit           string   `flag:"ts-exit" help:"Patch the Tailscale exit node; pass an empty value to clear"`
 	TsTags           []string `flag:"ts-tags" help:"Patch Tailscale tags; repeat to replace the list or pass an empty value to clear when ts is not selected"`
 	TsAuthKey        string   `flag:"ts-auth-key" help:"Use a non-empty transient, write-only Tailscale auth key for this operation"`
+	IPv6             string   `flag:"ipv6" help:"LAN IPv6 on or off (default off)"`
 	MacvlanMac       string   `flag:"macvlan-mac" help:"Patch the macvlan MAC used by lan; pass an empty value to clear"`
 	MacvlanVlan      string   `flag:"macvlan-vlan" help:"Patch the macvlan VLAN used by lan; pass an empty value to clear"`
 	MacvlanParent    string   `flag:"macvlan-parent" help:"Patch the macvlan parent used by lan; pass an empty value to clear"`
@@ -467,6 +473,7 @@ type vmSetFlagsParsed struct {
 	Balloon       string `flag:"balloon"`
 	Disk          string `flag:"disk"`
 	Net           string `flag:"net"`
+	IPv6          string `flag:"ipv6" help:"LAN IPv6 on or off (default off)"`
 	MacvlanMac    string `flag:"macvlan-mac"`
 	MacvlanVlan   int    `flag:"macvlan-vlan"`
 	MacvlanParent string `flag:"macvlan-parent"`
@@ -508,6 +515,7 @@ type stageFlagsParsed struct {
 	TsExit        string   `flag:"ts-exit"`
 	TsTags        []string `flag:"ts-tags"`
 	TsAuthKey     string   `flag:"ts-auth-key"`
+	IPv6          string   `flag:"ipv6" help:"LAN IPv6 on or off (default off)"`
 	MacvlanMac    string   `flag:"macvlan-mac"`
 	MacvlanVlan   int      `flag:"macvlan-vlan"`
 	MacvlanParent string   `flag:"macvlan-parent"`
@@ -680,7 +688,7 @@ var remoteCommandInfos = map[string]CommandInfo{
 	"umount":  {Name: "umount", Description: "Unmount a host mount by name", Usage: "NAME", Examples: []string{"yeet umount data-share"}},
 	"remove":  {Name: "remove", Description: "Remove a service", Aliases: []string{"rm"}, ArgsSchema: ServiceArgs{}, FlagsSchema: removeFlagsParsed{}},
 	"restart": {Name: "restart", Description: "Restart a service", ArgsSchema: ServiceArgs{}},
-	"run": {Name: "run", Description: "Install/update from a payload (binary, compose, image, Dockerfile, VM)", Usage: "SVC [PAYLOAD] [--cron=\"M H DOM MON DOW\"] [--run-as=USER[:GROUP]] [--sandbox=on|off] [--sandbox-ro=SOURCE[:DEST]] [--sandbox-rw=SOURCE[:DEST]] [--net=svc|ts|lan|iso] [-p HOST:CONTAINER] [--publish-reset] [--service-root=/abs/path|dataset] [--zfs] [--snapshots=on|off|inherit] [-- <payload args>] | --web [SVC] [PAYLOAD]", Examples: []string{
+	"run": {Name: "run", Description: "Install/update from a payload (binary, compose, image, Dockerfile, VM)", Usage: "SVC [PAYLOAD] [--cron=\"M H DOM MON DOW\"] [--run-as=USER[:GROUP]] [--sandbox=on|off] [--sandbox-ro=SOURCE[:DEST]] [--sandbox-rw=SOURCE[:DEST]] [--net=svc|ts|lan|iso] [--ipv6=on|off] [-p HOST:CONTAINER] [--publish-reset] [--service-root=/abs/path|dataset] [--zfs] [--snapshots=on|off|inherit] [-- <payload args>] | --web [SVC] [PAYLOAD]", Examples: []string{
 		"yeet run --web",
 		"yeet run --web <svc>",
 		"yeet run --web <svc> ./compose.yml",
@@ -787,7 +795,7 @@ var remoteGroupInfos = map[string]GroupInfo{
 			"set": {
 				Name:        "set",
 				Description: "Set resources and networking on a stopped VM",
-				Usage:       "vm set <vm> [--vcpus=N] [--memory=SIZE] [--memory-min=SIZE] [--balloon=auto|off] [--disk=SIZE] [--net=svc|lan|svc,lan|iso] [--macvlan-parent=IFACE] [--macvlan-vlan=ID] [--macvlan-mac=MAC]",
+				Usage:       "vm set <vm> [--vcpus=N] [--memory=SIZE] [--memory-min=SIZE] [--balloon=auto|off] [--disk=SIZE] [--net=svc|lan|svc,lan|iso] [--ipv6=on|off] [--macvlan-parent=IFACE] [--macvlan-vlan=ID] [--macvlan-mac=MAC]",
 				Examples: []string{
 					"yeet vm set <vm> --vcpus=8 --memory=8g --disk=128g",
 					"yeet vm set <vm> --memory-min=1g --balloon=auto",
@@ -893,7 +901,7 @@ var remoteGroupInfos = map[string]GroupInfo{
 			"set": {
 				Name:        "set",
 				Description: "Set service settings",
-				Usage:       "service set <svc> [--cron=\"M H DOM MON DOW\"] [--run-as=USER[:GROUP]] [--sandbox=on|off] [--sandbox-ro=SOURCE[:DEST]] [--sandbox-rw=SOURCE[:DEST]] [-p HOST:CONTAINER] [--publish-reset] [--service-root=/abs/path|dataset] [--zfs] [--copy|--empty] [--snapshots=on|off|inherit] [--snapshot-keep-last=N] [--snapshot-max-age=7d] [--snapshot-events=run,docker-update] [--snapshot-required=true|false] [--net=host|svc|ts|lan|iso] [--ts-ver=VERSION] [--ts-exit=HOST] [--ts-tags=TAG] [--ts-auth-key=KEY] [--macvlan-parent=IFACE] [--macvlan-vlan=ID] [--macvlan-mac=MAC]",
+				Usage:       "service set <svc> [--cron=\"M H DOM MON DOW\"] [--run-as=USER[:GROUP]] [--sandbox=on|off] [--sandbox-ro=SOURCE[:DEST]] [--sandbox-rw=SOURCE[:DEST]] [-p HOST:CONTAINER] [--publish-reset] [--service-root=/abs/path|dataset] [--zfs] [--copy|--empty] [--snapshots=on|off|inherit] [--snapshot-keep-last=N] [--snapshot-max-age=7d] [--snapshot-events=run,docker-update] [--snapshot-required=true|false] [--net=host|svc|ts|lan|iso] [--ts-ver=VERSION] [--ts-exit=HOST] [--ts-tags=TAG] [--ts-auth-key=KEY] [--ipv6=on|off] [--macvlan-parent=IFACE] [--macvlan-vlan=ID] [--macvlan-mac=MAC]",
 				Examples: []string{
 					"yeet service set <svc> -p 80:80 -p 443:443",
 					"yeet service set <svc> --publish-reset -p 443:443",
@@ -1212,6 +1220,7 @@ func ParseRun(args []string) (RunFlags, []string, error) {
 		TsExit:           parsed.Flags.TsExit,
 		TsTags:           parsed.Flags.TsTags,
 		TsAuthKey:        parsed.Flags.TsAuthKey,
+		IPv6:             parsed.Flags.IPv6,
 		MacvlanMac:       parsed.Flags.MacvlanMac,
 		MacvlanVlan:      parsed.Flags.MacvlanVlan,
 		MacvlanParent:    parsed.Flags.MacvlanParent,
@@ -1251,6 +1260,9 @@ func normalizeRunFlagValues(parseArgs []string, flags runFlagsParsed) (normalize
 		return normalizedRunFlagValues{}, fmt.Errorf("--net must not be empty")
 	}
 	if err := validateNetworkModesNotEmpty(flags.Net); err != nil {
+		return normalizedRunFlagValues{}, err
+	}
+	if err := ValidateLANIPv6(flags.IPv6, flags.Net, false); err != nil {
 		return normalizedRunFlagValues{}, err
 	}
 	if err := validateMacvlanVLAN(flags.MacvlanVlan); err != nil {
@@ -1399,6 +1411,7 @@ func serviceSetFlagsFromParsed(parsed serviceSetFlagsParsed, parseArgs []string)
 		TsTagsSet:        network.TsTagsSet,
 		TsAuthKey:        network.TsAuthKey,
 		TsAuthKeySet:     network.TsAuthKeySet,
+		IPv6:             network.IPv6,
 		MacvlanMac:       network.MacvlanMac,
 		MacvlanMacSet:    network.MacvlanMacSet,
 		MacvlanVlan:      network.MacvlanVlan,
@@ -1432,12 +1445,16 @@ func serviceSetNetworkFlagsFromParsed(parsed serviceSetFlagsParsed, parseArgs []
 		TsExitSet:        longFlagWasSupplied(parseArgs, "--ts-exit"),
 		TsTagsSet:        longFlagWasSupplied(parseArgs, "--ts-tags"),
 		TsAuthKeySet:     longFlagWasSupplied(parseArgs, "--ts-auth-key"),
+		IPv6:             parsed.IPv6,
 		MacvlanMacSet:    longFlagWasSupplied(parseArgs, "--macvlan-mac"),
 		MacvlanVlanSet:   longFlagWasSupplied(parseArgs, "--macvlan-vlan"),
 		MacvlanParentSet: longFlagWasSupplied(parseArgs, "--macvlan-parent"),
 	}
 	var err error
 	if flags.Net, err = normalizeServiceSetNetworkModes(parsed.Net, flags.NetSet); err != nil {
+		return ServiceSetFlags{}, err
+	}
+	if err := ValidateLANIPv6(flags.IPv6, flags.Net, true); err != nil {
 		return ServiceSetFlags{}, err
 	}
 	if flags.TsVerSet {
@@ -1869,6 +1886,7 @@ func ParseVMSet(args []string) (VMSetFlags, []string, error) {
 		Disk:          strings.TrimSpace(parsed.Flags.Disk),
 		Net:           strings.TrimSpace(parsed.Flags.Net),
 		NetworkChange: hasNamedFlag(parseArgs, "--net"),
+		IPv6:          parsed.Flags.IPv6,
 		MacvlanMac:    strings.TrimSpace(parsed.Flags.MacvlanMac),
 		MacvlanVlan:   parsed.Flags.MacvlanVlan,
 		MacvlanParent: strings.TrimSpace(parsed.Flags.MacvlanParent),
@@ -2194,6 +2212,9 @@ func validateVMSetFlags(flags VMSetFlags, hasUnknownChange bool) error {
 	if err := validateNetworkModesNotEmpty(flags.Net); err != nil {
 		return err
 	}
+	if err := ValidateLANIPv6(flags.IPv6, flags.Net, true); err != nil {
+		return err
+	}
 	if err := validateMacvlanVLAN(flags.MacvlanVlan); err != nil {
 		return err
 	}
@@ -2201,6 +2222,22 @@ func validateVMSetFlags(flags VMSetFlags, hasUnknownChange bool) error {
 		return fmt.Errorf("vm set requires settings to change")
 	}
 	return nil
+}
+
+// ValidateLANIPv6 validates run and stage settings. Patches without a network
+// selection are checked against the existing modes by Catch.
+func ValidateLANIPv6(value, modes string, patch bool) error {
+	switch value {
+	case "", "off":
+		return nil
+	case "on":
+		if networkModeSet(modes, "lan") || (patch && modes == "") {
+			return nil
+		}
+		return fmt.Errorf("--ipv6=on requires --net=lan or a network combination including lan")
+	default:
+		return fmt.Errorf("--ipv6 must be on or off")
+	}
 }
 
 func validateMacvlanVLAN(vlan int) error {
@@ -2251,7 +2288,7 @@ func hasVMSetChange(flags VMSetFlags) bool {
 		strings.TrimSpace(flags.MemoryMin) != "" ||
 		strings.TrimSpace(flags.Balloon) != "" ||
 		strings.TrimSpace(flags.Disk) != "" ||
-		flags.NetworkChange ||
+		flags.IPv6 != "" || flags.NetworkChange ||
 		strings.TrimSpace(flags.MacvlanMac) != "" ||
 		flags.MacvlanVlan != 0 ||
 		strings.TrimSpace(flags.MacvlanParent) != ""
@@ -2615,6 +2652,9 @@ func ParseStage(args []string) (StageFlags, string, []string, error) {
 	if err := validateNetworkModesNotEmpty(parsed.Flags.Net); err != nil {
 		return StageFlags{}, "", nil, err
 	}
+	if err := ValidateLANIPv6(parsed.Flags.IPv6, parsed.Flags.Net, false); err != nil {
+		return StageFlags{}, "", nil, err
+	}
 	if err := validateMacvlanVLAN(parsed.Flags.MacvlanVlan); err != nil {
 		return StageFlags{}, "", nil, err
 	}
@@ -2628,6 +2668,7 @@ func ParseStage(args []string) (StageFlags, string, []string, error) {
 		TsExit:        parsed.Flags.TsExit,
 		TsTags:        parsed.Flags.TsTags,
 		TsAuthKey:     parsed.Flags.TsAuthKey,
+		IPv6:          parsed.Flags.IPv6,
 		MacvlanMac:    parsed.Flags.MacvlanMac,
 		MacvlanVlan:   parsed.Flags.MacvlanVlan,
 		MacvlanParent: parsed.Flags.MacvlanParent,

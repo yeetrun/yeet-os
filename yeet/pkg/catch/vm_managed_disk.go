@@ -163,6 +163,12 @@ func noCloudDevices(p vmProvisionPlan) map[string]any {
 	for i, iface := range p.Network.Interfaces {
 		n := p.Metadata.Networks[i]
 		cfg := map[string]any{"match": map[string]string{"macaddress": iface.MAC}, "dhcp4": n.DHCP, "dhcp6": false, "accept-ra": false}
+		if n.Mode == "lan" {
+			cfg["accept-ra"] = n.IPv6
+			if !n.IPv6 {
+				cfg["link-local"] = []string{}
+			}
+		}
 		cfg["set-name"] = fmt.Sprintf("yeet%d", i)
 		if !n.DHCP {
 			cfg["addresses"] = []string{n.Address}

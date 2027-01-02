@@ -1776,6 +1776,7 @@ func (e *ttyExecer) reserveVMISONetwork(flags cli.RunFlags) (*db.ISOAllocation, 
 
 func (e *ttyExecer) vmNetworkPlanFromFlags(flags cli.RunFlags, svcNet *db.SvcNetwork, isoAllocations ...*db.ISOAllocation) (vmNetworkPlan, error) {
 	input := vmNetworkInputs{
+		LANIPv6:   flags.IPv6 == "on",
 		LANParent: strings.TrimSpace(flags.MacvlanParent),
 		LANVLAN:   flags.MacvlanVlan,
 		LANMAC:    strings.TrimSpace(flags.MacvlanMac),

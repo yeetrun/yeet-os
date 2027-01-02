@@ -53,6 +53,12 @@ func applyServiceNetworkPatch(current db.ServiceNetworkConfig, flags cli.Service
 	next.TSTags = slices.Clone(current.TSTags)
 	if flags.NetSet {
 		next.Modes = strings.Split(flags.Net, ",")
+		if !slices.Contains(next.Modes, "lan") {
+			next.IPv6 = false
+		}
+	}
+	if flags.IPv6 != "" {
+		next.IPv6 = flags.IPv6 == "on"
 	}
 	if flags.TsVerSet {
 		next.TSVersion = flags.TsVer
@@ -63,15 +69,7 @@ func applyServiceNetworkPatch(current db.ServiceNetworkConfig, flags cli.Service
 	if flags.TsTagsSet {
 		next.TSTags = slices.Clone(flags.TsTags)
 	}
-	if flags.MacvlanParentSet {
-		next.MacvlanParent = flags.MacvlanParent
-	}
-	if flags.MacvlanVlanSet {
-		next.MacvlanVLAN = flags.MacvlanVlan
-	}
-	if flags.MacvlanMacSet {
-		next.MacvlanMAC = flags.MacvlanMac
-	}
+	patchMacvlanSettings(&next, flags)
 	if err := validatePatchedMacvlanModes(next, flags); err != nil {
 		return db.ServiceNetworkConfig{}, err
 	}
@@ -109,6 +107,9 @@ func normalizeServiceNetworkConfig(cfg db.ServiceNetworkConfig) (db.ServiceNetwo
 		return db.ServiceNetworkConfig{}, err
 	}
 	cfg.TSTags = tags
+	if cfg.IPv6 && !slices.Contains(modes, "lan") {
+		return db.ServiceNetworkConfig{}, fmt.Errorf("--ipv6=on requires a LAN network")
+	}
 	if err := validateServiceNetworkModes(modes, cfg); err != nil {
 		return db.ServiceNetworkConfig{}, err
 	}
@@ -177,9 +178,9 @@ func normalizeDesiredNetworkModes(rawModes []string) ([]string, error) {
 func networkOptsFromDesired(cfg db.ServiceNetworkConfig, authKey string) NetworkOpts {
 	modes := slices.Clone(cfg.Modes)
 	return NetworkOpts{
-		Interfaces: strings.Join(modes, ","),
-		Modes:      modes,
-		ISO:        slices.Contains(modes, "iso"),
+		IPv6: cfg.IPv6, Interfaces: strings.Join(modes, ","),
+		Modes: modes,
+		ISO:   slices.Contains(modes, "iso"),
 		Tailscale: TailscaleOpts{
 			Version:  cfg.TSVersion,
 			ExitNode: cfg.TSExitNode,
@@ -191,5 +192,17 @@ func networkOptsFromDesired(cfg db.ServiceNetworkConfig, authKey string) Network
 			VLAN:   cfg.MacvlanVLAN,
 			Mac:    cfg.MacvlanMAC,
 		},
+	}
+}
+
+func patchMacvlanSettings(next *db.ServiceNetworkConfig, flags cli.ServiceSetFlags) {
+	if flags.MacvlanParentSet {
+		next.MacvlanParent = flags.MacvlanParent
+	}
+	if flags.MacvlanVlanSet {
+		next.MacvlanVLAN = flags.MacvlanVlan
+	}
+	if flags.MacvlanMacSet {
+		next.MacvlanMAC = flags.MacvlanMac
 	}
 }

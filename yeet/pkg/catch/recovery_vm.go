@@ -640,6 +640,7 @@ func cloneVMRecoveryNetworks(newServiceName string, source []db.VMNetworkConfig)
 		if mode == "lan" {
 			input.LANParent = strings.TrimSpace(network.Parent)
 			input.LANVLAN = network.VLAN
+			input.LANIPv6 = network.IPv6
 		}
 	}
 	if len(modes) == 0 {

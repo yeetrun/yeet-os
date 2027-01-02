@@ -34,6 +34,7 @@ type vmMetadataConfig struct {
 }
 
 type vmGuestNetwork struct {
+	IPv6            bool `json:",omitempty"`
 	Name            string
 	Mode            string
 	Address         string
@@ -364,7 +365,9 @@ func renderVMNetworkdUnit(network vmGuestNetwork) string {
 	if network.DNSDefaultRoute != nil {
 		fmt.Fprintf(&b, "DNSDefaultRoute=%s\n", networkdBool(*network.DNSDefaultRoute))
 	}
-	if network.Mode == "iso" {
+	if network.Mode == "lan" && network.IPv6 {
+		b.WriteString("LinkLocalAddressing=ipv6\nIPv6AcceptRA=yes\n")
+	} else if network.Mode == "iso" || network.Mode == "lan" {
 		b.WriteString("LinkLocalAddressing=no\nIPv6AcceptRA=no\n")
 	}
 	return b.String()
@@ -1104,9 +1107,7 @@ func renderVMNetworkYAML(networks []vmGuestNetwork) string {
 	b.WriteString("network:\n  version: 2\n  ethernets:\n")
 	for _, net := range networks {
 		fmt.Fprintf(&b, "    %s:\n", net.Name)
-		if net.Mode == "iso" {
-			b.WriteString("      dhcp6: false\n      accept-ra: false\n      link-local: []\n")
-		}
+		writeVMIPv6YAML(&b, net)
 		if net.DHCP {
 			b.WriteString("      dhcp4: true\n")
 			continue
@@ -1186,4 +1187,12 @@ func networkdBool(value bool) string {
 		return "yes"
 	}
 	return "no"
+}
+
+func writeVMIPv6YAML(b *strings.Builder, net vmGuestNetwork) {
+	if net.Mode == "lan" && net.IPv6 {
+		b.WriteString("      dhcp6: false\n      accept-ra: true\n      link-local: [ipv6]\n")
+	} else if net.Mode == "iso" || net.Mode == "lan" {
+		b.WriteString("      dhcp6: false\n      accept-ra: false\n      link-local: []\n")
+	}
 }

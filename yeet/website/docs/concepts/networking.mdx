@@ -247,6 +247,33 @@ service:
 yeet run <svc> ./compose.yml --net=lan,ts --ts-tags=tag:app
 ```
 
+LAN IPv6 is off by default. Add `--ipv6=on` to a network that includes
+`lan` to use a dual-stack LAN. The setting applies to the LAN attachment
+only. Tailscale addresses and host networking are independent.
+
+```bash
+yeet run probe ./probe.sh --net=lan --ipv6=on
+yeet run monitor ./compose.yml --net=lan,ts --ts-tags=tag:app --ipv6=on
+yeet run server vm://ubuntu/26.04 --net=lan --ipv6=on
+yeet service set monitor --ipv6=off
+```
+
+Scripts, scheduled jobs and binaries use the LAN interface in the service
+network namespace. On upgrade, previously automatic LAN IPv6 goes away when
+Yeet recreates the network unless you opt in.
+
+For Docker payloads, Yeet sets `enable_ipv6` on the managed Compose network.
+Docker allocates a private IPv6 prefix (ULA). Yeet masquerades outbound
+connections using the namespace's LAN address and allows return traffic.
+This requires a LAN IPv6 route and kernel support for per-interface
+`force_forwarding`. IPv6 port publishing is outside this setting. For
+manual IPAM, use one ULA subnet with a gateway alongside IPv4.
+
+Firecracker and QEMU use bridged TAP devices. With IPv6 off, Yeet filters
+IPv6 traffic on the LAN TAP in both directions. With it on, managed guest
+configuration accepts router advertisements for SLAAC. For an ISO install,
+configure IPv6 inside the guest too. Choose QEMU networking at creation.
+
 Override the parent interface or VLAN when needed:
 
 ```bash

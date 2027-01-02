@@ -735,7 +735,7 @@ func TestServiceSyncNetworkDesiredReplacesCompleteStoredFamily(t *testing.T) {
 			ServiceType: serviceTypeRun,
 			Paths:       catchrpc.ServicePaths{ServiceRoot: "/srv/api"},
 			Network: catchrpc.ServiceNetwork{Desired: &catchrpc.ServiceNetworkSettings{
-				Modes: []string{"ts", "lan"}, TSVersion: "1.2.3", TSExitNode: "exit.example", TSTags: []string{"tag:api", "tag:prod"},
+				IPv6: true, Modes: []string{"ts", "lan"}, TSVersion: "1.2.3", TSExitNode: "exit.example", TSTags: []string{"tag:api", "tag:prod"},
 				MacvlanParent: "eno2", MacvlanVLAN: 20, MacvlanMAC: "02:00:00:00:00:02",
 			}},
 		}}, nil
@@ -747,7 +747,7 @@ func TestServiceSyncNetworkDesiredReplacesCompleteStoredFamily(t *testing.T) {
 	loaded := mustLoadProjectConfig(t)
 	entry, _ := loaded.Config.ServiceEntry("api", "host-a")
 	want := []string{
-		"--pull", "--net=lan,ts", "--ts-ver=1.2.3", "--ts-exit=exit.example",
+		"--pull", "--net=lan,ts", "--ipv6=on", "--ts-ver=1.2.3", "--ts-exit=exit.example",
 		"--ts-tags=tag:api", "--ts-tags=tag:prod", "--macvlan-parent=eno2", "--macvlan-vlan=20", "--macvlan-mac=02:00:00:00:00:02",
 		"app-arg", "--net=payload",
 	}

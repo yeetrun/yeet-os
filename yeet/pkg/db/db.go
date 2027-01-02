@@ -102,6 +102,7 @@ type DockerNetwork struct {
 
 	IPv4Gateway netip.Prefix
 	IPv4Range   netip.Prefix
+	IPv6Gateway netip.Prefix `json:",omitzero"`
 
 	Endpoints map[string]*DockerEndpoint
 
@@ -249,6 +250,7 @@ type Service struct {
 // ServiceNetworkConfig stores desired network settings independently from
 // runtime network records. It intentionally excludes transient auth material.
 type ServiceNetworkConfig struct {
+	IPv6          bool     `json:",omitempty"`
 	Modes         []string `json:",omitempty"`
 	TSVersion     string   `json:",omitempty"`
 	TSExitNode    string   `json:",omitempty"`
@@ -380,6 +382,7 @@ type VMDiskConfig struct {
 }
 
 type VMNetworkConfig struct {
+	IPv6      bool `json:",omitempty"`
 	Mode      string
 	Interface string
 	Tap       string

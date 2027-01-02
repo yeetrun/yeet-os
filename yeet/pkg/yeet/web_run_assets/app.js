@@ -298,6 +298,7 @@ function buildDraft() {
       tsExitNode: hasTailscale ? $("tsExitNode").value.trim() : "",
       tsTags: hasTailscale ? splitCSV($("tsTags").value) : [],
       tsAuthKey: hasTailscale ? $("tsAuthKey").value : "",
+      ipv6: hasLAN ? $("lanIPv6").value : "",
       macvlanMac: hasLAN ? $("macvlanMac").value.trim() : "",
       macvlanVlan: hasLAN ? Number.parseInt($("macvlanVlan").value, 10) || 0 : 0,
       macvlanParent: hasLAN ? $("macvlanParent").value.trim() : "",
@@ -366,6 +367,7 @@ function updatePreview(draft) {
   if (network.tsAuthKey) parts.push("--ts-auth-key=<hidden>");
   if (network.macvlanParent) parts.push(`--macvlan-parent=${shell(network.macvlanParent)}`);
   if (network.macvlanVlan) parts.push(`--macvlan-vlan=${network.macvlanVlan}`);
+  if (network.ipv6) parts.push(`--ipv6=${shell(network.ipv6)}`);
   if (network.macvlanMac) parts.push(`--macvlan-mac=${shell(network.macvlanMac)}`);
   for (const port of network.publish || []) parts.push(`--publish=${shell(port)}`);
   if (storage.serviceRoot) {
@@ -1810,6 +1812,7 @@ const validationFieldIDs = {
   serviceRoot: "serviceRoot",
   "cron.schedule": "cronSchedule",
   "network.modes": "hostDefault",
+  "network.ipv6": "lanIPv6",
   "network.tsTags": "tsTags",
   "vm.cpus": "vmCPUs",
   "vm.memory": "vmMemory",

@@ -141,8 +141,16 @@ if [ -n "$MACVLAN_PARENT" ] && [ -n "$MACVLAN_MAC" ]; then
         ip link set "$MACVLAN_INTERFACE" netns "$NS_NAME"
     fi
     ip -n "$NS_NAME" link set "$MACVLAN_INTERFACE" address "$MACVLAN_MAC"
+    # Apply the LAN policy before link-up. Leave loopback and Tailscale alone.
+    disable_ipv6=1
+    if [ "${LAN_IPV6:-false}" = true ]; then disable_ipv6=0; fi
+    ip netns exec "$NS_NAME" sysctl -w "net.ipv6.conf.$MACVLAN_INTERFACE.disable_ipv6=$disable_ipv6"
     ip netns exec $NS_NAME ip link set $MACVLAN_INTERFACE up
-    service_dhcp "$MACVLAN_INTERFACE"
+    if [ "$disable_ipv6" = 1 ]; then
+        service_dhcp -4 "$MACVLAN_INTERFACE"
+    else
+        service_dhcp "$MACVLAN_INTERFACE"
+    fi
 fi
 
 if [ -n "$TAILSCALE_TAP_INTERFACE" ]; then

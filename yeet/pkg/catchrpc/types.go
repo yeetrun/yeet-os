@@ -503,6 +503,7 @@ type ServiceVMConsole struct {
 }
 
 type ServiceVMNetwork struct {
+	IPv6      bool   `json:"ipv6,omitempty"`
 	HostTap   string `json:"hostTap,omitempty"`
 	Mode      string `json:"mode,omitempty"`
 	Interface string `json:"interface,omitempty"`
@@ -537,6 +538,7 @@ type ServiceNetwork struct {
 
 // ServiceNetworkSettings reports desired network settings without secrets.
 type ServiceNetworkSettings struct {
+	IPv6          bool     `json:"ipv6,omitempty"`
 	Modes         []string `json:"modes,omitempty"`
 	TSVersion     string   `json:"tsVersion,omitempty"`
 	TSExitNode    string   `json:"tsExitNode,omitempty"`

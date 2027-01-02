@@ -138,6 +138,9 @@ func validateRunDraftNetwork(draft *RunDraft, result *RunDraftValidationResult) 
 	draft.Network.MacvlanMAC = strings.TrimSpace(draft.Network.MacvlanMAC)
 	draft.Network.MacvlanParent = strings.TrimSpace(draft.Network.MacvlanParent)
 	draft.Network.Publish = trimNonEmptyStrings(draft.Network.Publish)
+	if err := cli.ValidateLANIPv6(draft.Network.IPv6, strings.Join(draft.Network.Modes, ","), false); err != nil {
+		result.addError("network.ipv6", "%v", err)
+	}
 	validateRunDraftMacvlanVLAN(draft.Network.MacvlanVLAN, result)
 	validateRunDraftMacvlanLAN(draft.Network, result)
 	validateRunDraftTailscaleTags(draft.Network, result)
